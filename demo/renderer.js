@@ -263,6 +263,7 @@ function wrapRenderer(target, api, renderer) {
       if (renderer) putImageData.call(context, image, 0, 0);
     },
     layout: () => renderer ? snapshot(api.layout_snapshot(renderer)) : null,
+    plotBox: () => renderer && currentSize ? snapshot(api.plot_box_snapshot(renderer)) : null,
     xValToPos(value) {
       if (!renderer) return null;
       if (target === 'wasm-gc') value = +value;

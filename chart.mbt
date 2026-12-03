@@ -438,6 +438,12 @@ fn Chart::make_layout(
 }
 
 ///|
+/// Return the current plot rectangle in backing-store pixels.
+pub fn Chart::plot_box(self : Chart) -> PlotBox {
+  self.current.plot
+}
+
+///|
 /// Return a snapshot that callers may inspect or mutate independently.
 pub fn Chart::layout(self : Chart) -> Layout {
   let current = self.current

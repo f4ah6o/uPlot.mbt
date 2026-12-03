@@ -12,11 +12,12 @@
   const font = await loadFont();
   const sample = document.querySelector('#sample');
   const charts = {};
+  const dpr = devicePixelRatio;
   for (const [target, offset] of [['js', 0], ['wasm-gc', 10]]) {
     const canvas = document.getElementById(target);
     const renderer = await loadRenderer(target, font);
     renderer.prepare({
-      width: 320, height: 200, dpr: devicePixelRatio,
+      width: 320, height: 200, dpr,
       xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
       yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
       series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
@@ -30,12 +31,17 @@
     renderer.apply(0);
     renderer.draw();
     canvas.addEventListener('pointermove', event => {
-      const { left, top, width, height } = renderer.layout().plot;
-      const dpr = devicePixelRatio;
-      const x = event.offsetX - left / dpr;
-      const y = event.offsetY - top / dpr;
-      const hit = x >= 0 && x <= width / dpr && y >= 0 && y <= height / dpr
-        ? renderer.nearestXSample(x) : null;
+      const plot = renderer.plotBox();
+      const rect = canvas.getBoundingClientRect();
+      if (!plot || rect.width <= 0 || rect.height <= 0) {
+        sample.textContent = '';
+        return;
+      }
+      const { left, top, width, height } = plot;
+      const x = (event.clientX - rect.left) * canvas.width / rect.width - left;
+      const y = (event.clientY - rect.top) * canvas.height / rect.height - top;
+      const hit = x >= 0 && x <= width && y >= 0 && y <= height
+        ? renderer.nearestXSample(x / dpr) : null;
       const row = hit && renderer.sampleAt(hit[0]);
       sample.textContent = row ? [target, row[0], ...row[1].map(String)].join(' ') : '';
     });

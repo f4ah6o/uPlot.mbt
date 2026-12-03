@@ -156,6 +156,14 @@ pub fn Renderer::layout_snapshot(self : Renderer) -> Bytes {
 }
 
 ///|
+#export_name("plot_box_snapshot")
+pub fn Renderer::plot_box_snapshot(self : Renderer) -> Bytes {
+  @utf8.encode(
+    @json.ToJson::to_json(self.current.unwrap().plot_box()).stringify(),
+  )
+}
+
+///|
 #export_name("x_val_to_pos")
 pub fn Renderer::x_val_to_pos(self : Renderer, value : Double) -> Double {
   self.current.unwrap().val_to_pos(value, @uplot.X)

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 import { loadRenderer } from '../demo/renderer.js';
+import { assertPlotBoxTransfers, measurePlotBoxTransfers } from './browser-bundle.mjs';
 
 const asset = path => new URL('..' + path, import.meta.url);
 const rendererUrl = asset('/demo/renderer.js').href;
@@ -104,6 +105,7 @@ function checkDestroyed(renderer, config, canvas) {
   assert.equal(renderer.resetXRange(), false);
   assert.equal(renderer.setSeriesVisible(0, false), false);
   assert.equal(renderer.layout(), null);
+  assert.equal(renderer.plotBox(), null);
   assert.equal(renderer.xValToPos(index), null);
   assert.equal(renderer.nearestXSample(index), null);
   assert.equal(renderer.sampleAt(0), null);
@@ -111,6 +113,79 @@ function checkDestroyed(renderer, config, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: plotBox bridge work stays bounded as the rendered path grows`, async t => {
+    const { renderer } = await setup(t, target);
+    assertPlotBoxTransfers(target, measurePlotBoxTransfers({ target, renderer, seriesCount: 1 }));
+  });
+
+  test(`${target}: plotBox reads detached backing geometry only while created`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const peer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const config = chartConfig({ width: 501.25, height: 320.75 });
+    assert.equal(renderer.plotBox(), null);
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.plotBox(), null);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    peer.prepare(config, new Canvas());
+    peer.create();
+
+    const expected = { left: 115, top: 15, width: 397.25 * 1.25, height: 244.75 * 1.25 };
+    const box = renderer.plotBox();
+    assert.deepEqual(box, expected);
+    assert.deepEqual(box, renderer.layout().plot);
+    const canvasState = () => [canvas.dimensions(), canvas.allocations, canvas.pixels];
+    const drawn = canvasState();
+    box.width = 0;
+    assert.deepEqual(renderer.plotBox(), expected);
+    assert.deepEqual(canvasState(), drawn);
+    assert.equal(canvas.pixels, drawn[2]);
+    assert.equal(renderer.setData([7, 8, 9], [[3, 1, 2]]), true);
+    assert.deepEqual(renderer.plotBox(), expected);
+    assert.equal(renderer.setXRange(7.25, 8.75), true);
+    assert.deepEqual(renderer.plotBox(), expected);
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    assert.deepEqual(renderer.plotBox(), expected);
+    assert.deepEqual(canvasState(), drawn);
+    assert.equal(renderer.setSize(301.25, 200.75), true);
+    const resized = renderer.plotBox();
+    assert.deepEqual(resized, { ...expected, width: 197.25 * 1.25, height: 124.75 * 1.25 });
+    assert.deepEqual(resized, renderer.layout().plot);
+    assert.equal(renderer.setSize(100, 200), false);
+    assert.deepEqual(renderer.plotBox(), resized);
+    renderer.apply(1);
+    assert.deepEqual(renderer.plotBox(), renderer.layout().plot);
+    const previousLayout = renderer.layout();
+    assert.throws(() => renderer.prepare({ ...config, series: null }, canvas));
+    assert.deepEqual(renderer.plotBox(), previousLayout.plot);
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.plotBox(), null);
+    assert.deepEqual(renderer.layout(), previousLayout);
+    renderer.create();
+    assert.deepEqual(renderer.plotBox(), expected);
+    assert.deepEqual(peer.plotBox(), expected);
+    assert.equal(resized.width, 197.25 * 1.25);
+
+    // Destroy during decoding and discard the in-flight result. Subsequent
+    // queries must skip the snapshot path entirely.
+    const decode = TextDecoder.prototype.decode;
+    const hook = t.mock.method(TextDecoder.prototype, 'decode', function (...args) {
+      renderer.destroy();
+      return decode.apply(this, args);
+    });
+    try {
+      assert.equal(renderer.plotBox(), null);
+      assert.equal(renderer.plotBox(), null);
+      assert.equal(hook.mock.callCount(), 1);
+    } finally {
+      hook.mock.restore();
+    }
+    assert.deepEqual(peer.plotBox(), expected);
+  });
+
   test(`${target}: destroy is terminal before prepare, before create and after prepare fails`, async t => {
     mockBridgeFetch(t, target);
     const config = chartConfig();

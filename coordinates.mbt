@@ -122,11 +122,32 @@ fn x_bound(
 }
 
 ///|
+fn Chart::projected_x_bound(
+  self : Chart,
+  from : Int32,
+  until : Int32,
+  position_css : Double,
+) -> Int32 {
+  let mut lo = from
+  let mut hi = until
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if self.val_to_pos(self.x[mid], X) < position_css {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
 /// Find the nearest shared X sample as (index, X), regardless of series gaps.
 /// The input is a CSS-pixel X position relative to the plot's left edge.
 /// Both plot edges and both ends of the current X range are inclusive.
-/// Invalid positions or a range without samples return None. Ties, including
-/// duplicate X values, choose the lowest eligible index. Takes O(log n).
+/// Invalid positions or a range without samples return None. Equal CSS
+/// distances, including coincident positions, choose the lowest eligible index.
+/// Takes O(log n).
 pub fn Chart::nearest_x_sample(
   self : Chart,
   position_css : Double,
@@ -140,21 +161,21 @@ pub fn Chart::nearest_x_sample(
   let first = x_bound(x, 0, x.length(), range.min)
   let end = x_bound(x, first, x.length(), range.max, upper=true)
   guard first < end else { return None }
-  // Adjacent samples' CSS midpoints are ordered. Search their boundaries in
-  // CSS space so converting the cursor back to X cannot round away a tie.
-  // Only project visible values, keeping the subtraction within the finite span.
-  let mut lo = first
-  let mut hi = end - 1
-  while lo < hi {
-    let mid = lo + (hi - lo) / 2
-    let left = axis_position(X, range, x[mid], 0, width)
-    let right = axis_position(X, range, x[mid + 1], 0, width)
-    if position_css <= left + (right - left) * 0.5 {
-      hi = mid
+  let right = self.projected_x_bound(first, end, position_css)
+  let nearest = if right == first {
+    first
+  } else if right == end {
+    end - 1
+  } else {
+    let left_css = self.val_to_pos(x[right - 1], X)
+    let right_css = self.val_to_pos(x[right], X)
+    if position_css - left_css <= right_css - position_css {
+      right - 1
     } else {
-      lo = mid + 1
+      right
     }
   }
-  let index = x_bound(x, first, lo, x[lo])
+  let nearest_css = self.val_to_pos(x[nearest], X)
+  let index = self.projected_x_bound(first, nearest, nearest_css)
   Some((index, x[index]))
 }

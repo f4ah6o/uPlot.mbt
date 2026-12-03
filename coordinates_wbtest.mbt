@@ -159,3 +159,28 @@ test "nearest X follows resize, data replacement, and narrow and large finite ra
   chart.set_data([], [[]])
   assert_eq(chart.nearest_x_sample(0), None)
 }
+
+///|
+test "nearest X selects the first sample at a shared CSS position" {
+  let chart = coordinate_test_chart(1.0)
+  chart.set_size(640, 360)
+  chart.set_data([0, 1], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: -1.0e16, max: 1.0e16, }), Auto)
+  assert_eq(chart.val_to_pos(0, X), 268.0)
+  assert_eq(chart.val_to_pos(1, X), 268.0)
+  assert_eq(chart.nearest_x_sample(300), Some((0, 0.0)))
+}
+
+///|
+test "nearest X distinguishes adjacent CSS positions" {
+  let chart = coordinate_test_chart(1.0)
+  chart.set_size(640, 360)
+  let left = 1.0000000000000002
+  let right = 1.0000000000000004
+  chart.set_data([left, right], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: 0, max: 8, }), Auto)
+  let left_css = chart.val_to_pos(left, X)
+  let right_css = chart.val_to_pos(right, X)
+  assert_true(left_css < right_css)
+  assert_eq(chart.nearest_x_sample(right_css), Some((1, right)))
+}

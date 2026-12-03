@@ -33,7 +33,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 `http://127.0.0.1:8000/` でデモを開けます。ビルドは `dist/browser/` を作り直します。
 別の場所で使うには、ディレクトリ内の構成を保って任意の URL プレフィックスに配置します。
 例えば `/examples/a/charts/` に配置すると、デモは `/examples/a/charts/index.html` で開けます。
-同じディレクトリの `responsive.html` は、親要素の幅に追従する独立したサンプルです。Stop resizing ボタンで監視を終了できます。
+同じディレクトリの `responsive.html` は、親要素の幅に追従する独立したサンプルです。Generate new data ボタンで生成データに差し替え、Stop resizing ボタンで監視を終了できます。
 サーバーでは `.js` を `text/javascript`、`.css` を `text/css`、`.wasm` を `application/wasm` で配信してください。WasmGC を選ぶには対応ブラウザが必要です。
 ビルド済みファイルは静的ホストだけで動き、`licenses/` に Cousine の SIL Open Font License などの配布時の通知を同梱しています。
 
@@ -57,6 +57,23 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
   renderer.apply(0);
   renderer.draw();
 </script>
+```
+
+### ブラウザのデータ差し替え
+
+JS と WasmGC の両方で、`create()` 後に `renderer.setData(x, series)` を呼べます。
+共通の `x` は有限の数値を昇順で並べた配列です。同じ X を複数回指定できます。
+`series` は設定と同じ系列数の配列で、各系列に `x` と同じ数のサンプルを入れます。
+サンプルは有限の数値（`0` を含む）、線を分割する `null`、点を飛ばす明示的な `undefined` のいずれかです。
+配列の各要素は自身のデータプロパティとして指定してください。疎配列の穴、継承した要素、アクセサーは無効です。
+空にするには `x` に `[]` を、`series` には系列ごとに空配列を渡します。このとき両軸の範囲は 0〜100 になります。
+
+`true` が返ると、渡したデータのコピーを保持し、両軸が自動範囲に戻ります。
+Canvas の CSS 寸法、バッキング寸法、DPR は維持され、最新データは明示的な `draw()` で表示されます。
+無効な入力やレイアウトの計算失敗では `false` を返し、直前のデータ、レイアウト、画素を保持します。
+
+```js
+if (renderer.setData([0, 1, 2, 3, 4], [[0, undefined, 3, null, 4]])) renderer.draw();
 ```
 
 ### ブラウザのサイズ変更

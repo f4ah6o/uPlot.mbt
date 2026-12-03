@@ -140,6 +140,10 @@ async function moonFrames(page, target, config, ranges) {
     const canvas = document.querySelector('#moon');
     renderer.prepare(config, canvas);
     renderer.create();
+    const capture = () => ({
+      layout: renderer.layout(),
+      png: canvas.toDataURL('image/png').split(',')[1],
+    });
     return {
       ranges: ranges.map(row => renderer.range(row)),
       stages: config.operations.map((op, i) => {
@@ -149,7 +153,21 @@ async function moonFrames(page, target, config, ranges) {
           renderer.apply(i);
         }
         renderer.draw();
-        return { layout: renderer.layout(), png: canvas.toDataURL('image/png').split(',')[1] };
+        const scripted = capture();
+        if (config.id !== 'mixed' || i !== 1) return scripted;
+
+        // The upstream oracle stage uses setData(next, true). Replay the same
+        // values through the public API from an explicit X and Y view.
+        renderer.apply(2);
+        const series = op.series.map(row => row.map(value =>
+          value?.kind === 'undefined' ? undefined : value));
+        if (!renderer.setData(op.x, series)) throw new Error('Public data replacement was rejected');
+        renderer.draw();
+        const runtime = capture();
+        if (JSON.stringify(runtime) !== JSON.stringify(scripted)) {
+          throw new Error('Public data replacement differs from scripted apply');
+        }
+        return runtime;
       }),
     };
   }, { target, config, ranges });
@@ -376,7 +394,8 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
             `${target} ${key} stage ${index} pixels differ from native`);
         }
       }
-      console.log(`PASS ${key}: ${stages.length} stages, all targets`);
+      const runtime = config.id === 'mixed' ? ', public setData vs upstream setData(next, true)' : '';
+      console.log(`PASS ${key}: ${stages.length} stages, all targets${runtime}`);
     } finally {
       await page.close();
     }

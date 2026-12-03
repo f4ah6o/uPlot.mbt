@@ -92,13 +92,27 @@ fn sample(json : Json) -> @uplot.Sample raise InvalidFixture {
 }
 
 ///|
+fn data_fields(
+  json : Json,
+) -> (Array[Double], Array[Array[@uplot.Sample]]) raise InvalidFixture {
+  let x = items(field(json, "x")).map(number)
+  let y = items(field(json, "series")).map(values => items(values).map(sample))
+  (x, y)
+}
+
+///|
+#cfg(any(target="js", target="wasm-gc"))
+pub fn parse_runtime_data(
+  text : String,
+) -> (Array[Double], Array[Array[@uplot.Sample]]) raise {
+  data_fields(@json.parse(text))
+}
+
+///|
 fn operation(json : Json) -> Operation raise InvalidFixture {
   match str(field(json, "kind")) {
     "data" => {
-      let x = items(field(json, "x")).map(number)
-      let y = items(field(json, "series")).map(values => {
-        items(values).map(sample)
-      })
+      let (x, y) = data_fields(json)
       Data(x, y)
     }
     "view" => View(domain(field(json, "x")), domain(field(json, "y")))

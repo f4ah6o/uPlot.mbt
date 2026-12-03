@@ -30,6 +30,27 @@ function sizeCanvas(canvas, width, height, image) {
   canvas.style.height = height + 'px';
 }
 
+function copyDataArray(array, convert) {
+  if (!Array.isArray(array)) throw new TypeError('Expected an array.');
+  const { value: length } = Object.getOwnPropertyDescriptor(array, 'length');
+  if (!Number.isInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new TypeError('Invalid array length.');
+  }
+  // Serialize fresh arrays without running caller methods or inherited toJSON hooks.
+  const result = Object.setPrototypeOf([], null);
+  for (let i = 0; i < length; i++) {
+    const entry = Object.getOwnPropertyDescriptor(array, i);
+    if (!entry || !Object.hasOwn(entry, 'value')) throw new TypeError('Expected an own array entry.');
+    result[i] = convert(entry.value);
+  }
+  return result;
+}
+
+function finiteNumber(value) {
+  if (!Number.isFinite(value)) throw new TypeError('Expected a finite number.');
+  return value;
+}
+
 export async function loadRenderer(target, font) {
   if (!['js', 'wasm-gc'].includes(target)) throw new Error('Unknown render target.');
   const api = target === 'js' ? await import('./assets/bridge.js') :
@@ -102,6 +123,22 @@ export async function loadRenderer(target, font) {
       image = nextImage;
       if (currentSize) currentSize = { width, height };
       resized = true;
+    },
+    setData(x, series) {
+      if (!currentSize) return false;
+      try {
+        const data = {
+          __proto__: null,
+          x: copyDataArray(x, finiteNumber),
+          series: copyDataArray(series, row => copyDataArray(row, value => {
+            if (value === undefined) return { __proto__: null, kind: 'undefined' };
+            return value === null ? null : finiteNumber(value);
+          })),
+        };
+        return Boolean(api.set_data(renderer, transfer(new TextEncoder().encode(JSON.stringify(data)))));
+      } catch {
+        return false;
+      }
     },
     setSize(width, height) {
       // Match the constructor's fractional CSS sizes and pass Doubles to both backends.

@@ -292,6 +292,80 @@ async function checkEmbedResize(page, dpr) {
   }, dpr);
 }
 
+async function checkEmbedData(page, dpr) {
+  await page.waitForFunction(() => window.charts);
+  await page.evaluate(dpr => {
+    const fingerprint = value => JSON.stringify(value, (_, entry) =>
+      entry === undefined ? { undefined: true } : entry);
+    const equal = (a, b) => fingerprint(a) === fingerprint(b);
+    function check(condition, message) {
+      if (!condition) throw new Error(`Runtime data at DPR ${dpr}: ${message}`);
+    }
+    const draws = { js: 0, 'wasm-gc': 0 };
+    function capture(target) {
+      const renderer = window.charts[target];
+      const canvas = document.getElementById(target);
+      const { width, height } = canvas.getBoundingClientRect();
+      return {
+        size: [canvas.width, canvas.height, canvas.style.width, canvas.style.height, width, height],
+        image: canvas.toDataURL(), layout: renderer.layout(), draws: draws[target],
+        rows: Array.from({ length: 6 }, (_, i) => renderer.sampleAt(i)),
+      };
+    }
+    check(devicePixelRatio === dpr, 'unexpected browser DPR');
+    for (const target of Object.keys(draws)) {
+      const ctx = document.getElementById(target).getContext('2d');
+      const put = ctx.putImageData.bind(ctx);
+      ctx.putImageData = (...args) => { draws[target]++; put(...args); };
+    }
+    for (const [target, peer, offset] of [['js', 'wasm-gc', 0], ['wasm-gc', 'js', 10]]) {
+      const renderer = window.charts[target];
+      check(renderer.setSize(313.5, 196.25), `${target}: resize rejected`);
+      check(renderer.setXRange(offset + 1, offset + 3), `${target}: zoom rejected`);
+      renderer.draw();
+      const before = capture(target);
+      const peerBefore = capture(peer);
+      const x = [20, 21, 21, 23];
+      const row = [0, null, undefined, 9];
+      const series = [row, [100, 105, 102, 106]];
+      check(renderer.setData(x, series) === true, `${target}: valid data rejected`);
+      x.reverse();
+      row[0] = 99;
+      series[1] = [];
+      const accepted = capture(target);
+      check(equal(accepted.rows, [
+        [20, [0, 100]], [21, [null, 105]], [21, [undefined, 102]], [23, [9, 106]], null, null,
+      ]), `${target}: data alias or sample type changed`);
+      check(equal(accepted.layout.x_range, { min: 20, max: 23 }) &&
+        accepted.layout.y_range.max >= 106, `${target}: automatic ranges missing`);
+      check(equal(accepted.size, before.size) && accepted.draws === before.draws &&
+        accepted.image === before.image, `${target}: replacement changed the Canvas before draw`);
+      renderer.draw();
+      check(capture(target).image !== before.image, `${target}: replacement did not draw`);
+      check(renderer.setXRange(20, 21), `${target}: replacement zoom rejected`);
+      renderer.draw();
+      const zoomed = capture(target);
+      for (const [badX, badSeries] of [
+        [[21, 20], [[0, 1], [2, 3]]], [[20], [[NaN], [0]]],
+        [[20], [[0], Array(1)]], [[20], [[0]]],
+      ]) {
+        check(renderer.setData(badX, badSeries) === false, `${target}: invalid data accepted`);
+        check(equal(capture(target), zoomed), `${target}: rejection changed chart or painted`);
+      }
+      renderer.draw();
+      check(equal(capture(target), { ...zoomed, draws: zoomed.draws + 1 }),
+        `${target}: redraw after rejection differs`);
+      renderer.apply(0);
+      renderer.draw();
+      const scripted = capture(target);
+      check(equal(scripted.rows[2], [offset + 2, [null, undefined]]) &&
+        equal(scripted.layout.x_range, { min: offset, max: offset + 4 }) &&
+        equal(scripted.size, before.size), `${target}: scripted apply changed behavior`);
+      check(equal(capture(peer), peerBefore), `${target}: peer changed`);
+    }
+  }, dpr);
+}
+
 async function trackResponsive(page) {
   await page.addInitScript(() => {
     const counts = window.responsiveCounts = { observers: 0, deliveries: 0, disconnects: 0, draws: 0 };
@@ -365,6 +439,13 @@ async function checkResponsive(page) {
   assert.equal(await canvas.evaluate(node => node.style.width), '346px');
   assert.equal(await image(), drawn);
   assert.deepEqual(await counts(), disconnected);
+
+  const update = page.getByRole('button', { name: 'Generate new data' });
+  await update.focus();
+  await update.press('Enter');
+  assert.notEqual(await image(), drawn);
+  assert.equal((await counts()).draws, disconnected.draws + 1);
+  assert.deepEqual(await canvas.evaluate(node => [node.width, node.height]), [346, 240]);
 }
 
 export async function checkStaticBundle(browser, checkIntegrity) {
@@ -395,10 +476,12 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       for (const dpr of [1, 2, 1.25]) {
         await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });
+        await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+          page => checkEmbedData(page, dpr), { fixture, dpr });
       }
       await checkPage(browser, server.origin, prefix, responsive,
         runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
-      console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing (DPR 1, 2, 1.25), and observer disconnect`);
+      console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), and observer disconnect`);
     }
     await checkIntegrity(server.origin + prefixes.at(-1) + responsive);
   } finally {

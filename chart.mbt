@@ -677,16 +677,15 @@ fn clip_segment(
   x : Range,
   y : Range,
   plot : PlotBox,
-  preserve_constant_axes~ : Bool,
 ) -> (Point, Point)? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
   let start = max_num(x0, y0)
   let stop = min_num(x1, y1)
   guard start < stop else { return None }
-  // Keep axis-aligned steps exact when clipping interpolates the other axis.
-  let constant_x = preserve_constant_axes && a.x == b.x
-  let constant_y = preserve_constant_axes && a.y == b.y
+  // Interpolation can round away from an exactly constant coordinate.
+  let constant_x = a.x == b.x
+  let constant_y = a.y == b.y
   fn project(t) {
     let x_value = if constant_x { a.x } else { interpolate(a.x, b.x, t, x) }
     let y_value = if constant_y { a.y } else { interpolate(a.y, b.y, t, y) }
@@ -710,15 +709,7 @@ fn series_paths(
   let mut active : Array[Point]? = None
   let stepped = !(path_style is Linear)
   fn append_segment(from : Point, to : Point) {
-    match
-      clip_segment(
-        from,
-        to,
-        x_range,
-        y_range,
-        plot,
-        preserve_constant_axes=stepped,
-      ) {
+    match clip_segment(from, to, x_range, y_range, plot) {
       Some((a, b)) if a != b =>
         match active {
           Some(path) if path[path.length() - 1] == a => path.push(b)

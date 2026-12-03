@@ -18,6 +18,7 @@ import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
+import { checkConstantClip } from './constant-clip-browser.mjs';
 import {
   checkLiveDprOracle, checkNearestX, checkPrepareReentry, checkPreservedView, checkRawRows, checkRendererIsolation,
   checkRuntimeView, checkScriptedResizePreflight, checkSeriesVisibility,
@@ -527,6 +528,7 @@ if (command === 'demo') {
         await checkSingletons(browser, server.url, configs[0]);
         await checkIsolatedPoints(browser, server.url, configs[0]);
         await checkLinearDuplicates(browser, server.url);
+        await checkConstantClip(browser, server.url);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {

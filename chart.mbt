@@ -106,6 +106,7 @@ pub struct Chart {
   priv y_auto_range : YAutoRange
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
+  priv show_isolated_points : Array[Bool]
   priv font : @font.TTFont
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
@@ -201,8 +202,8 @@ pub fn Chart::new(
 }
 
 ///|
-/// Configure the automatic Y range, connectivity across nulls, and path style.
-/// Empty arrays default to false for span_gaps and Linear for path_styles.
+/// Configure the automatic Y range and per-series drawing options.
+/// Empty arrays default to false for both flags and Linear for path_styles.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -214,6 +215,7 @@ pub fn Chart::new_with_options(
   y_auto_range~ : YAutoRange = Padded,
   span_gaps~ : Array[Bool] = [],
   path_styles~ : Array[PathStyle] = [],
+  show_isolated_points~ : Array[Bool] = [],
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -224,6 +226,10 @@ pub fn Chart::new_with_options(
     raise InvalidSeries
   }
   guard path_styles.is_empty() || path_styles.length() == series.length() else {
+    raise InvalidSeries
+  }
+  guard show_isolated_points.is_empty() ||
+    show_isolated_points.length() == series.length() else {
     raise InvalidSeries
   }
   for style in series {
@@ -259,6 +265,7 @@ pub fn Chart::new_with_options(
     y_auto_range,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
+    show_isolated_points: show_isolated_points.copy(),
     font,
     x: [],
     values,

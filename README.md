@@ -66,6 +66,32 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 </script>
 ```
 
+### ブラウザと native の孤立点
+
+ブラウザ、静的バンドル、native の JSON 設定では、系列に `"showIsolatedPoints": true` を指定すると、孤立点を系列色の丸で表示します。
+省略時は `false` です。
+指定する値は真偽値に限り、ブラウザと native のどちらもそれ以外の値を拒否します。
+たとえば、次の系列設定で有効になります。
+
+```json
+{"color":"#005adc","width":2,"showIsolatedPoints":true}
+```
+
+共通 X に 2 行以上あり、系列が表示中で、`spanGaps` が無効な場合に適用します。
+系列全体を `null` で区切り、`undefined` を飛ばします。
+残った区間に有限値がちょうど 1 個あり、少なくとも片側が `null` に接していれば、その値が**孤立点**です。
+`[0, null]`、`[null, 0, null]`、`[0, null, 1]` では数値の位置に丸が付きます。
+`[0, undefined, 1]` は折れ線になり、`[undefined, 0]` には丸が付きません。
+
+孤立点はズームやクリップ前のデータで判定します。
+丸の中心が現在の X と Y の範囲内にあれば、範囲の端も含めて描画し、丸が範囲からはみ出す部分はクリップします。
+半径は 3 CSS px、バッキングストア上で最低 1.5 px です。
+共通 X が 1 行だけの場合は、設定にかかわらず従来どおり表示範囲内の有限値を丸で描画します。
+
+固定 upstream の [`demos/points.js`（2cf3fca2）](https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/demos/points.js) は、表示範囲内で丸めたギャップ境界から点を選びます。
+Verify では、両側を `null` で囲んだ点の選択と中心位置を固定版で確認します。
+この実装は系列全体の行を使うため、固定 upstream のフィルターが選ばない末尾ギャップだけの例（`[3, null]`）でも点を描画します。
+
 ### ブラウザのデータ差し替え
 
 JS と WasmGC の両方で、`create()` 後に `renderer.setData(x, series)` を呼べます。
@@ -178,12 +204,13 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
 - `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
+- `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
 Y の自動範囲には、X の表示区間内にある表示中の系列の数値を使います。

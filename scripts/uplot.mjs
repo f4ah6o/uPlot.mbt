@@ -16,6 +16,7 @@ import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkDragZoom } from './demo-drag.mjs';
 import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
+import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import {
   checkNearestX, checkPreservedView, checkRawRows, checkRendererIsolation, checkSeriesVisibility,
 } from './renderer-browser.mjs';
@@ -518,6 +519,7 @@ if (command === 'demo') {
         await checkPreservedView(browser, server.url, configs[0]);
         await checkSeriesVisibility(browser, server.url, configs[0]);
         await checkSingletons(browser, server.url, configs[0]);
+        await checkIsolatedPoints(browser, server.url, configs[0]);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {

@@ -212,6 +212,15 @@ function wrapRenderer(target, api, renderer) {
       if (!renderer) return;
       const accepted = structuredClone(nextConfig);
       if (!renderer) return;
+      // JSON drops undefined properties and unboxes Boolean objects.
+      if (Array.isArray(accepted.series)) {
+        for (const style of accepted.series) {
+          if (style != null && hasOwn(style, 'showIsolatedPoints') &&
+              typeof style.showIsolatedPoints !== 'boolean') {
+            throw new TypeError('showIsolatedPoints must be a boolean.');
+          }
+        }
+      }
       const serialized = JSON.stringify(accepted, (_, value) => {
         // JSON would otherwise turn a non-finite Y into an accepted null gap.
         if (typeof value === 'number' && !Number.isFinite(value)) {

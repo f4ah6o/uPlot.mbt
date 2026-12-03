@@ -9,6 +9,7 @@ pub struct Case {
   y_auto_range : @uplot.YAutoRange
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
+  show_isolated_points : Array[Bool]
   operations : Array[Operation]
 }
 
@@ -39,6 +40,15 @@ fn field(object : Json, name : String) -> Json raise InvalidFixture {
     raise InvalidFixture("missing field: " + name)
   }
   value
+}
+
+///|
+fn optional_bool(object : Json, name : String) -> Bool raise InvalidFixture {
+  match optional_field(object, name) {
+    None | Some(False) => false
+    Some(True) => true
+    _ => raise InvalidFixture("invalid " + name)
+  }
 }
 
 ///|
@@ -143,14 +153,7 @@ pub fn Case::parse(text : String) -> Case raise {
       { color, width: number(field(style, "width")), }
     }),
     y_auto_range,
-    span_gaps: styles.map(style => {
-      match optional_field(style, "spanGaps") {
-        None => false
-        Some(True) => true
-        Some(False) => false
-        _ => raise InvalidFixture("invalid spanGaps")
-      }
-    }),
+    span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles: styles.map(style => {
       match optional_field(style, "pathStyle") {
         None | Some(String("linear")) => Linear
@@ -158,6 +161,9 @@ pub fn Case::parse(text : String) -> Case raise {
         Some(String("stepBefore")) => StepBefore
         _ => raise InvalidFixture("invalid pathStyle")
       }
+    }),
+    show_isolated_points: styles.map(style => {
+      optional_bool(style, "showIsolatedPoints")
     }),
     operations: items(field(config, "operations")).map(operation),
   }
@@ -176,6 +182,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     y_auto_range=self.y_auto_range,
     span_gaps=self.span_gaps,
     path_styles=self.path_styles,
+    show_isolated_points=self.show_isolated_points,
   )
 }
 

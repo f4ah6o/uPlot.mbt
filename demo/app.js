@@ -14,16 +14,27 @@ const announcement = document.querySelector('#sample-announcement');
 const previous = document.querySelector('#previous-sample');
 const next = document.querySelector('#next-sample');
 const samplePrompt = sample.textContent;
+const series = [
+  { name: 'Measured', color: '#005adc', width: 2 },
+  { name: 'Reference', color: '#a44900', width: 2 },
+];
+const seriesKey = document.querySelector('#series-key');
+for (const { name, color } of series) {
+  const label = document.createElement('li');
+  label.style.setProperty('--series-color', color);
+  label.textContent = name;
+  seriesKey.append(label);
+}
 const chart = {
   width: 640,
   height: 360,
   dpr: Math.min(window.devicePixelRatio || 1, 3),
   xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
   yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
-  series: [{ color: '#005adc', width: 2 }],
+  series,
   operations: [
-    { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 2, null, 4, 5]] },
-    { kind: 'data', x: [0, 1, 2, 3, 4], series: [[2, 3, null, 5, 7]] },
+    { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 2, null, 4, 5], [2, 3, { kind: 'undefined' }, 2.5, null]] },
+    { kind: 'data', x: [0, 1, 2, 3, 4], series: [[2, 3, null, 5, 7], [3, 4, 4, { kind: 'undefined' }, 6]] },
   ],
 };
 let renderer;
@@ -86,11 +97,11 @@ function sampleBound(x, edge, includeEqual) {
 }
 
 function sampleText(index) {
-  const { x, series } = chart.operations[dataset];
-  const y = series[0][index];
-  const label = y === null ? 'gap (null)' :
-    y === undefined || y.kind === 'undefined' ? 'gap (undefined)' : y;
-  return `X ${x[index]} · Value ${label}`;
+  const [x, values] = renderer.sampleAt(index);
+  return [`X ${x}`, ...values.map((value, i) => {
+    const label = value === null ? 'gap (null)' : value === undefined ? 'gap (undefined)' : value;
+    return `${series[i].name} ${label}`;
+  })].join(' · ');
 }
 
 function restoreSample() {

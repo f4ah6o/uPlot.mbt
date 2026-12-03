@@ -16,7 +16,7 @@ moon run scripts/uplot.mbtx -- verify
 
 | コマンド | 操作 |
 | --- | --- |
-| `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。データ更新、X 表示範囲の指定とリセット、描画ターゲットの切り替えができます。 |
+| `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。2 系列の値の確認、データ更新、X 表示範囲の指定とリセット、描画ターゲットの切り替えができます。 |
 | `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
 | `moon run scripts/uplot.mbtx -- record` | 固定 upstream を実行し、`fixtures/expected.json` とマニフェストの収録情報を更新します。 |
 | `moon run scripts/uplot.mbtx -- bench` | 1,000 点で生成・データ更新・表示範囲更新を計測します。DPR 1・2、ウォームアップ 5 回、測定 30 回です。Canvas の 1 画素を読み出せるまでを対象に、中央値と p95 をミリ秒で出力します。 |
@@ -56,14 +56,27 @@ CSS 座標が一致する場合や、異なる CSS 座標までの距離が等�
 座標が非有限または描画領域外の場合と、表示範囲にサンプルがない場合は `None` を返します。
 系列が `Null` や `Undefined` の点も選択対象です。
 検索は二分探索で行い、計算量は O(log n) です。
-デモでは描画領域にポインターを置くと、選択された X と系列の値を表示し、欠損の場合はその位置に欠損を表示します。
+
+`Chart::sample_at(index)` は、0 始まりのデータ行番号から `Some((x, samples))` を返します。
+`samples` は系列の設定順に並ぶ新しい `Array[Sample]` です。
+現在の表示範囲にかかわらず、受理したデータの値を `Value`、`Null`、`Undefined` のまま返します。
+負の番号、範囲外の番号、空のデータには `None` を返します。
+
+デモでは描画領域にポインターを置くと、選択された行の X と Measured・Reference の両系列の値を表示します。
+欠損は `gap (null)` と `gap (undefined)` で区別し、その行の値を表示します。
 最初の操作では、Next sample が表示範囲の先頭、Previous sample が末尾を選びます。
 以降は表示範囲内を入力順に移動し、欠損や同じ X の点も一つずつ選びます。端に達するとその方向のボタンは無効になります。
 ボタンで選んだ値は、ポインターが描画領域を離れると再表示されます。データ更新時と、X 表示範囲の変更で選択点が範囲外に出たときは、選択と読み上げ用のテキストを消去します。選択点が範囲内なら、選択を保持します。
 
 `Chart::layout` は範囲、実ピクセル単位の描画領域・目盛位置、クリップ済みの折れ線を返します。`Chart::draw` は白背景の `Canvas` を返します。native ではそのまま `Canvas::to_png()` を呼び出せます。型と引数の一覧は [pkg.generated.mbti](pkg.generated.mbti) にあります。
 
-## ブラウザの X 表示範囲
+## ブラウザのサンプル取得と X 表示範囲
+
+JS と WasmGC の `loadRenderer` が返すインスタンスの `sampleAt(index)` は、新しい `[x, values]` を返します。
+`values` の各要素は系列の設定順で、数値、`null`、または JavaScript の `undefined` です。
+入力設定で `Undefined` を指定するときは `{ kind: 'undefined' }` を使います。
+チャートが未生成、空、または行番号が無効な場合は `null` を返します。行番号は 0 以上かつ符号付き 32 ビット整数の範囲内にある JavaScript の数値を受け付けます。
+現在の表示範囲にかかわらず取得でき、Canvas は再描画されません。
 
 JS と WasmGC の `loadRenderer` が返すインスタンスでは、`create()` 後に `setXRange(min, max)` で X の範囲を指定し、`resetXRange()` で自動範囲に戻せます。
 どちらも Y を自動に設定し、受理すると `true` を返します。新しい範囲は `layout()` と座標検索にすぐ反映され、Canvas には次の `draw()` で反映されます。
@@ -79,6 +92,7 @@ Reset X range と Update data は X を自動範囲に戻し、入力欄を空�
 明示的に X・Y をズームした状態と、`TickAware` で Y を自動設定した状態でのサイズ変更を `uPlot.setSize` と比較します。
 固定 upstream と MoonBit はどちらもサイズ変更時に明示範囲を保持し、`TickAware` の自動 Y 範囲を新しい描画領域の高さに合わせて計算します。
 共通 X の検索は、線形 X 軸の描画領域内で、表示範囲内の一意のサンプルが最近傍になる場合に、固定 upstream の `posToIdx` と比較します。
+2 系列のサンプル取得は、その条件で選んだインデックスと、固定 upstream の `data` にある各系列の値を比較します。
 upstream の `posToIdx` は内部のインデックス範囲で検索し、プロット外の座標でも端のインデックスを返すことがあります。
 共通 X が `[0, 2, 4, 6, 8]` のとき、ズーム範囲 `[0.25, 7.75]` の両端では、どちらも表示範囲内の X `2` と `6` を選びます。
 範囲 `[4.25, 5.75]` にはサンプルがなく、upstream は両端で範囲外の X `4` と `6` を選び、MoonBit は `None` を返します。

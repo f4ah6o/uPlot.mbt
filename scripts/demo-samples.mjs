@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-const nullGap = 'X 2 · Value gap (null)';
+const nullGap = 'X 2 · Measured gap (null) · Reference gap (undefined)';
 
 export async function fillXRange(page, min, max) {
   await page.getByRole('spinbutton', { name: 'Minimum X' }).fill(String(min));
@@ -112,7 +112,7 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   await reset.focus();
   await page.keyboard.press('Tab');
   assert.ok(await focused(previous));
-  await step(() => page.keyboard.press('Enter'), 4, 'X 4 · Value 5');
+  await step(() => page.keyboard.press('Enter'), 4, 'X 4 · Measured 5 · Reference gap (null)');
   await page.keyboard.press('Tab');
   assert.ok(await focused(next), 'the disabled edge remains in the tab order');
   assert.ok(await next.isDisabled());
@@ -120,20 +120,20 @@ async function keyboardAndPointer(page, url, backend, prompt) {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await next.click({ force: true });
-  }, undefined, 'X 4 · Value 5');
+  }, undefined, 'X 4 · Measured 5 · Reference gap (null)');
   assert.ok(await focused(next));
 
-  await step(() => previous.click(), 3, 'X 3 · Value 4');
+  await step(() => previous.click(), 3, 'X 3 · Measured 4 · Reference 2.5');
   await step(() => page.keyboard.press('Space'), 2, nullGap);
-  await step(() => point(226), undefined, 'X 1 · Value 2');
+  await step(() => point(226), undefined, 'X 1 · Measured 2 · Reference 3');
   await step(() => point(15), undefined, nullGap); // Canvas margin, outside the plot.
-  await step(() => point(226), undefined, 'X 1 · Value 2');
+  await step(() => point(226), undefined, 'X 1 · Measured 2 · Reference 3');
   await step(() => page.mouse.move(1, 1), undefined, nullGap);
-  await step(() => point(226), undefined, 'X 1 · Value 2');
+  await step(() => point(226), undefined, 'X 1 · Measured 2 · Reference 3');
   await page.setViewportSize({ width: 760, height: 640 });
   await page.waitForFunction(text => document.querySelector('#sample').textContent === text, nullGap);
   await log.check();
-  await step(() => point(627), undefined, 'X 4 · Value 5');
+  await step(() => point(627), undefined, 'X 4 · Measured 5 · Reference gap (null)');
 
   // Tab through the labeled controls and submit a non-preset range from the number field.
   await page.getByRole('button', { name: 'Update data' }).focus();
@@ -185,37 +185,37 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   await checkAX(cdp, retained, true);
   await readout(nullGap);
   await log.afterPaint({ samePixels: true });
-  await step(() => next.click(), 3, 'X 3 · Value 4');
+  await step(() => next.click(), 3, 'X 3 · Measured 4 · Reference 2.5');
   assert.ok(await next.isDisabled());
   assert.ok(await focused(next));
-  await step(() => page.keyboard.press('Space'), undefined, 'X 3 · Value 4');
+  await step(() => page.keyboard.press('Space'), undefined, 'X 3 · Measured 4 · Reference 2.5');
   await step(() => previous.click(), 2, nullGap);
-  await step(() => page.keyboard.press('Enter'), 1, 'X 1 · Value 2');
+  await step(() => page.keyboard.press('Enter'), 1, 'X 1 · Measured 2 · Reference 3');
   assert.ok(await previous.isDisabled());
   assert.ok(await focused(previous), 'reaching the first visible sample must retain focus');
   await step(async () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await previous.click({ force: true });
-  }, undefined, 'X 1 · Value 2');
+  }, undefined, 'X 1 · Measured 2 · Reference 3');
   assert.ok(await focused(previous));
 
   await reset.focus();
   await page.keyboard.press('Space');
   assert.match(await status.innerText(), /^X 0 to 4 /);
   assert.deepEqual([await minimum.inputValue(), await maximum.inputValue()], ['', '']);
-  await readout('X 1 · Value 2');
+  await readout('X 1 · Measured 2 · Reference 3');
   await log.afterPaint();
-  await step(() => previous.click(), 0, 'X 0 · Value 1');
-  const excluded = 'Sample 1: X 0 · Value 1';
+  await step(() => previous.click(), 0, 'X 0 · Measured 1 · Reference 2');
+  const excluded = 'Sample 1: X 0 · Measured 1 · Reference 2';
   await checkAX(cdp, excluded, true);
   await fillXRange(page, 0.5, 3.5);
   await apply.click();
   await readout(prompt);
   await log.afterPaint({ cleared: true });
   await checkAX(cdp, excluded, false);
-  await step(() => next.click(), 1, 'X 1 · Value 2');
-  const replaced = 'Sample 2: X 1 · Value 2';
+  await step(() => next.click(), 1, 'X 1 · Measured 2 · Reference 3');
+  const replaced = 'Sample 2: X 1 · Measured 2 · Reference 3';
   await checkAX(cdp, replaced, true);
   await page.getByRole('button', { name: 'Update data' }).click();
   assert.match(await status.innerText(), /^X 0 to 4 · Y 1.5 to 7.5$/);
@@ -224,8 +224,8 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   await log.afterPaint({ cleared: true });
   await checkAX(cdp, replaced, false);
   await cdp.detach();
-  await step(() => next.click(), 0, 'X 0 · Value 2');
-  await step(() => next.click(), 1, 'X 1 · Value 3');
+  await step(() => next.click(), 0, 'X 0 · Measured 2 · Reference 3');
+  await step(() => next.click(), 1, 'X 1 · Measured 3 · Reference 4');
 }
 
 async function touch(page, url, backend) {
@@ -236,14 +236,14 @@ async function touch(page, url, backend) {
   const sample = page.locator('#sample');
   const log = await monitor(page);
   await next.tap();
-  assert.equal(await sample.innerText(), 'X 0 · Value 1');
-  await log.check(0, 'X 0 · Value 1');
+  assert.equal(await sample.innerText(), 'X 0 · Measured 1 · Reference 2');
+  await log.check(0, 'X 0 · Measured 1 · Reference 2');
   assert.ok(await previous.isDisabled());
   await previous.tap({ force: true });
-  assert.equal(await sample.innerText(), 'X 0 · Value 1');
+  assert.equal(await sample.innerText(), 'X 0 · Measured 1 · Reference 2');
   await log.check();
   await next.tap();
-  await log.check(1, 'X 1 · Value 2');
+  await log.check(1, 'X 1 · Measured 2 · Reference 3');
   await next.tap();
   assert.equal(await sample.innerText(), nullGap);
   await log.check(2, nullGap);
@@ -266,8 +266,8 @@ async function touch(page, url, backend) {
   await cdp.detach();
   await log.check();
   await previous.tap();
-  assert.equal(await sample.innerText(), 'X 1 · Value 2');
-  await log.check(1, 'X 1 · Value 2');
+  assert.equal(await sample.innerText(), 'X 1 · Measured 2 · Reference 3');
+  await log.check(1, 'X 1 · Measured 2 · Reference 3');
 
   const minimum = page.getByRole('spinbutton', { name: 'Minimum X' });
   await minimum.tap();
@@ -294,8 +294,9 @@ async function sharedXVariants(page, url, backend, prompt) {
     const operations = /^  operations: \[[\s\S]*?^  \],$/m;
     assert.match(source, operations);
     const inputs = [
-      { kind: 'data', x: [0, 1, 1, 2, 3, 4], series: [[1, 2, 2, null, { kind: 'undefined' }, 5]] },
-      { kind: 'data', x: [0, 4], series: [[1, 5]] },
+      { kind: 'data', x: [0, 1, 1, 2, 3, 4],
+        series: [[1, 2, 2, null, { kind: 'undefined' }, 5], [2, 3, 3.5, { kind: 'undefined' }, 4, null]] },
+      { kind: 'data', x: [0, 4], series: [[1, 5], [2, 4]] },
     ];
     await route.fulfill({
       contentType: 'text/javascript',
@@ -311,7 +312,7 @@ async function sharedXVariants(page, url, backend, prompt) {
   await page.getByRole('button', { name: 'Apply X range' }).click();
   await log.afterPaint();
   for (const [index, text] of [
-    [1, 'X 1 · Value 2'], [2, 'X 1 · Value 2'], [3, nullGap], [4, 'X 3 · Value gap (undefined)'],
+    [1, 'X 1 · Measured 2 · Reference 3'], [2, 'X 1 · Measured 2 · Reference 3.5'], [3, nullGap], [4, 'X 3 · Measured gap (undefined) · Reference 4'],
   ]) {
     await next.click();
     assert.equal(await sample.innerText(), text);
@@ -320,7 +321,7 @@ async function sharedXVariants(page, url, backend, prompt) {
   assert.ok(await next.isDisabled());
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Accessibility.enable');
-  const replaced = 'Sample 5: X 3 · Value gap (undefined)';
+  const replaced = 'Sample 5: X 3 · Measured gap (undefined) · Reference 4';
   await checkAX(cdp, replaced, true);
   await page.getByRole('button', { name: 'Update data' }).click();
   await log.afterPaint({ cleared: true });
@@ -337,12 +338,85 @@ async function sharedXVariants(page, url, backend, prompt) {
   await log.check();
 }
 
+async function rendererReadout(page, url, backend, prompt) {
+  await page.route('**/demo/renderer.js', async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    assert.match(source, /export async function loadRenderer\(/);
+    await route.fulfill({
+      contentType: 'text/javascript',
+      body: source.replace('export async function loadRenderer(', 'async function loadRendererImpl(') + `
+        export async function loadRenderer(...args) {
+          const renderer = await loadRendererImpl(...args);
+          const { prepare, layout, sampleAt } = renderer;
+          const trace = window.readoutTrace = { layouts: 0, indices: [] };
+          renderer.prepare = (config, canvas) => {
+            const input = structuredClone(config);
+            // Change the accepted row without changing the demo's fixture.
+            input.operations[0].x[1] = 1.125;
+            input.operations[0].series[0][1] = 2.25;
+            input.operations[0].series[1][1] = 3.125;
+            prepare(input, canvas);
+          };
+          renderer.layout = () => {
+            trace.layouts++;
+            return layout();
+          };
+          renderer.sampleAt = index => {
+            trace.indices.push(index);
+            return sampleAt(index);
+          };
+          return renderer;
+        }
+      `,
+    });
+  });
+  await openDemo(page, url, backend);
+  const key = page.getByRole('list', { name: 'Chart series' }).getByRole('listitem');
+  assert.deepEqual(await key.allTextContents(), ['Measured', 'Reference']);
+  const swatches = await key.evaluateAll(labels =>
+    labels.map(label => getComputedStyle(label, '::before').borderTopColor));
+  assert.deepEqual(swatches, ['rgb(0, 90, 220)', 'rgb(164, 73, 0)']);
+  const log = await monitor(page);
+  const canvas = await page.getByRole('img').boundingBox();
+  const sample = page.locator('#sample');
+  const text = 'X 1.125 · Measured 2.25 · Reference 3.125';
+  const layouts = await page.evaluate(() => window.readoutTrace.layouts);
+  const checkTrace = async (indices, phase) => {
+    assert.deepEqual(await page.evaluate(() => window.readoutTrace), { layouts, indices }, phase);
+  };
+  await page.mouse.move(canvas.x + 243, canvas.y + 40);
+  assert.equal(await sample.innerText(), text);
+  await log.check();
+  await checkTrace([1], 'hover reads row 1 once');
+  await page.mouse.move(1, 1);
+  assert.equal(await sample.innerText(), prompt);
+  const next = page.getByRole('button', { name: 'Next sample' });
+  // Keep the pointer outside the canvas and avoid a scroll-triggered restore.
+  await next.evaluate(button => button.focus({ preventScroll: true }));
+  assert.ok(await next.evaluate(button => document.activeElement === button));
+  await log.check();
+  await checkTrace([1], 'leaving the canvas and focusing Next add no reads');
+
+  const firstText = 'X 0 · Measured 1 · Reference 2';
+  await page.keyboard.press('Enter');
+  assert.equal(await sample.innerText(), firstText);
+  await log.check(0, firstText);
+  await checkTrace([1, 0], 'Enter reads row 0 once');
+
+  await page.keyboard.press('Space');
+  assert.equal(await sample.innerText(), text);
+  await log.check(1, text);
+  await checkTrace([1, 0, 1], 'Space reads row 1 once');
+}
+
 export async function checkSampleControls(browser, url, backends, prompt) {
   for (const backend of backends) {
     for (const [check, options] of [
       [keyboardAndPointer, { viewport: { width: 800, height: 640 } }],
       [touch, { viewport: { width: 375, height: 680 }, hasTouch: true, isMobile: true }],
       [sharedXVariants, { viewport: { width: 800, height: 640 } }],
+      [rendererReadout, { viewport: { width: 800, height: 640 } }],
     ]) {
       const page = await browser.newPage(options);
       try {
@@ -351,6 +425,6 @@ export async function checkSampleControls(browser, url, backends, prompt) {
         await page.close();
       }
     }
-    console.log(`PASS standalone demo ${backend}: sample controls, keyboard focus, touch, hover, live region and canvas guards`);
+    console.log(`PASS standalone demo ${backend}: renderer rows, sample controls, keyboard focus, touch, hover, live region and canvas guards`);
   }
 }

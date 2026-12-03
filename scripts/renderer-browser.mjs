@@ -295,3 +295,68 @@ export async function checkNearestX(browser, url, { xAxis, yAxis }) {
     }
   }
 }
+
+export async function checkRawRows(browser, url, { xAxis, yAxis }) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async ({ xAxis, yAxis }) => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const data = [[0, 2, 4, 6, 8], [1, null, 3.125, undefined, 5], [6, undefined, null, 3, 2]];
+      const oracle = new uPlot({
+        width: 640, height: 360,
+        scales: { x: { time: false } },
+        series: [{}, {}, {}],
+      }, data, document.querySelector('#upstream'));
+      await Promise.resolve();
+      const [x, ...samples] = data;
+      for (const backend of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(backend, font);
+        const other = await loadRenderer(backend, font);
+        const config = {
+          width: 640, height: 360, dpr: 1, xAxis, yAxis,
+          series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+          operations: [{
+            kind: 'data', x,
+            series: samples.map(values => values.map(value =>
+              value === undefined ? { kind: 'undefined' } : value)),
+          }],
+        };
+        renderer.prepare(config, document.createElement('canvas'));
+        renderer.create();
+        renderer.apply(0);
+        other.prepare({
+          ...config, operations: [{ kind: 'data', x: [0, 1], series: [[9, 10], [11, 12]] }],
+        }, document.createElement('canvas'));
+        other.create();
+        other.apply(0);
+        for (const [min, max, positions] of [[0, 8, [0, 2, 4.25, 6, 8]], [2, 6, [2, 3.75, 6]]]) {
+          oracle.batch(() => oracle.setScale('x', { min, max }));
+          if (!renderer.setXRange(min, max)) throw new Error(`${backend}: rejected X range`);
+          for (const value of positions) {
+            const index = oracle.posToIdx(oracle.valToPos(value, 'x'));
+            const nearest = renderer.nearestXSample(renderer.xValToPos(value));
+            // posToIdx covers selection. Read the pinned chart's raw data at that index.
+            const [expectedX, ...expected] = oracle.data.map(column => column[index]);
+            if (!nearest || nearest[0] !== index || nearest[1] !== expectedX) {
+              throw new Error(`${backend}: selected a different X row at ${value}`);
+            }
+            const row = renderer.sampleAt(nearest[0]);
+            if (!row || row[0] !== expectedX || row[1].length !== expected.length ||
+                !expected.every((sample, i) => Object.is(sample, row[1][i]))) {
+              throw new Error(`${backend}: raw samples differ at upstream index ${index}`);
+            }
+          }
+        }
+        if (JSON.stringify(other.sampleAt(0)) !== '[0,[9,11]]') {
+          throw new Error(`${backend}: reads or zoom affected a different renderer`);
+        }
+      }
+      oracle.destroy();
+    }, { xAxis, yAxis });
+    console.log('PASS JS and WasmGC: raw rows at pinned upstream indices and independent renderer instances');
+  } finally {
+    await page.close();
+  }
+}

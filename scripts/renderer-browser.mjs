@@ -1,3 +1,5 @@
+import { compareRange } from './compare.mjs';
+
 export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
   for (const target of ['js', 'wasm-gc']) {
     const page = await browser.newPage();
@@ -98,6 +100,47 @@ export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
 
         const beforeA = capture(a);
         const beforeB = capture(b);
+        const contextA = a.canvas.getContext('2d');
+        const putImageData = contextA.putImageData.bind(contextA);
+        let draws = 0;
+        contextA.putImageData = (...args) => {
+          draws++;
+          putImageData(...args);
+        };
+        const runtimeMin = 1.125;
+        const runtimeMax = 2.875;
+        if (!a.renderer.setXRange(runtimeMin, runtimeMax)) throw new Error('Runtime X rejected');
+        const explicitA = capture(a);
+        if (explicitA.layout.x_range.min !== runtimeMin || explicitA.layout.x_range.max !== runtimeMax ||
+            !samePixels(explicitA.pixels, beforeA.pixels) || String(explicitA.size) !== String(beforeA.size)) {
+          throw new Error(`${target}: runtime X should update layout before drawing`);
+        }
+        sample(a, 0, [2, 2]);
+        sample(b, 0, [0, 10]);
+        for (const [min, max] of [
+          ['', 2], [NaN, 2], [-Infinity, 2], [0, Infinity], [1, 1], [2, 1], [-1e308, 1e308],
+        ]) {
+          if (a.renderer.setXRange(min, max) !== false) throw new Error('Invalid runtime X accepted');
+          unchanged(a, explicitA, 'reject runtime X');
+          sample(a, 0, [2, 2]);
+        }
+        unchanged(b, beforeB, 'runtime X on peer');
+        if (draws !== 0) throw new Error('Runtime X painted without draw()');
+        a.renderer.draw();
+        const renderedA = capture(a);
+        if (samePixels(explicitA.pixels, renderedA.pixels)) throw new Error('Runtime X draw is unchanged');
+        canRedraw(b, beforeB, 'redraw B after runtime X');
+        unchanged(a, renderedA, 'redraw B after runtime X');
+        if (!a.renderer.resetXRange() || draws !== 1 ||
+            !samePixels(capture(a).pixels, renderedA.pixels)) {
+          throw new Error('Reset should accept auto X and leave pixels until draw()');
+        }
+        sample(a, 0, [0, 0]);
+        // Restore the prepared view for the existing resize and update checks.
+        a.renderer.apply(2);
+        a.renderer.draw();
+        unchanged(a, beforeA, 'restore prepared X');
+
         let rejected = false;
         try {
           // ImageData can be allocated, but the chart's axes do not fit.
@@ -124,14 +167,17 @@ export async function checkNearestX(browser, url, { xAxis, yAxis }) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
-      await page.evaluate(async ({ dpr, xAxis, yAxis }) => {
+      const runtime = await page.evaluate(async ({ dpr, xAxis, yAxis }) => {
         if (devicePixelRatio !== dpr) throw new Error(`Expected DPR ${dpr}, got ${devicePixelRatio}`);
         const { loadFont, loadRenderer } = await import('/demo/renderer.js');
         const font = await loadFont();
         const x = [0, 2, 4, 6, 8];
         const series = [[1, null, { kind: 'undefined' }, 4, 5]];
         const upstream = new uPlot({
-          width: 640, height: 360, scales: { x: { time: false } },
+          width: 640, height: 360, scales: {
+            x: { time: false },
+            y: { range: (_chart, min, max) => min == null ? [0, 100] : uPlot.rangeNum(min, max, 0.1, true) },
+          },
           series: [{}, {}],
         }, [x, [1, null, undefined, 4, 5]], document.querySelector('#upstream'));
         await Promise.resolve();
@@ -179,6 +225,39 @@ export async function checkNearestX(browser, url, { xAxis, yAxis }) {
         if (upstream.posToIdx(-1) !== 0 || upstream.posToIdx(oraclePosition(8) + 1) !== 4) {
           throw new Error('Expected pinned upstream to select endpoints outside the plot');
         }
+        const comparisons = [];
+        if (dpr !== 1.25) {
+          function compareRuntime(stage, axes) {
+            for (const { renderer, target } of backends) {
+              const layout = renderer.layout();
+              for (const axis of axes) {
+                const { min, max } = upstream.scales[axis];
+                comparisons.push({
+                  actual: layout[axis + '_range'], expected: { min, max }, label: `${target} DPR ${dpr} ${stage} ${axis}`,
+                });
+              }
+            }
+          }
+          for (const [min, max, axes] of [
+            [-0.375, 8.625, ['x', 'y']], // Both charts autoscale Y over all data.
+            [0.625, 7.125, ['x']], // Upstream may include points beyond the inclusive X interval.
+          ]) {
+            upstream.batch(() => upstream.setScale('x', { min, max }));
+            for (const { renderer } of backends) {
+              if (!renderer.setXRange(min, max)) throw new Error('Runtime X rejected');
+            }
+            compareRuntime(`explicit [${min}, ${max}]`, axes);
+            compare([2, 3.2, 4, 5.8, 6], min, max, 397.25);
+          }
+          check(0, [1, 2]);
+          check(397.25, [3, 6]);
+          upstream.batch(() => upstream.setScale('x', { min: null, max: null }));
+          for (const { renderer } of backends) {
+            if (!renderer.resetXRange()) throw new Error('Reset X rejected');
+          }
+          compareRuntime('reset', ['x', 'y']);
+          compare([0, 2, 4, 6, 8], 0, 8, 397.25);
+        }
         apply(1);
         upstream.batch(() => upstream.setScale('x', { min: 2, max: 6 }));
         compare([2, 2.8, 4, 5.2, 6], 2, 6, 397.25);
@@ -206,7 +285,10 @@ export async function checkNearestX(browser, url, { xAxis, yAxis }) {
         check(threshold + 1.0e-8, [3, 16]);
         check(327.5, [3, 16]);
         upstream.destroy();
+        return comparisons;
       }, { dpr, xAxis, yAxis });
+      for (const { actual, expected, label } of runtime) compareRange(actual, expected, label);
+      if (runtime.length) console.log(`PASS JS and WasmGC DPR ${dpr}: runtime X and reset vs pinned setScale, Y over common data`);
       console.log(`PASS JS and WasmGC DPR ${dpr}: nearest X, pinned posToIdx overlap and deviations`);
     } finally {
       await page.close();

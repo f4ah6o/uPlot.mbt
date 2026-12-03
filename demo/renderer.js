@@ -87,6 +87,11 @@ export async function loadRenderer(target, font) {
       image = nextImage;
       resized = true;
     },
+    setXRange(min, max) {
+      if (!Number.isFinite(min) || !Number.isFinite(max)) return false;
+      return Boolean(api.set_x_range(renderer, min, max));
+    },
+    resetXRange: () => Boolean(api.reset_x_range(renderer)),
     draw() {
       const pixels = api.render(renderer);
       if (target === 'js') {

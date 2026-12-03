@@ -3,7 +3,11 @@ import { loadFont, loadRenderer } from './renderer.js';
 const canvas = document.querySelector('canvas');
 const target = document.querySelector('#target');
 const data = document.querySelector('#data');
-const view = document.querySelector('#view');
+const rangeForm = document.querySelector('#x-range');
+const rangeControls = rangeForm.querySelector('fieldset');
+const minX = document.querySelector('#x-min');
+const maxX = document.querySelector('#x-max');
+const rangeError = document.querySelector('#x-range-error');
 const status = document.querySelector('#chart-status');
 const sample = document.querySelector('#sample');
 const announcement = document.querySelector('#sample-announcement');
@@ -20,8 +24,6 @@ const chart = {
   operations: [
     { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 2, null, 4, 5]] },
     { kind: 'data', x: [0, 1, 2, 3, 4], series: [[2, 3, null, 5, 7]] },
-    { kind: 'view', x: [0.5, 3.5], y: null },
-    { kind: 'view', x: null, y: null },
   ],
 };
 let renderer;
@@ -31,7 +33,7 @@ let firstSample = 0;
 let endSample = 0;
 let selected = null;
 let dataset = 0;
-let zoomed = false;
+let confirmedX = null;
 const font = loadFont();
 
 function paint() {
@@ -46,7 +48,20 @@ function paint() {
   restoreSample();
   syncSampleButtons();
   status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
-  view.textContent = zoomed ? 'Reset zoom' : 'Zoom in';
+}
+
+function showRangeError(message = '', invalidFields = []) {
+  for (const input of [minX, maxX]) {
+    if (invalidFields.includes(input)) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+  if (rangeError.textContent !== message) rangeError.textContent = message;
+}
+
+function syncRangeFields() {
+  minX.value = confirmedX?.min ?? '';
+  maxX.value = confirmedX?.max ?? '';
+  showRangeError();
 }
 
 function showSample(text) {
@@ -146,18 +161,22 @@ window.addEventListener('scroll', restoreSample, { capture: true, passive: true 
 window.addEventListener('resize', restoreSample);
 
 async function switchRenderer() {
-  target.disabled = data.disabled = view.disabled = true;
+  target.disabled = data.disabled = rangeControls.disabled = true;
   firstSample = endSample = 0;
   syncSampleButtons();
   restoreSample();
   try {
-    renderer = await loadRenderer(target.value, await font);
-    renderer.prepare(chart, canvas);
-    renderer.create();
-    renderer.apply(dataset);
-    if (zoomed) renderer.apply(2);
+    const candidate = await loadRenderer(target.value, await font);
+    candidate.prepare(chart, canvas);
+    candidate.create();
+    candidate.apply(dataset);
+    if (confirmedX && !candidate.setXRange(confirmedX.min, confirmedX.max)) {
+      throw new Error('The renderer could not restore the X range.');
+    }
+    renderer = candidate;
+    syncRangeFields();
     paint();
-    data.disabled = view.disabled = false;
+    data.disabled = rangeControls.disabled = false;
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -171,12 +190,42 @@ data.addEventListener('click', () => {
   renderer.apply(nextDataset);
   dataset = nextDataset;
   clearSelection();
-  zoomed = false;
+  confirmedX = null;
+  syncRangeFields();
   paint();
 });
-view.addEventListener('click', () => {
-  renderer.apply(zoomed ? 3 : 2);
-  zoomed = !zoomed;
+rangeForm.addEventListener('input', () => showRangeError());
+rangeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (rangeControls.disabled) return;
+  const invalidFields = [minX, maxX].filter(input =>
+    input.validity.badInput || !Number.isFinite(input.valueAsNumber));
+  if (invalidFields.length) {
+    showRangeError('Enter a finite number for each X limit.', invalidFields);
+    return;
+  }
+  const min = minX.valueAsNumber;
+  const max = maxX.valueAsNumber;
+  if (!(min < max)) {
+    showRangeError('Minimum X must be less than maximum X.', [minX, maxX]);
+    return;
+  }
+  if (!renderer.setXRange(min, max)) {
+    showRangeError('This X range cannot be displayed. Choose a different minimum or maximum.', [minX, maxX]);
+    return;
+  }
+  confirmedX = { min, max };
+  syncRangeFields();
+  paint();
+});
+document.querySelector('#reset-x').addEventListener('click', () => {
+  if (rangeControls.disabled) return;
+  if (!renderer.resetXRange()) {
+    showRangeError('The automatic X range could not be restored.');
+    return;
+  }
+  confirmedX = null;
+  syncRangeFields();
   paint();
 });
 await switchRenderer();

@@ -18,7 +18,8 @@ import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import {
-  checkNearestX, checkPreservedView, checkRawRows, checkRendererIsolation, checkRuntimeView, checkSeriesVisibility,
+  checkLiveDprOracle, checkNearestX, checkPreservedView, checkRawRows, checkRendererIsolation,
+  checkRuntimeView, checkSeriesVisibility,
 } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -515,6 +516,7 @@ if (command === 'demo') {
         await checkRendererIsolation(browser, server.url, configs[0]);
         await checkRgbaCopy(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
+        await checkLiveDprOracle(browser, server.url);
         await checkRuntimeView(browser, server.url, configs.find(({ id }) => id === 'mixed'));
         await checkRawRows(browser, server.url, configs[0]);
         await checkPreservedView(browser, server.url, configs[0]);

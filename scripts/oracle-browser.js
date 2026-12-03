@@ -114,6 +114,12 @@ export function prepareUpstream(config) {
   let chart;
   return {
     create() { chart = new uPlot(options, data[0], host); },
+    resize(width, height, dpr) {
+      chart.batch(() => {
+        chart.setPxRatio(dpr);
+        chart.setSize({ width, height });
+      });
+    },
     apply(index) {
       const op = config.operations[index];
       chart.batch(() => {

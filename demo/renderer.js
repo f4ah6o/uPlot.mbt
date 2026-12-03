@@ -181,37 +181,55 @@ function wrapRenderer(target, api, renderer) {
   let canvas;
   let currentSize;
   let resized = false;
-  // The bridge can commit before a Canvas setter throws, leaving currentSize unchanged.
+  let hostGeometryComplete = false;
   let lifecycleGeneration = 0;
 
-  // User-provided inputs and wrapped Canvas methods can synchronously destroy
-  // the renderer. Check again before committing state or touching the canvas.
-  function allocateImage(context, width, height, dpr) {
-    const [w, h] = backingSize(width, height, dpr);
-    if (!renderer) return;
-    const createImageData = context.createImageData;
-    if (renderer) return createImageData.call(context, w, h);
+  function isCurrent(generation) {
+    return renderer !== undefined && generation === lifecycleGeneration;
   }
 
-  function sizeCanvas(canvas, width, height, image) {
-    const pixelsWide = image.width;
-    if (!renderer) return false;
-    const pixelsHigh = image.height;
-    if (!renderer) return false;
-    const cssWidth = width + 'px';
-    if (!renderer) return false;
-    const cssHeight = height + 'px';
-    if (!renderer) return false;
-    canvas.width = pixelsWide;
-    if (!renderer) return false;
-    canvas.height = pixelsHigh;
-    if (!renderer) return false;
+  // Canvas hooks can synchronously replace the chart or accept another size.
+  function allocateImage(context, width, height, dpr, generation) {
+    const [pixelWidth, pixelHeight] = backingSize(width, height, dpr);
+    if (!isCurrent(generation)) return;
+    const createImageData = context.createImageData;
+    if (!isCurrent(generation)) return;
+    const image = Reflect.apply(createImageData, context, [pixelWidth, pixelHeight]);
+    if (!isCurrent(generation)) return;
+    const actualWidth = image.width;
+    if (!isCurrent(generation)) return;
+    const actualHeight = image.height;
+    if (!isCurrent(generation)) return;
+    if (actualWidth !== pixelWidth || actualHeight !== pixelHeight) {
+      throw new RangeError('Unexpected ImageData size.');
+    }
+    return { image, pixelWidth, pixelHeight };
+  }
+
+  function sizeCanvas(canvas, width, height, { pixelWidth, pixelHeight }, generation) {
+    hostGeometryComplete = false;
+    canvas.width = pixelWidth;
+    if (!isCurrent(generation)) return false;
+    canvas.height = pixelHeight;
+    if (!isCurrent(generation)) return false;
     const style = canvas.style;
-    if (!renderer) return false;
-    style.width = cssWidth;
-    if (!renderer) return false;
-    style.height = cssHeight;
-    return Boolean(renderer);
+    if (!isCurrent(generation)) return false;
+    style.width = width + 'px';
+    if (!isCurrent(generation)) return false;
+    style.height = height + 'px';
+    if (!isCurrent(generation)) return false;
+    hostGeometryComplete = true;
+    return true;
+  }
+
+  function finishResize(width, height, dpr, allocation) {
+    // Keep the logical geometry and image aligned with the committed core.
+    // A borrowed setter can throw or leave the host only partially sized.
+    const generation = ++lifecycleGeneration;
+    currentSize = { width, height, dpr };
+    image = allocation.image;
+    resized = true;
+    return sizeCanvas(canvas, width, height, allocation, generation);
   }
 
   function encodeInput(value) {
@@ -232,8 +250,9 @@ function wrapRenderer(target, api, renderer) {
     },
     prepare(nextConfig, nextCanvas) {
       if (!renderer) return;
+      const generation = lifecycleGeneration;
       const accepted = structuredClone(nextConfig);
-      if (!renderer) return;
+      if (!isCurrent(generation)) return;
       // JSON drops undefined properties and unboxes Boolean objects.
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
@@ -250,58 +269,59 @@ function wrapRenderer(target, api, renderer) {
         }
         return value;
       });
-      if (!renderer) return;
+      if (!isCurrent(generation)) return;
       const { width, height, dpr } = accepted;
       const getContext = nextCanvas.getContext;
-      if (!renderer) return;
-      const nextContext = getContext.call(nextCanvas, '2d', { willReadFrequently: true });
-      if (!renderer) return;
-      const nextImage = allocateImage(nextContext, width, height, dpr);
-      if (!renderer) return;
+      if (!isCurrent(generation)) return;
+      const nextContext = Reflect.apply(getContext, nextCanvas, ['2d', { willReadFrequently: true }]);
+      if (!isCurrent(generation)) return;
+      const allocation = allocateImage(nextContext, width, height, dpr, generation);
+      if (!allocation) return;
       const input = encodeInput(serialized);
-      if (!renderer) return;
+      if (!isCurrent(generation)) return;
       api.prepare(renderer, input);
-      lifecycleGeneration++;
-      if (!sizeCanvas(nextCanvas, width, height, nextImage)) return;
+      const preparedGeneration = ++lifecycleGeneration;
       config = accepted;
       canvas = nextCanvas;
       context = nextContext;
-      image = nextImage;
+      image = allocation.image;
       currentSize = undefined;
-      resized = false;
+      resized = true;
+      if (sizeCanvas(nextCanvas, width, height, allocation, preparedGeneration)) resized = false;
     },
     create() {
-      if (!renderer) return;
+      if (!config) return;
+      const generation = lifecycleGeneration;
       const { width, height, dpr } = config;
-      const nextImage = resized ? allocateImage(context, width, height, dpr) : image;
-      if (!renderer) return;
+      const allocation = resized ? allocateImage(context, width, height, dpr, generation) : undefined;
+      if (!isCurrent(generation)) return;
       api.create(renderer);
-      lifecycleGeneration++;
-      if (resized) {
-        if (!sizeCanvas(canvas, width, height, nextImage)) return;
-        image = nextImage;
-        resized = false;
+      if (allocation) {
+        if (finishResize(width, height, dpr, allocation)) resized = false;
+      } else {
+        lifecycleGeneration++;
+        currentSize = { width, height, dpr };
       }
-      currentSize = { width, height };
     },
     apply(index) {
-      if (!renderer) return;
-      const operations = config.operations;
+      if (!currentSize) return;
+      const generation = lifecycleGeneration;
       // Resolve an object's property key before entering the JS bridge so
       // its array lookup cannot run caller coercion with a live chart handle.
       const key = Object(index) === index ? Reflect.ownKeys({ [index]: null })[0] : index;
-      if (!renderer) return;
-      const op = operations[key];
-      const resize = op?.kind === 'resize';
-      const nextImage = resize ? allocateImage(context, op.width, op.height, config.dpr) : undefined;
-      if (!renderer) return;
-      const bridgeIndex = target === 'wasm-gc' ? +index : key;
-      if (!renderer) return;
-      if (api.apply(renderer, bridgeIndex)) lifecycleGeneration++;
-      if (!resize || !sizeCanvas(canvas, op.width, op.height, nextImage)) return;
-      image = nextImage;
-      if (currentSize) currentSize = { width: op.width, height: op.height };
-      resized = true;
+      if (!isCurrent(generation)) return;
+      const bridgeIndex = target === 'wasm-gc' ? (+index | 0) : key;
+      if (!isCurrent(generation)) return;
+      const op = config.operations[bridgeIndex];
+      if (op?.kind === 'resize') {
+        const { dpr } = currentSize;
+        const allocation = allocateImage(context, op.width, op.height, dpr, generation);
+        if (!allocation) return;
+        api.apply(renderer, bridgeIndex);
+        finishResize(op.width, op.height, dpr, allocation);
+      } else {
+        api.apply(renderer, bridgeIndex);
+      }
     },
     setData(x, series, options) {
       if (!currentSize) return false;
@@ -332,27 +352,22 @@ function wrapRenderer(target, api, renderer) {
         return false;
       }
     },
-    setSize(width, height) {
+    setSize(width, height, dpr = currentSize?.dpr) {
       // Match the constructor's fractional CSS sizes and pass Doubles to both backends.
       if (!currentSize || !Number.isFinite(width) || !Number.isFinite(height) ||
-          width <= 0 || height <= 0 ||
-          (width === currentSize.width && height === currentSize.height)) return false;
-      let nextImage;
-      let nextSize;
+          width <= 0 || height <= 0 || !Number.isFinite(dpr) || dpr <= 0 ||
+          (hostGeometryComplete && width === currentSize.width &&
+            height === currentSize.height && dpr === currentSize.dpr)) return false;
+      const generation = lifecycleGeneration;
+      let allocation;
       try {
-        nextSize = { width, height };
-        nextImage = allocateImage(context, width, height, config.dpr);
-        if (!renderer || !api.set_size(renderer, width, height)) return false;
+        allocation = allocateImage(context, width, height, dpr, generation);
+        if (!allocation || !api.set_size(renderer, width, height, dpr)) return false;
       } catch {
         return false;
       }
-      lifecycleGeneration++;
       // Canvas dimension assignments clear pixels. Allocate and validate the layout first.
-      if (!sizeCanvas(canvas, width, height, nextImage)) return false;
-      image = nextImage;
-      currentSize = nextSize;
-      resized = true;
-      return true;
+      return finishResize(width, height, dpr, allocation);
     },
     setSeriesVisible(index, visible) {
       if (!currentSize || typeof visible !== 'boolean' || !Number.isInteger(index) ||
@@ -379,12 +394,14 @@ function wrapRenderer(target, api, renderer) {
     },
     resetXRange: () => Boolean(renderer && api.reset_x_range(renderer)),
     draw() {
-      if (!renderer) return;
+      if (!currentSize) return;
+      const generation = lifecycleGeneration;
+      const frame = image;
       const pixels = api.render(renderer);
-      const data = image.data;
-      if (!renderer) return;
+      const data = frame.data;
+      if (!isCurrent(generation)) return;
       if (target === 'js') {
-        if (!copyRgba(pixels, data, image)) {
+        if (!copyRgba(pixels, data, frame)) {
           for (let i = 0; i < data.length; i++) data[i] = api.byte_at(pixels, i);
         }
       } else {
@@ -393,16 +410,16 @@ function wrapRenderer(target, api, renderer) {
           words.setInt32(offset, api.rgba_at(pixels, offset >>> 2), true);
         }
       }
-      if (!renderer) return;
+      if (!isCurrent(generation)) return;
       const putImageData = context.putImageData;
-      if (renderer) putImageData.call(context, image, 0, 0);
+      if (isCurrent(generation)) Reflect.apply(putImageData, context, [frame, 0, 0]);
     },
-    layout: () => renderer ? snapshot(api.layout_snapshot(renderer)) : null,
+    layout: () => currentSize ? snapshot(api.layout_snapshot(renderer)) : null,
     plotBox: () => renderer && currentSize ? snapshot(api.plot_box_snapshot(renderer)) : null,
     xValToPos(value) {
-      if (!renderer) return null;
+      if (!currentSize) return null;
       if (target === 'wasm-gc') value = +value;
-      if (!renderer) return null;
+      if (!currentSize) return null;
       const position = api.x_val_to_pos(renderer, value);
       return renderer ? position : null;
     },

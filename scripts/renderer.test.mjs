@@ -233,7 +233,7 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(renderer.plotBox(), previousLayout.plot);
     renderer.prepare(config, canvas);
     assert.equal(renderer.plotBox(), null);
-    assert.deepEqual(renderer.layout(), previousLayout);
+    assert.equal(renderer.layout(), null);
     renderer.create();
     assert.deepEqual(renderer.plotBox(), expected);
     assert.deepEqual(peer.plotBox(), expected);
@@ -651,6 +651,227 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.create();
     assert.deepEqual(canvas.dimensions(), dimensions);
     assert.equal(renderer.setSize(width, height), false);
+  });
+
+  test(`${target}: explicit DPR is atomic and becomes the live resize ratio`, async t => {
+    const { renderer, canvas, config } = await setup(t, target, { width: 480, height: 240, dpr: 1 });
+    const baseline = [renderer.layout(), canvas.dimensions(), canvas.pixels];
+    const allocations = canvas.allocations;
+    for (const dpr of [0, -1, NaN, Infinity, 2n, '2', null, {}, new Number(2),
+      Number.MIN_VALUE, Number.MAX_VALUE]) {
+      assert.equal(renderer.setSize(480, 240, dpr), false);
+    }
+    for (const [width, height, dpr] of [
+      [16_384.5, 100, 2], [120, 16_384.5, 2], [2048.25, 2047.75, 2],
+    ]) {
+      assert.equal(renderer.setSize(width, height, dpr), false);
+    }
+    assert.equal(renderer.setSize(480, 240, undefined), false);
+    assert.equal(canvas.allocations, allocations);
+    assert.equal(renderer.setSize(100, 240, 2), false); // No room for the axes.
+    assert.equal(renderer.setSize(110, 80, 22), false); // Axis font exceeds 256 pixels.
+    canvas.failAllocation = true;
+    assert.equal(renderer.setSize(480, 240, 2), false);
+    canvas.failAllocation = false;
+    assert.deepEqual([renderer.layout(), canvas.dimensions(), canvas.pixels], baseline);
+    assert.equal(canvas.pixels, baseline[2]);
+
+    const encode = t.mock.method(TextEncoder.prototype, 'encode', () => assert.fail('resize encoded input'));
+    try {
+      assert.equal(renderer.setSize(480, 240, 1.25), true);
+    } finally {
+      encode.mock.restore();
+    }
+    assert.deepEqual(canvas.dimensions(), [600, 300, '480px', '240px']);
+    assert.equal(canvas.pixels, undefined);
+    assert.equal(renderer.setSize(480, 240, 1.2501), true);
+    assert.deepEqual(canvas.dimensions(), [600, 300, '480px', '240px']);
+    assert.equal(renderer.layout().plot.width, (480 - 104) * 1.2501);
+    assert.equal(renderer.setSize(480.125, 240, undefined), true);
+    assert.deepEqual(canvas.dimensions(), [600, 300, '480.125px', '240px']);
+    assert.equal(renderer.setSize(480.125, 240), false);
+    assert.equal(renderer.setSize(480, 240, 2), true);
+    renderer.apply(1);
+    assert.deepEqual(canvas.dimensions(), [832, 512, '416px', '256px']);
+    assert.equal(renderer.setSize(480, 240), true);
+    assert.deepEqual(canvas.dimensions(), [960, 480, '480px', '240px']);
+    renderer.draw();
+    assert.ok(canvas.pixels.some(value => value !== 255));
+    renderer.create();
+    assert.deepEqual(canvas.dimensions(), baseline[1]);
+    assert.equal(renderer.setSize(480, 240), false);
+
+    renderer.prepare({ ...config, series: [{ ...config.series[0], width: 150 }] }, canvas);
+    assert.equal(renderer.layout(), null);
+    assert.equal(renderer.setXRange(1, 2), false);
+    renderer.draw();
+    renderer.create();
+    const layout = renderer.layout();
+    assert.equal(renderer.setSize(480, 240, 2), false); // Effective series width exceeds 256 pixels.
+    assert.deepEqual(renderer.layout(), layout);
+    assert.deepEqual(canvas.dimensions(), baseline[1]);
+  });
+
+  test(`${target}: an in-flight resize cannot overwrite a newer geometry`, async t => {
+    mockBridgeFetch(t, target);
+    const config = chartConfig({ width: 480, height: 240, dpr: 1 });
+    for (const action of ['getter', 'resize', 'create', 'prepare', 'destroy', 'image getter', 'setter prepare', 'setter resize']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      const successor = new Canvas();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      const allocate = canvas.context.createImageData;
+      const width = Object.getOwnPropertyDescriptor(Canvas.prototype, 'width');
+      // Force create() to allocate so this also tests competing allocations.
+      assert.equal(renderer.setSize(480, 240, 1.25), true);
+      if (action === 'getter') {
+        Object.defineProperty(canvas.context, 'createImageData', {
+          configurable: true,
+          get() {
+            delete canvas.context.createImageData;
+            canvas.context.createImageData = allocate;
+            renderer.apply(1);
+            return () => assert.fail('stale allocator was called');
+          },
+        });
+      } else if (action.startsWith('setter')) {
+        Object.defineProperty(canvas, 'width', {
+          configurable: true, get: width.get,
+          set(value) {
+            width.set.call(canvas, value);
+            delete canvas.width;
+            if (action === 'setter prepare') {
+              renderer.prepare({ ...config, dpr: 1.5 }, successor);
+              renderer.create();
+              renderer.apply(0);
+            } else {
+              assert.equal(renderer.setSize(416, 256), true);
+            }
+            renderer.draw();
+          },
+        });
+      } else {
+        canvas.context.createImageData = (...args) => {
+          canvas.context.createImageData = allocate;
+          const image = allocate(...args);
+          if (action === 'resize') assert.equal(renderer.setSize(416, 256, 1.5), true);
+          if (action === 'create') renderer.create();
+          if (action === 'prepare') renderer.prepare({ ...config, dpr: 1.5 }, successor);
+          if (action === 'destroy') renderer.destroy();
+          if (action === 'image getter') return {
+            get width() { renderer.apply(1); return image.width; },
+            get height() { assert.fail('stale image height was read'); },
+          };
+          return image;
+        };
+      }
+      assert.equal(renderer.setSize(480, 240, 2), false, action);
+      const dimensions = {
+        getter: [520, 320, '416px', '256px'],
+        resize: [624, 384, '416px', '256px'],
+        create: [480, 240, '480px', '240px'],
+        prepare: [600, 300, '480px', '240px'],
+        destroy: [600, 300, '480px', '240px'],
+        'image getter': [520, 320, '416px', '256px'],
+        'setter prepare': [960, 300, '480px', '240px'],
+        'setter resize': [832, 512, '416px', '256px'],
+      };
+      assert.deepEqual(canvas.dimensions(), dimensions[action], action);
+      if (action === 'prepare' || action === 'destroy') assert.equal(renderer.layout(), null, action);
+      if (action === 'prepare' || action === 'setter prepare') {
+        assert.deepEqual(successor.dimensions(), [720, 360, '480px', '240px'], action);
+        if (action === 'prepare') renderer.create();
+        assert.equal(renderer.setSize(500, 250), true, action);
+        assert.deepEqual(successor.dimensions(), [750, 375, '500px', '250px'], action);
+      }
+      renderer.draw();
+    }
+  });
+
+  test(`${target}: throwing borrowed width setter leaves a coherent committed DPR and image`, async t => {
+    const { renderer, canvas } = await setup(t, target, { width: 480, height: 240, dpr: 1 });
+    const width = Object.getOwnPropertyDescriptor(Canvas.prototype, 'width');
+    const failure = new Error('width setter threw after writing');
+    const put = canvas.context.putImageData;
+    for (const [args, dpr] of [[[480, 240, 2], 2], [[490, 245], 2]]) {
+      const [w, h] = args;
+      Object.defineProperty(canvas, 'width', {
+        configurable: true, get: width.get,
+        set(value) { width.set.call(canvas, value); throw failure; },
+      });
+      const oldHeight = canvas.height;
+      assert.throws(() => renderer.setSize(...args), error => error === failure);
+      assert.equal(canvas.width, w * dpr);
+      assert.equal(canvas.height, oldHeight);
+      assert.equal(renderer.layout().plot.width, (w - 104) * dpr);
+      delete canvas.width;
+
+      let draws = 0;
+      canvas.context.putImageData = image => {
+        draws++;
+        assert.deepEqual([image.width, image.height], [w * dpr, h * dpr]);
+        assert.ok(image.data.every((value, index) => index % 4 !== 3 || value === 255));
+      };
+      renderer.draw();
+      assert.equal(draws, 1);
+      canvas.context.putImageData = put;
+      assert.equal(renderer.setSize(w, h, undefined), true);
+      assert.equal(renderer.setSize(w, h, undefined), false);
+      renderer.apply(1);
+      assert.deepEqual(canvas.dimensions(), [832, 512, '416px', '256px']);
+      assert.equal(renderer.setSize(480, 240), true);
+      renderer.draw();
+    }
+  });
+
+  test(`${target}: identical resize repairs interrupted host geometry`, async t => {
+    mockBridgeFetch(t, target);
+    const config = chartConfig({ width: 480, height: 240, dpr: 1 });
+    for (const [property, args, retry, dpr, partial] of [
+      ['width', [416, 256], [416, 256], 1, [480, 240]],
+      ['height', [416, 256, 2], [416, 256, 2], 2, [832, 240]],
+      ['width', [416, 256, 2], [416, 256], 2, [480, 240]],
+    ]) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      const failure = new Error(`${property} setter threw before writing`);
+      const descriptor = Object.getOwnPropertyDescriptor(Canvas.prototype, property);
+      Object.defineProperty(canvas, property, {
+        configurable: true, get: descriptor.get,
+        set() { throw failure; },
+      });
+      const put = t.mock.method(canvas.context, 'putImageData');
+      assert.throws(() => renderer.setSize(...args), error => error === failure);
+      assert.deepEqual(canvas.dimensions(), [...partial, '480px', '240px']);
+      const committedLayout = renderer.layout();
+      assert.equal(committedLayout.plot.width, (416 - 104) * dpr);
+      delete canvas[property];
+
+      assert.equal(renderer.setSize(...retry), true);
+      assert.deepEqual(canvas.dimensions(), [416 * dpr, 256 * dpr, '416px', '256px']);
+      assert.deepEqual(renderer.layout(), committedLayout);
+      assert.equal(put.mock.callCount(), 0);
+      renderer.draw();
+      assert.equal(put.mock.callCount(), 1);
+      const pixels = canvas.pixels;
+      const allocations = canvas.allocations;
+      for (const dimension of ['width', 'height']) {
+        Object.defineProperty(canvas, dimension, {
+          set() { assert.fail('synchronized resize wrote a backing dimension'); },
+        });
+        Object.defineProperty(canvas.style, dimension, {
+          set() { assert.fail('synchronized resize wrote a CSS dimension'); },
+        });
+      }
+      assert.equal(renderer.setSize(...retry), false);
+      assert.equal(canvas.allocations, allocations);
+      assert.equal(canvas.pixels, pixels);
+    }
   });
 
   test(`${target}: public size rejects a valid backing size with excessive tick density`, async t => {

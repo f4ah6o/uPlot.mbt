@@ -187,3 +187,76 @@ test "the rounded backing store must fit the pixel budget" {
   chart.set_size(4096, 4096)
   assert_eq((chart.size.pixel_width, chart.size.pixel_height), (4096, 4096))
 }
+
+///|
+test "live DPR and layout match a fresh chart, including retained zoom and visibility" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let x_axis = Axis::new("X", 28, 50)
+  let y_axis = Axis::new("Y", 56, 30)
+  let series = [
+    { color: @canvas.Color::black(), width: 2.0, },
+    { color: @canvas.Color::black(), width: 2.0, },
+  ]
+  let x = [0.0, 1.0, 2.0, 3.0, 4.0]
+  let values = [
+    [Value(100), Value(0), Null, Value(10), Value(100)],
+    [Value(100), Value(100), Undefined, Value(100), Value(100)],
+  ]
+  let view = Explicit({ min: 1, max: 3, })
+  let make = (width, height, dpr) => {
+    let chart = Chart::new_with_options(
+      width,
+      height,
+      dpr,
+      x_axis,
+      y_axis,
+      series,
+      font,
+      y_auto_range=TickAware,
+    )
+    chart.set_data(x, values)
+    chart.set_view(view, Auto)
+    assert_true(chart.set_series_visible(1, false))
+    chart
+  }
+  let chart = make(480, 240, 1)
+  for dpr in [1.25, 2.0, 1.0] {
+    chart.set_size(480, 240, dpr~)
+    let fresh = make(480, 240, dpr)
+    assert_eq(chart.dpr, dpr)
+    assert_eq(chart.nearest_x_sample(chart.val_to_pos(2, X)), Some((2, 2.0)))
+    assert_true(chart.sample_at(2) == Some((2.0, [Null, Undefined])))
+    assert_true(
+      @json.ToJson::to_json(chart.layout()) ==
+      @json.ToJson::to_json(fresh.layout()),
+    )
+    let actual = chart.draw()
+    let expected = fresh.draw()
+    assert_eq((actual.width, actual.height), (expected.width, expected.height))
+    assert_true(actual.pixels == expected.pixels)
+  }
+  chart.set_size(480, 240, dpr=1.25)
+  chart.set_size(420.25, 200.5)
+  let before = @json.ToJson::to_json(chart.layout())
+  let raster = chart.draw()
+  let invalid_axis = try {
+    chart.set_size(110, 80, dpr=22)
+    false
+  } catch {
+    InvalidAxis => true
+    _ => false
+  }
+  let invalid_size = try {
+    chart.set_size(420.25, 200.5, dpr=0)
+    false
+  } catch {
+    InvalidSize => true
+    _ => false
+  }
+  assert_true(invalid_axis && invalid_size)
+  assert_true(@json.ToJson::to_json(chart.layout()) == before)
+  assert_eq(chart.dpr, 1.25)
+  let after = chart.draw()
+  assert_eq((after.width, after.height), (525, 251))
+  assert_true(after.pixels == raster.pixels)
+}

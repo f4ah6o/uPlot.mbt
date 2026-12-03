@@ -1,6 +1,82 @@
 import assert from 'node:assert/strict';
 import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
 
+export async function checkLiveDprOracle(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const { config, stages } = await page.evaluate(async () => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+      await document.fonts.load('12px Cousine');
+      const font = await loadFont();
+      const axis = { title: '', size: 28, titleSize: 0, spacing: 50, fontSize: 12 };
+      const data = { kind: 'data', x: [0, 1, 2, 3, 4], series: [[0, 5, 10, 5, 0], [2, 4, 6, 8, 10]] };
+      const view = { kind: 'view', x: [1, 3], y: [0, 10] };
+      const config = {
+        width: 480, height: 240, dpr: 1, xAxis: axis, yAxis: { ...axis, size: 56 },
+        series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+        operations: [data, view],
+      };
+      const recorder = recordCanvas();
+      const upstream = prepareUpstream(config);
+      const renderers = [];
+      try {
+        upstream.create();
+        await Promise.resolve();
+        upstream.apply(1);
+        upstream.hideSeries(1, view.y);
+        for (const target of ['js', 'wasm-gc']) {
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          renderer.prepare(config, canvas);
+          renderer.create();
+          renderer.apply(0);
+          renderer.apply(1);
+          renderer.setSeriesVisible(1, false);
+          renderers.push({ target, renderer, canvas });
+        }
+        const stages = [];
+        for (const [width, height, dpr] of [[480, 240, 1.25], [484, 244, 2], [480, 240, 1]]) {
+          recorder.clear();
+          upstream.resize(width, height, dpr);
+          await Promise.resolve();
+          const expected = { layout: upstream.snapshot(), strokes: recorder.strokes.slice() };
+          const actual = renderers.map(({ target, renderer, canvas }) => {
+            if (!renderer.setSize(width, height, dpr)) throw new Error(`${target}: live DPR rejected`);
+            return { target, layout: renderer.layout(), size: [canvas.width, canvas.height] };
+          });
+          stages.push({ dpr, expected, actual, size: [upstream.canvas.width, upstream.canvas.height] });
+        }
+        return { config, stages };
+      } finally {
+        for (const { renderer } of renderers) renderer.destroy();
+        upstream.destroy();
+        recorder.dispose();
+      }
+    });
+    for (const { dpr, expected, actual, size } of stages) {
+      const normalizeLayout = layout => ({
+        ...layout,
+        plot: Object.fromEntries(Object.entries(layout.plot).map(([key, value]) => [key, value / dpr])),
+        x_ticks: layout.x_ticks.map(tick => ({ ...tick, position: tick.position / dpr })),
+        y_ticks: layout.y_ticks.map(tick => ({ ...tick, position: tick.position / dpr })),
+      });
+      const segments = visibleSegments(expected, config);
+      assert.deepEqual(segments.map(series => series.length), [2, 0], `DPR ${dpr}: pinned visible segments`);
+      for (const { target, layout, size: actualSize } of actual) {
+        const name = `${target} DPR ${dpr} pinned uPlot`;
+        assert.deepEqual(actualSize, size, name);
+        compareLayout(normalizeLayout(layout), normalizeLayout(expected.layout), name);
+        compareSegments(layout.paths.map(segmentPairs), segments, name);
+      }
+    }
+    console.log('PASS JS and WasmGC: live DPR geometry matches pinned uPlot setPxRatio and setSize');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkRuntimeView(browser, url, mixed) {
   const data = mixed.operations[0]; // The shipped six rows with the explicit blue gap.
   const view = { kind: 'view', x: [2.25, 2.75], y: [-2.9, 4.3] };

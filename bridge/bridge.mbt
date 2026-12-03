@@ -29,10 +29,39 @@ pub fn Renderer::new(font : FixedArray[Byte]) -> Renderer {
 }
 
 ///|
-#export_name("prepare")
-pub fn Renderer::prepare(self : Renderer, input : FixedArray[Byte]) -> Unit {
+// JS UTF-8 decoding can reenter the wrapper. Parse without a renderer handle.
+#export_name("parse_case")
+pub fn parse_case(input : FixedArray[Byte]) -> @support.Case {
   let bytes = Bytes::from_array(input)
-  self.prepared = Some(try! @support.Case::parse(@utf8.decode(bytes[:])))
+  try! @support.Case::parse(@utf8.decode(bytes[:]))
+}
+
+///|
+#export_name("prepared_width")
+pub fn prepared_width(parsed : @support.Case) -> Double {
+  parsed.width
+}
+
+///|
+#export_name("prepared_height")
+pub fn prepared_height(parsed : @support.Case) -> Double {
+  parsed.height
+}
+
+///|
+#export_name("prepared_dpr")
+pub fn prepared_dpr(parsed : @support.Case) -> Double {
+  parsed.dpr
+}
+
+///|
+#export_name("commit_prepared")
+pub fn Renderer::commit_prepared(
+  self : Renderer,
+  parsed : @support.Case,
+) -> Unit {
+  self.prepared = Some(parsed)
+  self.current = None
 }
 
 ///|
@@ -43,11 +72,8 @@ pub fn Renderer::create(self : Renderer) -> Unit {
 
 ///|
 #export_name("apply")
-pub fn Renderer::apply(self : Renderer, index : Int32) -> Bool {
-  let prepared = self.prepared.unwrap()
-  try! prepared.apply(self.current.unwrap(), index)
-  // The bridge can have a newer prepared case than the Canvas wrapper.
-  prepared.operations[index] is @support.Resize(_, _)
+pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
+  try! self.prepared.unwrap().apply(self.current.unwrap(), index)
 }
 
 ///|
@@ -78,10 +104,11 @@ pub fn Renderer::set_size(
   self : Renderer,
   width : Double,
   height : Double,
+  dpr : Double,
 ) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {
-    chart.set_size(width, height)
+    chart.set_size_with_dpr(width, height, dpr)
     true
   } catch {
     _ => false

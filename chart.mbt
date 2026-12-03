@@ -98,7 +98,7 @@ priv struct ChartSize {
 ///|
 pub struct Chart {
   priv mut size : ChartSize
-  priv dpr : Double
+  priv mut dpr : Double
   priv x_axis : Axis
   priv y_axis : Axis
   priv series : Array[Series]
@@ -142,6 +142,29 @@ fn Axis::valid(self : Axis) -> Bool {
 ///|
 fn Axis::extent(self : Axis) -> Double {
   self.size + (if self.title.is_empty() { 0.0 } else { self.title_size })
+}
+
+///|
+fn validate_axis_dpr(
+  x_axis : Axis,
+  y_axis : Axis,
+  dpr : Double,
+) -> Unit raise ChartError {
+  guard x_axis.font_size * dpr <= 256 && y_axis.font_size * dpr <= 256 else {
+    raise InvalidAxis
+  }
+}
+
+///|
+fn validate_series_dpr(
+  series : Array[Series],
+  dpr : Double,
+) -> Unit raise ChartError {
+  for style in series {
+    guard style.width.is_finite() && style.width > 0 && style.width * dpr <= 256 else {
+      raise InvalidSeries
+    }
+  }
 }
 
 ///|
@@ -219,9 +242,7 @@ pub fn Chart::new_with_options(
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
-  guard x_axis.font_size * dpr <= 256 && y_axis.font_size * dpr <= 256 else {
-    raise InvalidAxis
-  }
+  validate_axis_dpr(x_axis, y_axis, dpr)
   guard span_gaps.is_empty() || span_gaps.length() == series.length() else {
     raise InvalidSeries
   }
@@ -232,11 +253,7 @@ pub fn Chart::new_with_options(
     show_isolated_points.length() == series.length() else {
     raise InvalidSeries
   }
-  for style in series {
-    guard style.width.is_finite() && style.width > 0 && style.width * dpr <= 256 else {
-      raise InvalidSeries
-    }
-  }
+  validate_series_dpr(series, dpr)
   guard @font.parse_font(font_bytes) is Some(font) else { raise InvalidFont }
   let values = series.map(_ => [])
   let series_visible = Array::make(series.length(), true)
@@ -404,7 +421,23 @@ pub fn Chart::set_size(
   width : Double,
   height : Double,
 ) -> Unit raise ChartError {
-  let size = ChartSize::new(width, height, self.dpr, self.x_axis, self.y_axis)
+  self.set_size_with_dpr(width, height, self.dpr)
+}
+
+///|
+/// Resize in CSS pixels and set the DPR, retaining data and requested domains.
+/// A size or layout error leaves the chart unchanged.
+pub fn Chart::set_size_with_dpr(
+  self : Chart,
+  width : Double,
+  height : Double,
+  dpr : Double,
+) -> Unit raise ChartError {
+  let size = ChartSize::new(width, height, dpr, self.x_axis, self.y_axis)
+  if dpr != self.dpr {
+    validate_axis_dpr(self.x_axis, self.y_axis, dpr)
+    validate_series_dpr(self.series, dpr)
+  }
   let next = self.make_layout(
     size,
     self.x,
@@ -414,6 +447,7 @@ pub fn Chart::set_size(
     self.series_visible,
   )
   self.size = size
+  self.dpr = dpr
   self.current = next
 }
 

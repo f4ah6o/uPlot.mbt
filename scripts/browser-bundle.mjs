@@ -608,6 +608,112 @@ async function checkEmbedData(page, dpr) {
   }, dpr);
 }
 
+async function checkEmbedLiveDpr(page) {
+  await page.waitForFunction(() => window.charts);
+  await page.evaluate(async () => {
+    const { loadFont, loadRenderer } = await import(new URL('../renderer.js', location.href).href);
+    const font = await loadFont();
+    const axis = { title: '', size: 28, titleSize: 0, spacing: 50, fontSize: 12 };
+    const data = { kind: 'data', x: [0, 1, 2, 3, 4], series: [[20, 0, 5, 10, 20], [90, 80, 70, 60, 50]] };
+    const config = {
+      width: 480, height: 240, dpr: 1, yAutoRange: 'tickAware',
+      xAxis: axis, yAxis: { ...axis, size: 56 },
+      series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+      operations: [data, { kind: 'resize', width: 416, height: 256 }],
+    };
+    const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const dimensions = canvas => [canvas.width, canvas.height, canvas.style.width, canvas.style.height];
+    for (const target of ['js', 'wasm-gc']) {
+      const check = (condition, message) => { if (!condition) throw new Error(`${target}: ${message}`); };
+      async function create(dpr) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = document.createElement('canvas');
+        renderer.prepare({ ...config, dpr }, canvas);
+        renderer.create();
+        renderer.apply(0);
+        check(renderer.setSeriesVisible(1, false) && renderer.setView([1, 3], [-1, 12]), 'zoom or hide failed');
+        return { renderer, canvas };
+      }
+      const { renderer, canvas } = await create(1);
+      const context = canvas.getContext('2d');
+      const put = context.putImageData.bind(context);
+      let draws = 0;
+      context.putImageData = (...args) => { draws++; put(...args); };
+      const pixels = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      for (const [step, dpr] of [1, 1.25, 2, 1].entries()) {
+        const before = draws;
+        if (step > 0) check(renderer.setSize(480, 240, dpr), `DPR ${dpr} rejected`);
+        check(equal(dimensions(canvas), [480 * dpr, 240 * dpr, '480px', '240px']), `DPR ${dpr} dimensions`);
+        check(renderer.setSize(480, 240, undefined) === false && draws === before, 'implicit draw or no-op accepted');
+        check(equal(renderer.sampleAt(2), [2, [5, 70]]) && renderer.nearestXSample(renderer.xValToPos(2))[0] === 2,
+          'data or CSS coordinates changed');
+        const fresh = await create(dpr);
+        check(equal(renderer.layout(), fresh.renderer.layout()), `DPR ${dpr} layout differs from fresh`);
+        renderer.draw();
+        fresh.renderer.draw();
+        const actual = pixels(canvas);
+        const expected = pixels(fresh.canvas);
+        check(actual.length === expected.length && actual.every((byte, i) => byte === expected[i]),
+          `DPR ${dpr} raw RGBA differs from fresh`);
+        fresh.renderer.destroy();
+      }
+
+      check(renderer.setSize(480, 240, 1.25), 'observer setup DPR rejected');
+      check(renderer.setSize(480.125, 240, 1.2501) &&
+        equal(dimensions(canvas), [600, 300, '480.125px', '240px']), 'rounded-equal fractional resize');
+      check(renderer.setSize(480, 240, 1.25), 'could not restore geometry for observer');
+      const host = document.createElement('div');
+      host.style.cssText = 'width: 484px; height: 244px';
+      host.append(canvas);
+      document.body.append(host);
+      await new Promise((resolve, reject) => {
+        const observer = new ResizeObserver(([{ contentRect }]) => {
+          observer.disconnect();
+          try {
+            check(renderer.setSize(contentRect.width, contentRect.height), 'two-argument observer resize failed');
+            resolve();
+          } catch (error) { reject(error); }
+        });
+        observer.observe(host);
+      });
+      check(equal(dimensions(canvas), [605, 305, '484px', '244px']), 'observer lost live DPR');
+      check(renderer.setData(data.x, data.series, { preserveView: true }) && renderer.setView([1, 3], null),
+        'data or view transition failed');
+      renderer.apply(1);
+      check(equal(dimensions(canvas), [520, 320, '416px', '256px']), 'scripted resize lost live DPR');
+
+      const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+      const error = new Error('borrowed width setter threw after native write');
+      Object.defineProperty(canvas, 'width', {
+        configurable: true, get: width.get,
+        set(value) { width.set.call(canvas, value); throw error; },
+      });
+      try {
+        renderer.setSize(480, 240, 2);
+        check(false, 'throwing setter returned normally');
+      } catch (caught) {
+        check(caught === error, 'wrong setter error');
+      } finally {
+        delete canvas.width;
+      }
+      check(canvas.width === 960 && canvas.height === 320, 'unexpected partial host write');
+      let imageSize;
+      context.putImageData = (image, ...args) => { imageSize = [image.width, image.height]; put(image, ...args); };
+      renderer.draw();
+      check(equal(imageSize, [960, 480]) && renderer.layout().plot.width === 800,
+        'draw and layout lost the committed DPR after setter threw');
+      renderer.apply(1);
+      check(equal(dimensions(canvas), [832, 512, '416px', '256px']), 'scripted resize after setter threw');
+      check(renderer.setSize(480, 240), 'ordinary resize after setter threw');
+      check(equal(dimensions(canvas), [960, 480, '480px', '240px']), 'ordinary resize lost DPR after setter threw');
+      renderer.create();
+      check(equal(dimensions(canvas), [480, 240, '480px', '240px']), 'create did not restore prepared DPR');
+      renderer.destroy();
+      host.remove();
+    }
+  });
+}
+
 async function trackResponsive(page) {
   await page.addInitScript(() => {
     const counts = window.responsiveCounts = { observers: 0, deliveries: 0, disconnects: 0, draws: 0 };
@@ -772,6 +878,9 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         checkEmbedPlotBox, { fixture, dpr: 1.25 });
       await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
         checkEmbedIsolatedPoints, { fixture });
+      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+        checkEmbedLiveDpr, { fixture });
+      console.log(`PASS detached browser bundle at ${prefix}: live DPR, exact fresh RGBA/layout and observer reuse`);
       for (const dpr of [1, 2, 1.25]) {
         await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });

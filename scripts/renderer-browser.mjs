@@ -1,6 +1,348 @@
 import assert from 'node:assert/strict';
 import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
 
+export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async ({ xAxis, yAxis }) => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const check = (ok, message) => { if (!ok) throw new Error(message); };
+      const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+      const createCanvas = () => document.createElement('canvas');
+      const capture = canvas => [
+        canvas.width, canvas.height, canvas.style.width, canvas.style.height, canvas.toDataURL(),
+      ];
+      const outer = {
+        width: 480, height: 240, dpr: 1, xAxis, yAxis,
+        series: [{ color: '#005adc', width: 2 }],
+        operations: [{ kind: 'data', x: [0, 1], series: [[2, 3]] }],
+      };
+      const nested = {
+        ...outer, width: 256, height: 160, dpr: 1.25,
+        series: [{ color: '#a44900', width: 3 }],
+        operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
+      };
+
+      for (const [target, host, method, stopAt] of [
+        ['js', TextDecoder.prototype, 'decode'],
+        ['wasm-gc', TextEncoder.prototype, 'encode'],
+        ['js', Number.prototype, Symbol.toPrimitive, outer.width],
+        ['js', Number.prototype, Symbol.toPrimitive, outer.height],
+        ['wasm-gc', Number.prototype, Symbol.toPrimitive, outer.width],
+        ['wasm-gc', Number.prototype, Symbol.toPrimitive, outer.height],
+      ]) {
+        const descriptor = Object.getOwnPropertyDescriptor(host, method);
+        const attempt = stopAt === undefined ? outer : {
+          ...outer, width: new Number(outer.width), height: new Number(outer.height),
+        };
+        const source = stopAt === undefined ? method : `boxed ${stopAt === outer.width ? 'width' : 'height'}`;
+        for (const [action, sameCanvas] of [
+          ['destroy', false],
+          ['prepare', true], ['prepare', false],
+          ['create', true], ['create', false],
+        ]) {
+          const label = `${target} ${source} / ${action} / ${sameCanvas ? 'same' : 'distinct'} Canvas`;
+          const renderer = await loadRenderer(target, font);
+          const candidate = createCanvas();
+          const successor = sameCanvas ? candidate : createCanvas();
+          const old = createCanvas();
+          renderer.prepare(outer, old);
+          renderer.create();
+          renderer.apply(0);
+          renderer.draw();
+          const oldFrame = capture(old);
+          const candidateFrame = capture(candidate);
+          const readChart = () => [renderer.layout(), renderer.sampleAt(0)];
+          const oldChart = readChart();
+          const startChart = () => {
+            renderer.create();
+            renderer.apply(0);
+            renderer.draw();
+          };
+          let entered = false;
+          let acceptedCanvases;
+          let acceptedChart;
+          const interrupt = () => {
+            if (!entered) {
+              entered = true;
+              if (action === 'destroy') {
+                renderer.destroy();
+              } else {
+                renderer.prepare(nested, successor);
+                if (action === 'create') startChart();
+              }
+              acceptedCanvases = [capture(candidate), capture(successor)];
+              acceptedChart = readChart();
+            }
+          };
+          const defaultCoercions = [];
+          Object.defineProperty(host, method, {
+            ...descriptor, configurable: true,
+            value(...args) {
+              if (stopAt === undefined) {
+                interrupt();
+                return Reflect.apply(descriptor.value, this, args);
+              }
+              const value = this.valueOf();
+              if (args[0] === 'number') return value;
+              check(args[0] === 'default', `${label}: unexpected coercion hint`);
+              defaultCoercions.push(value);
+              if (value === stopAt) {
+                check(equal(capture(candidate), candidateFrame), `${label}: Canvas changed before coercion`);
+                check(equal(readChart(), oldChart), `${label}: chart committed before coercion`);
+                interrupt();
+              }
+              return '900';
+            },
+          });
+          try {
+            renderer.prepare(attempt, candidate);
+          } finally {
+            if (descriptor) Object.defineProperty(host, method, descriptor);
+            else delete host[method];
+          }
+
+          check(entered, `${label}: host hook did not run`);
+          if (stopAt !== undefined) {
+            const expected = stopAt === outer.width ? [outer.width] : [outer.width, outer.height];
+            check(equal(defaultCoercions, expected), `${label}: unexpected CSS coercions`);
+          }
+          check(equal([capture(candidate), capture(successor)], acceptedCanvases),
+            `${label}: outer prepare changed Canvas state`);
+          check(equal(readChart(), acceptedChart), `${label}: outer prepare replaced the current chart`);
+          if (action === 'destroy') {
+            renderer.create();
+            check(equal(readChart(), [null, null]), `${label}: current chart restored after destroy`);
+          } else {
+            check(equal(acceptedChart[1], action === 'create' ? [11, [42]] : null),
+              `${label}: unexpected current raw data after nested action`);
+            if (action === 'prepare') {
+              check(acceptedChart[0] === null, `${label}: chart became current before create`);
+            }
+            startChart();
+            const recreated = readChart();
+            check(recreated[0] && equal(recreated[1], [11, [42]]),
+              `${label}: later create lost the nested prepared chart`);
+            check(equal(capture(successor).slice(0, 4), [320, 200, '256px', '160px']),
+              `${label}: later create lost the nested dimensions or DPR`);
+            if (action === 'create') {
+              check(equal(recreated, acceptedChart) && equal(capture(successor), acceptedCanvases[1]),
+                `${label}: later create changed the nested chart or frame`);
+            }
+          }
+          check(equal(capture(old), oldFrame), `${label}: changed the previously bound Canvas`);
+          if (!sameCanvas) {
+            check(equal(capture(candidate), candidateFrame), `${label}: changed the abandoned Canvas`);
+          }
+          renderer.destroy();
+        }
+      }
+    }, { xAxis, yAxis });
+    console.log('PASS prepare reentry: codecs and boxed dimensions on JS/WasmGC with real canvases');
+  } finally {
+    await page.close();
+  }
+}
+
+export async function checkScriptedResizePreflight(browser, url, { xAxis, yAxis }) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async ({ xAxis, yAxis }) => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const check = (ok, message) => { if (!ok) throw new Error(message); };
+      const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+      const createCanvas = () => document.createElement('canvas');
+      const capture = canvas => [
+        canvas.width, canvas.height, canvas.style.width, canvas.style.height, canvas.toDataURL(),
+      ];
+      const outer = {
+        width: 480, height: 240, dpr: 1, xAxis, yAxis,
+        series: [{ color: '#005adc', width: 2 }],
+        operations: [
+          { kind: 'data', x: [0, 1], series: [[2, 3]] },
+          { kind: 'resize', width: new Number(420), height: new Number(210) },
+        ],
+      };
+      const nested = {
+        ...outer, width: 256, height: 160, dpr: 1.25,
+        operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
+      };
+      const method = Symbol.toPrimitive;
+      const descriptor = Object.getOwnPropertyDescriptor(Number.prototype, method);
+      for (const target of ['js', 'wasm-gc']) {
+        for (const [action, stopAt] of [
+          ['accept', null], ['destroy', 420], ['destroy', 210],
+          ['same Canvas', 420], ['same Canvas', 210],
+          ['peer Canvas', 420], ['peer Canvas', 210],
+        ]) {
+          const label = `${target} scripted resize / ${action} / ${stopAt}`;
+          const renderer = await loadRenderer(target, font);
+          const canvas = createCanvas();
+          const successor = action === 'same Canvas' ? canvas : createCanvas();
+          const readChart = () => [renderer.layout(), renderer.sampleAt(0)];
+          const startChart = () => {
+            renderer.create();
+            renderer.apply(0);
+            renderer.draw();
+          };
+          let applying = false;
+          let baselineFrame;
+          let baselineChart;
+          let acceptedFrame;
+          let acceptedChart;
+          const coercions = [];
+          Object.defineProperty(Number.prototype, method, {
+            configurable: true,
+            value(hint) {
+              const value = this.valueOf();
+              if (hint === 'number') {
+                check(!applying, `${label}: repeated numeric coercion after serialization`);
+                return value === 420 ? 420.25 : 210.5;
+              }
+              check(applying && hint === 'default', `${label}: unexpected coercion`);
+              check(equal(capture(canvas), baselineFrame), `${label}: Canvas changed before coercion`);
+              check(equal(readChart(), baselineChart), `${label}: chart committed before coercion`);
+              coercions.push(value);
+              if (value === stopAt) {
+                if (action === 'destroy') {
+                  renderer.destroy();
+                } else {
+                  renderer.prepare(nested, successor);
+                  startChart();
+                  acceptedFrame = capture(successor);
+                  acceptedChart = readChart();
+                }
+              }
+              return '900';
+            },
+          });
+          try {
+            renderer.prepare(outer, canvas);
+            startChart();
+            check(renderer.setSize(480, 240, 1.5), `${label}: live DPR change rejected`);
+            renderer.draw();
+            baselineFrame = capture(canvas);
+            baselineChart = readChart();
+            applying = true;
+            renderer.apply(1);
+          } finally {
+            if (descriptor) Object.defineProperty(Number.prototype, method, descriptor);
+            else delete Number.prototype[method];
+          }
+
+          check(equal(coercions, stopAt === 420 ? [420] : [420, 210]), `${label}: unexpected CSS coercions`);
+          if (action === 'accept') {
+            check(equal(capture(canvas).slice(0, 4), [630, 316, '420.25px', '210.5px']),
+              `${label}: CSS or backing dimensions differ from the serialized size at live DPR`);
+            check(renderer.setSize(420.25, 210.5) === false, `${label}: scripted size was not current`);
+            renderer.draw();
+            check(equal(renderer.sampleAt(0), [0, [2]]), `${label}: scripted resize lost data`);
+          } else if (action === 'destroy') {
+            renderer.create();
+            check(equal(readChart(), [null, null]), `${label}: chart restored after destroy`);
+            check(equal(capture(canvas), baselineFrame), `${label}: stale write after destroy`);
+          } else {
+            check(equal(readChart(), acceptedChart) && equal(renderer.sampleAt(0), [11, [42]]),
+              `${label}: stale apply changed the replacement chart`);
+            check(equal(capture(successor), acceptedFrame), `${label}: stale write to the replacement Canvas`);
+            check(renderer.setSize(256, 160) === false, `${label}: replacement geometry was marked incomplete`);
+            startChart();
+            check(equal(readChart(), acceptedChart) && equal(capture(successor), acceptedFrame),
+              `${label}: later create lost the replacement config or Canvas`);
+            if (successor !== canvas) {
+              check(equal(capture(canvas), baselineFrame), `${label}: stale write to the abandoned Canvas`);
+            }
+          }
+          renderer.destroy();
+        }
+      }
+    }, { xAxis, yAxis });
+    console.log('PASS scripted resize: boxed dimensions on JS/WasmGC with real canvases');
+  } finally {
+    await page.close();
+  }
+}
+
+export async function checkLiveDprOracle(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const { config, stages } = await page.evaluate(async () => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+      await document.fonts.load('12px Cousine');
+      const font = await loadFont();
+      const axis = { title: '', size: 28, titleSize: 0, spacing: 50, fontSize: 12 };
+      const data = { kind: 'data', x: [0, 1, 2, 3, 4], series: [[0, 5, 10, 5, 0], [2, 4, 6, 8, 10]] };
+      const view = { kind: 'view', x: [1, 3], y: [0, 10] };
+      const config = {
+        width: 480, height: 240, dpr: 1, xAxis: axis, yAxis: { ...axis, size: 56 },
+        series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+        operations: [data, view],
+      };
+      const recorder = recordCanvas();
+      const upstream = prepareUpstream(config);
+      const renderers = [];
+      try {
+        upstream.create();
+        await Promise.resolve();
+        upstream.apply(1);
+        upstream.hideSeries(1, view.y);
+        for (const target of ['js', 'wasm-gc']) {
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          renderer.prepare(config, canvas);
+          renderer.create();
+          renderer.apply(0);
+          renderer.apply(1);
+          renderer.setSeriesVisible(1, false);
+          renderers.push({ target, renderer, canvas });
+        }
+        const stages = [];
+        for (const [width, height, dpr] of [[480, 240, 1.25], [484, 244, 2], [480, 240, 1]]) {
+          recorder.clear();
+          upstream.resize(width, height, dpr);
+          await Promise.resolve();
+          const expected = { layout: upstream.snapshot(), strokes: recorder.strokes.slice() };
+          const actual = renderers.map(({ target, renderer, canvas }) => {
+            if (!renderer.setSize(width, height, dpr)) throw new Error(`${target}: live DPR rejected`);
+            return { target, layout: renderer.layout(), size: [canvas.width, canvas.height] };
+          });
+          stages.push({ dpr, expected, actual, size: [upstream.canvas.width, upstream.canvas.height] });
+        }
+        return { config, stages };
+      } finally {
+        for (const { renderer } of renderers) renderer.destroy();
+        upstream.destroy();
+        recorder.dispose();
+      }
+    });
+    for (const { dpr, expected, actual, size } of stages) {
+      const normalizeLayout = layout => ({
+        ...layout,
+        plot: Object.fromEntries(Object.entries(layout.plot).map(([key, value]) => [key, value / dpr])),
+        x_ticks: layout.x_ticks.map(tick => ({ ...tick, position: tick.position / dpr })),
+        y_ticks: layout.y_ticks.map(tick => ({ ...tick, position: tick.position / dpr })),
+      });
+      const segments = visibleSegments(expected, config);
+      assert.deepEqual(segments.map(series => series.length), [2, 0], `DPR ${dpr}: pinned visible segments`);
+      for (const { target, layout, size: actualSize } of actual) {
+        const name = `${target} DPR ${dpr} pinned uPlot`;
+        assert.deepEqual(actualSize, size, name);
+        compareLayout(normalizeLayout(layout), normalizeLayout(expected.layout), name);
+        compareSegments(layout.paths.map(segmentPairs), segments, name);
+      }
+    }
+    console.log('PASS JS and WasmGC: live DPR geometry matches pinned uPlot setPxRatio and setSize');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkRuntimeView(browser, url, mixed) {
   const data = mixed.operations[0]; // The shipped six rows with the explicit blue gap.
   const view = { kind: 'view', x: [2.25, 2.75], y: [-2.9, 4.3] };

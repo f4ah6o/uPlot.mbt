@@ -14,6 +14,7 @@ import { startServer } from './server.mjs';
 import { checkBundleFiles, checkStaticBundle } from './browser-bundle.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkDragZoom } from './demo-drag.mjs';
+import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import {
   checkNearestX, checkPreservedView, checkRawRows, checkRendererIsolation, checkSeriesVisibility,
 } from './renderer-browser.mjs';
@@ -510,6 +511,7 @@ if (command === 'demo') {
           compareRange(row.range, expected.ranges[index].range, `recorded ${row.id}`);
         }
         await checkRendererIsolation(browser, server.url, configs[0]);
+        await checkRgbaCopy(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
         await checkRawRows(browser, server.url, configs[0]);
         await checkPreservedView(browser, server.url, configs[0]);

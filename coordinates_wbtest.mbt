@@ -12,6 +12,34 @@ fn coordinate_test_chart(dpr : Double) -> Chart raise {
 }
 
 ///|
+test "plot box follows the stored layout and keeps fractional backing pixels" {
+  let dpr = 1.3
+  let chart = coordinate_test_chart(dpr)
+  let original = chart.plot_box()
+  assert_eq(original.left, 92.0 * dpr)
+  assert_eq(original.top, 12.0 * dpr)
+  assert_eq(original.width, 397.25 * dpr)
+  assert_eq(original.height, 244.75 * dpr)
+  let changed = { ..original, left: -1.0, }
+  assert_eq(changed.left, -1.0)
+  let expected = @json.ToJson::to_json(original)
+  chart.set_data([0, 1, 2], [[Value(1), Value(2), Value(3)]])
+  assert_true(@json.ToJson::to_json(chart.plot_box()) == expected)
+  chart.set_view(Explicit({ min: 0.25, max: 1.75, }), Auto)
+  assert_true(@json.ToJson::to_json(chart.plot_box()) == expected)
+  assert_true(chart.set_series_visible(0, false))
+  assert_true(@json.ToJson::to_json(chart.plot_box()) == expected)
+  chart.set_size(301.25, 200.75)
+  let resized = chart.plot_box()
+  assert_eq(resized.width, 197.25 * dpr)
+  assert_eq(resized.height, 124.75 * dpr)
+  assert_true(
+    @json.ToJson::to_json(resized) == @json.ToJson::to_json(chart.layout().plot),
+  )
+  assert_eq(original.width, 397.25 * dpr)
+}
+
+///|
 test "coordinate conversions use plot-relative CSS and canvas pixels" {
   for dpr in [1.0, 2.0, 1.1] {
     let chart = coordinate_test_chart(dpr)

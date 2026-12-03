@@ -128,6 +128,32 @@ function unmount() {
 }
 ```
 
+### 描画領域の取得
+
+JS と WasmGC の `renderer.plotBox()` は、現在の描画領域を `{ left, top, width, height }` で返します。
+原点は Canvas の左上で、4 値の単位はバッキングストアの px です。小数も保持します。
+`create()` 前、再度 `prepare()` に成功してから次の `create()` までの間、および `destroy()` 後は `null` を返します。
+戻り値を書き換えてもチャートには影響しません。
+目盛、点、系列の数にかかわらず 4 値だけを取得し、Canvas や DOM への書き込みは行いません。
+
+次の例では、Canvas の表示寸法に合わせてバッキング px をビューポート上の CSS px に変換します。
+
+```js
+const plot = renderer.plotBox();
+if (plot) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = rect.width / canvas.width;
+  const scaleY = rect.height / canvas.height;
+  const overlayRect = {
+    left: rect.left + plot.left * scaleX,
+    top: rect.top + plot.top * scaleY,
+    width: plot.width * scaleX,
+    height: plot.height * scaleY,
+  };
+  // overlayRect をビューポート基準のオーバーレイ配置に使います。
+}
+```
+
 ### ブラウザレンダラーの破棄
 
 JS と WasmGC の `renderer.destroy()` は、レンダラーが保持する Canvas、描画コンテキスト、描画バッファ、設定、チャート、フォント、描画バックエンドへの参照を解放します。
@@ -137,7 +163,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 
 破棄後の `prepare()`、`create()`、`apply()`、`draw()` は何もせず `undefined` を返します。
 `setSize()`、`setData()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
-`layout()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
+`layout()`、`plotBox()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
 再描画するには `loadRenderer()` で新しいインスタンスを作成してください。同じ Canvas を渡せます。
 
 ## MoonBit API

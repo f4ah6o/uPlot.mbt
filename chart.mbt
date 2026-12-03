@@ -753,6 +753,8 @@ fn series_paths(
         let point = { x: x[index], y, }
         if previous is Some(last) {
           match path_style {
+            // Adjacent raw duplicates are a no-op even outside the clip.
+            Linear if last == point && samples[index - 1] is Value(_) => ()
             Linear => append_segment(last, point)
             StepAfter => append_step(last, { x: point.x, y: last.y, }, point)
             StepBefore => append_step(last, { x: last.x, y: point.y, }, point)

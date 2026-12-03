@@ -382,18 +382,32 @@ async function rendererReadout(page, url, backend, prompt) {
   const sample = page.locator('#sample');
   const text = 'X 1.125 · Measured 2.25 · Reference 3.125';
   const layouts = await page.evaluate(() => window.readoutTrace.layouts);
+  const checkTrace = async (indices, phase) => {
+    assert.deepEqual(await page.evaluate(() => window.readoutTrace), { layouts, indices }, phase);
+  };
   await page.mouse.move(canvas.x + 243, canvas.y + 40);
   assert.equal(await sample.innerText(), text);
   await log.check();
+  await checkTrace([1], 'hover reads row 1 once');
   await page.mouse.move(1, 1);
   assert.equal(await sample.innerText(), prompt);
   const next = page.getByRole('button', { name: 'Next sample' });
-  await next.click();
-  await log.check(0, 'X 0 · Measured 1 · Reference 2');
-  await next.click();
+  // Keep the pointer outside the canvas and avoid a scroll-triggered restore.
+  await next.evaluate(button => button.focus({ preventScroll: true }));
+  assert.ok(await next.evaluate(button => document.activeElement === button));
+  await log.check();
+  await checkTrace([1], 'leaving the canvas and focusing Next add no reads');
+
+  const firstText = 'X 0 · Measured 1 · Reference 2';
+  await page.keyboard.press('Enter');
+  assert.equal(await sample.innerText(), firstText);
+  await log.check(0, firstText);
+  await checkTrace([1, 0], 'Enter reads row 0 once');
+
+  await page.keyboard.press('Space');
   assert.equal(await sample.innerText(), text);
   await log.check(1, text);
-  assert.deepEqual(await page.evaluate(() => window.readoutTrace), { layouts, indices: [1, 0, 1] });
+  await checkTrace([1, 0, 1], 'Space reads row 1 once');
 }
 
 export async function checkSampleControls(browser, url, backends, prompt) {

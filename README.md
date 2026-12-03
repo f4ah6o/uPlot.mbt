@@ -15,7 +15,7 @@ moon run scripts/uplot.mbtx -- verify
 | コマンド | 操作 |
 | --- | --- |
 | `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。データ更新、ズーム、描画ターゲットを切り替えられます。 |
-| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
+| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
 | `moon run scripts/uplot.mbtx -- record` | 固定 upstream を実行し、`fixtures/expected.json` とマニフェストの収録情報を更新します。 |
 | `moon run scripts/uplot.mbtx -- bench` | 1,000 点で生成・データ更新・表示範囲更新を計測します。DPR 1・2、ウォームアップ 5 回、測定 30 回です。Canvas の 1 画素を読み出せるまでを対象に、中央値と p95 をミリ秒で出力します。 |
 
@@ -38,6 +38,11 @@ Y の自動範囲には、X の表示区間内にある数値を使います。
 不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。
 `TickAware` で目盛を構成できない数値範囲は `InvalidRange`、目盛の区間数が 100,000 を超える場合は `InvalidAxis` になります。
 
+`Chart::set_size(width, height)` は CSS px でサイズを変更し、データ、DPR、各軸に指定した `Auto` または `Explicit` を引き継ぎます。
+新しい描画領域に合わせて目盛と折れ線を更新します。
+サイズの検証にはコンストラクターと同じ制約を使い、サイズやレイアウトのエラーが起きた場合は直前の描画を保持します。
+サイズ変更後は `Chart::draw` が新しい寸法の Canvas を返します。
+
 `Chart::val_to_pos` と `Chart::pos_to_val` は、現在の表示範囲を使って `ScaleAxis::X` または `ScaleAxis::Y` の値と座標を相互に変換します。
 既定では描画領域の左上を原点とする CSS px を使い、`canvas=true` では Canvas の左上を原点とする実ピクセルを使います。
 小数 DPR でも、Canvas 座標との変換には `Chart::layout` が返す描画領域の位置と寸法を使います。
@@ -48,6 +53,8 @@ Y 座標は画面下向きに増え、表示範囲外の値や座標は外挿し
 ## upstream との互換範囲
 
 固定 upstream との比較では、DPR 1 と 2 で、データ更新、ズーム、明示 Y への切り替え、自動 Y への復帰を確認します。
+明示的に X・Y をズームした状態と、`TickAware` で Y を自動設定した状態でのサイズ変更を `uPlot.setSize` と比較します。
+固定 upstream と MoonBit はどちらもサイズ変更時に明示範囲を保持し、`TickAware` の自動 Y 範囲を新しい描画領域の高さに合わせて計算します。
 直線と両方向の階段線を含むチャートでは、初回描画、欠損をまたぐ階段線、データ更新、X・Y のズームを比較します。
 狭い X 範囲では区間内の数値だけを Y の計算対象とするため、upstream が範囲外の最近傍点を含めた場合に差が出ます。
 複数点を含むデータで幅が `1e-16` 未満の明示範囲は、upstream では無視されます。

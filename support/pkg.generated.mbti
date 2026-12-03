@@ -29,6 +29,7 @@ pub fn Case::parse(String) -> Self raise
 pub enum Operation {
   Data(Array[Double], Array[Array[@uplot.mbt.Sample]])
   View(@uplot.mbt.Domain, @uplot.mbt.Domain)
+  Resize(Double, Double)
 }
 
 // Type aliases

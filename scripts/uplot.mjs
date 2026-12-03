@@ -199,7 +199,16 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
       compareRange(range, expected.ranges[i].range, `native ${ranges[i].id}`);
     });
   }
-  for (const config of configList) {
+  for (const recorded of configList) {
+    // Keep resize stages live-only: explicit XY zoom in mixed, automatic Y in tick-aware-gaps.
+    const resize = {
+      mixed: { kind: 'resize', width: 416, height: 256 },
+      'tick-aware-gaps': { kind: 'resize', width: recorded.width, height: 201 },
+    }[recorded.id];
+    const config = !record && resize ? {
+      ...recorded,
+      operations: [...recorded.operations, resize],
+    } : recorded;
     const key = caseKey(config);
     const dir = join(output, key);
     mkdirSync(dir, { recursive: true });
@@ -210,10 +219,15 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
       assert.equal(stages.length, config.operations.length);
       rows[key] = stages.map(({ layout, segments }) => ({ layout, segments }));
       if (record) continue;
-      assert.equal(expected.cases[key].length, config.operations.length);
+      if (config.id === 'tick-aware-gaps') {
+        compareRange(stages.at(-1).layout.y_range, { min: -2.5, max: 5 }, `upstream ${key} automatic Y resize`);
+      }
+      assert.equal(expected.cases[key].length, recorded.operations.length);
       for (const [index, stage] of stages.entries()) {
-        compareLayout(stage.layout, expected.cases[key][index].layout, `upstream ${key} stage ${index}`);
-        compareSegments(stage.segments, expected.cases[key][index].segments, `upstream ${key} stage ${index}`);
+        if (index < recorded.operations.length) {
+          compareLayout(stage.layout, expected.cases[key][index].layout, `upstream ${key} stage ${index}`);
+          compareSegments(stage.segments, expected.cases[key][index].segments, `upstream ${key} stage ${index}`);
+        }
         writeFileSync(join(dir, `upstream-${index}.png`), Buffer.from(stage.png, 'base64'));
       }
       const input = join(dir, 'case.json');

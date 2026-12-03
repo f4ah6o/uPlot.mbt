@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { after, test } from 'node:test';
+import { loadRenderer } from '../demo/renderer.js';
+
+const asset = path => new URL('..' + path, import.meta.url);
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier.startsWith('/_build/') ? asset(specifier).href : specifier, context);
+  },
+});
+after(() => hooks.deregister());
+
+const font = readFileSync(asset('/vendor/cousine/Cousine-Regular.ttf'));
+const { width, height, xAxis, yAxis, cases } = JSON.parse(readFileSync(asset('/fixtures/charts.json')));
+const resize = { kind: 'resize', width: 416, height: 256 };
+const allocationError = new Error('Injected ImageData allocation failure');
+
+class Canvas {
+  #width = 300;
+  #height = 150;
+  style = {};
+  pixels;
+  failAllocation = false;
+  context = {
+    createImageData: (width, height) => {
+      if (this.failAllocation) throw allocationError;
+      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    },
+    putImageData: image => {
+      assert.equal(image.width, this.width);
+      assert.equal(image.height, this.height);
+      this.pixels = Buffer.from(image.data);
+    },
+  };
+
+  get width() { return this.#width; }
+  get height() { return this.#height; }
+  set width(value) { this.#width = value; this.pixels = undefined; }
+  set height(value) { this.#height = value; this.pixels = undefined; }
+  getContext() { return this.context; }
+
+  dimensions() { return [this.width, this.height, this.style.width, this.style.height]; }
+}
+
+async function setup(t, target) {
+  if (target === 'wasm-gc') {
+    t.mock.method(globalThis, 'fetch', async path => new Response(readFileSync(asset(path)), {
+      headers: { 'Content-Type': 'application/wasm' },
+    }));
+  }
+  const renderer = await loadRenderer(target, font);
+  const canvas = new Canvas();
+  const config = structuredClone({
+    width, height, xAxis, yAxis, dpr: 1.25, series: cases[0].series,
+    operations: [cases[0].operations[0], resize, { ...resize, width: 100 }],
+  });
+  renderer.prepare(config, canvas);
+  renderer.create();
+  renderer.apply(0);
+  renderer.draw();
+  return { renderer, canvas, config };
+}
+
+function checkResize(renderer, canvas) {
+  renderer.apply(1);
+  renderer.draw();
+  assert.deepEqual(canvas.dimensions(), [520, 320, '416px', '256px']);
+  assert.equal(renderer.layout().plot.width, (416 - 104) * 1.25);
+}
+
+for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: renderer owns the prepared configuration`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    config.operations[1].width = 300;
+    config.dpr = 2;
+    config.width = 500;
+    checkResize(renderer, canvas);
+    renderer.create();
+    renderer.draw();
+    assert.deepEqual(canvas.dimensions(), [800, 450, '640px', '360px']);
+    assert.equal(renderer.layout().plot.width, (640 - 104) * 1.25);
+  });
+
+  test(`${target}: rejected preparation preserves the accepted chart and canvas`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const candidate = new Canvas();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const candidateDimensions = candidate.dimensions();
+    const invalid = { ...config, operations: [{ kind: 'unknown' }] };
+    assert.throws(() => renderer.prepare(invalid, candidate));
+    candidate.failAllocation = true;
+    assert.throws(() => renderer.prepare({ ...config, operations: [] }, candidate), allocationError);
+    assert.deepEqual(renderer.layout(), before);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.pixels, pixels);
+    assert.deepEqual(candidate.dimensions(), candidateDimensions);
+    checkResize(renderer, canvas);
+  });
+
+  test(`${target}: failed resize preserves layout, dimensions and drawn pixels`, async t => {
+    const { renderer, canvas } = await setup(t, target);
+    const layout = renderer.layout();
+    const dimensions = canvas.dimensions();
+    const pixels = canvas.pixels;
+    assert.ok(pixels.some(value => value !== 255), 'expected a drawn chart');
+
+    canvas.failAllocation = true;
+    assert.throws(() => renderer.apply(1), allocationError);
+    canvas.failAllocation = false;
+    assert.throws(() => renderer.apply(2));
+    assert.deepEqual(renderer.layout(), layout);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.pixels, pixels);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+    checkResize(renderer, canvas);
+  });
+}

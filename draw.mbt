@@ -163,7 +163,8 @@ fn paint_text_outline(
 ///|
 /// Rasterize the current layout into an opaque RGBA8 backing store.
 pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
-  let target = @canvas.Canvas::new(self.pixel_width, self.pixel_height)
+  let { pixel_width, pixel_height, .. } = self.size
+  let target = @canvas.Canvas::new(pixel_width, pixel_height)
   let ctx = target.context()
   let layout = self.current
   let { left, top, width, height, } = layout.plot
@@ -171,12 +172,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let bottom = top + height
   let dpr = self.dpr
   ctx.set_fill_style(@canvas.Color::white())
-  ctx.fill_rect(
-    0,
-    0,
-    self.pixel_width.to_double(),
-    self.pixel_height.to_double(),
-  )
+  ctx.fill_rect(0, 0, pixel_width.to_double(), pixel_height.to_double())
   let grid = @canvas.Path2D::new()
   let marks = @canvas.Path2D::new()
   let mark_size = pixel(TICK_SIZE * dpr)

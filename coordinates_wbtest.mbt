@@ -95,3 +95,92 @@ test "coordinate extrapolation handles a finite result across large values" {
   assert_true((position / 397.25 - 5.0).abs() < 1.0e-14)
   assert_true((chart.pos_to_val(position, X) / value - 1.0).abs() < 1.0e-14)
 }
+
+///|
+test "nearest X selects visible samples and the earliest duplicate" {
+  for dpr in [1.0, 2.0, 1.1] {
+    let chart = coordinate_test_chart(dpr)
+    let width = 397.25
+    assert_eq(chart.nearest_x_sample(0), None)
+    chart.set_data([0, 2, 2, 6, 6, 8], [
+      [Value(1), Null, Value(3), Undefined, Value(5), Value(6)],
+    ])
+    chart.set_view(Explicit({ min: 2, max: 6, }), Auto)
+    for
+      (position, expected) in [
+        (0.0, Some((1, 2.0))),
+        (width * 0.5 - 1.0e-8, Some((1, 2.0))),
+        (width * 0.5, Some((1, 2.0))),
+        (width * 0.5 + 1.0e-8, Some((3, 6.0))),
+        (width, Some((3, 6.0))),
+        (-1.0e-8, None),
+        (width + 1.0e-8, None),
+        (0.0 / 0.0, None),
+        (1.0 / 0.0, None),
+        (-1.0 / 0.0, None),
+      ] {
+      assert_eq(chart.nearest_x_sample(position), expected)
+    }
+    // At either plot edge a hidden X is closer than the visible X.
+    chart.set_view(Explicit({ min: 0.25, max: 7.75, }), Auto)
+    assert_eq(chart.nearest_x_sample(0), Some((1, 2.0)))
+    assert_eq(chart.nearest_x_sample(width), Some((3, 6.0)))
+    chart.set_view(Explicit({ min: 2.25, max: 5.75, }), Auto)
+    assert_eq(chart.nearest_x_sample(width * 0.5), None)
+    chart.set_view(Explicit({ min: 10, max: 20, }), Auto)
+    assert_eq(chart.nearest_x_sample(0), None)
+  }
+}
+
+///|
+test "nearest X follows resize, data replacement, and narrow and large finite ranges" {
+  let chart = coordinate_test_chart(1.1)
+  chart.set_data([1.0e-18, 3.0e-18], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: 0, max: 4.0e-18, }), Auto)
+  chart.set_size(320.5, 240.25)
+  assert_eq(chart.nearest_x_sample(216.5), Some((1, 3.0e-18)))
+  assert_eq(chart.nearest_x_sample(216.500001), None)
+  chart.set_data([1.0e308, 1.6e308], [[Null, Undefined]])
+  // The sum of the samples overflows, but their visible span is finite.
+  assert_eq(chart.nearest_x_sample(54.125), Some((0, 1.0e308)))
+  assert_eq(chart.nearest_x_sample(108.25), Some((0, 1.0e308)))
+  assert_eq(chart.nearest_x_sample(162.375), Some((1, 1.6e308)))
+  chart.set_view(Explicit({ min: -1.7e308, max: -1.0e308, }), Auto)
+  assert_eq(chart.nearest_x_sample(216.5), None)
+  chart.set_data([-1.0e308, 6.5e307], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: -1.6e308, max: -9.0e307, }), Auto)
+  // The hidden sample's offset from the visible minimum would overflow.
+  assert_eq(chart.nearest_x_sample(216.5), Some((0, -1.0e308)))
+  chart.set_data([20], [[Null]])
+  assert_eq(chart.nearest_x_sample(0), Some((0, 20.0)))
+  chart.set_data([0.1, 0.2], [[Null, Undefined]])
+  assert_eq(chart.nearest_x_sample(108.25), Some((0, 0.1)))
+  assert_eq(chart.nearest_x_sample(108.250000001), Some((1, 0.2)))
+  chart.set_data([], [[]])
+  assert_eq(chart.nearest_x_sample(0), None)
+}
+
+///|
+test "nearest X selects the first sample at a shared CSS position" {
+  let chart = coordinate_test_chart(1.0)
+  chart.set_size(640, 360)
+  chart.set_data([0, 1], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: -1.0e16, max: 1.0e16, }), Auto)
+  assert_eq(chart.val_to_pos(0, X), 268.0)
+  assert_eq(chart.val_to_pos(1, X), 268.0)
+  assert_eq(chart.nearest_x_sample(300), Some((0, 0.0)))
+}
+
+///|
+test "nearest X distinguishes adjacent CSS positions" {
+  let chart = coordinate_test_chart(1.0)
+  chart.set_size(640, 360)
+  let left = 1.0000000000000002
+  let right = 1.0000000000000004
+  chart.set_data([left, right], [[Null, Undefined]])
+  chart.set_view(Explicit({ min: 0, max: 8, }), Auto)
+  let left_css = chart.val_to_pos(left, X)
+  let right_css = chart.val_to_pos(right, X)
+  assert_true(left_css < right_css)
+  assert_eq(chart.nearest_x_sample(right_css), Some((1, right)))
+}

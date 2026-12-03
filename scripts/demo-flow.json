@@ -1,0 +1,25 @@
+{
+  "viewport": { "width": 800, "height": 600 },
+  "steps": [
+    {
+      "do": { "action": "click", "selector": "#view" },
+      "expect": [{ "assert": "text", "selector": "#view", "contains": "Reset zoom" }]
+    },
+    {
+      "do": { "action": "hover", "selector": "canvas" },
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
+    },
+    {
+      "do": { "action": "hover", "selector": "#target" },
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "Move the pointer over the plot" }]
+    },
+    {
+      "do": { "action": "click", "selector": "#view" },
+      "expect": [{ "assert": "text", "selector": "#view", "contains": "Zoom in" }]
+    },
+    {
+      "do": { "action": "hover", "selector": "canvas" },
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
+    }
+  ]
+}

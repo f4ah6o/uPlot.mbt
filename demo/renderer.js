@@ -37,10 +37,11 @@ export async function loadRenderer(target, font) {
     for (let i = 0; i < bytes.length; i++) api.set_input_byte(input, i, bytes[i]);
     return input;
   }
+  const decoder = new TextDecoder();
   function snapshot(data) {
     const length = api.snapshot_size(data);
     const bytes = Uint8Array.from({ length }, (_, i) => api.snapshot_byte(data, i));
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(decoder.decode(bytes));
   }
 
   const renderer = api.new_renderer(transfer(font));
@@ -99,6 +100,8 @@ export async function loadRenderer(target, font) {
       context.putImageData(image, 0, 0);
     },
     layout: () => snapshot(api.layout_snapshot(renderer)),
+    xValToPos: value => api.x_val_to_pos(renderer, value),
+    nearestXSample: positionCss => snapshot(api.nearest_x_sample(renderer, positionCss)),
     range: ({ min, max, padding, zeroAffinity }) =>
       snapshot(api.range_snapshot(min, max, padding, Number(zeroAffinity))),
   };

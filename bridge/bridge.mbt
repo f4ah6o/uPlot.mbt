@@ -48,6 +48,20 @@ pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
 }
 
 ///|
+#export_name("set_data")
+pub fn Renderer::set_data(self : Renderer, input : FixedArray[Byte]) -> Bool {
+  guard self.current is Some(chart) else { return false }
+  try {
+    let bytes = Bytes::from_array(input)
+    let (x, series) = @support.parse_runtime_data(@utf8.decode(bytes[:]))
+    chart.set_data(x, series)
+    true
+  } catch {
+    _ => false
+  }
+}
+
+///|
 #export_name("set_size")
 pub fn Renderer::set_size(
   self : Renderer,

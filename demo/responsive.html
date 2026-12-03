@@ -17,6 +17,7 @@
   <div id="host">
     <canvas id="chart" role="img" aria-label="Example measurements"></canvas>
   </div>
+  <button id="generate" type="button" disabled>Generate new data</button>
   <button id="disconnect" type="button" disabled>Stop resizing</button>
 </main>
 <script type="module">
@@ -35,6 +36,18 @@
   renderer.create();
   renderer.apply(0);
   renderer.draw();
+
+  const generate = document.querySelector('#generate');
+  let nextStart = 5;
+  generate.disabled = false;
+  generate.addEventListener('click', () => {
+    const x = Array.from({ length: 5 }, (_, i) => nextStart + i);
+    const values = x.map(value => (value * 3) % 11);
+    if (renderer.setData(x, [values])) {
+      nextStart += x.length;
+      renderer.draw();
+    }
+  });
 
   const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
     if (width > 0 && height > 0 && renderer.setSize(width, height)) renderer.draw();

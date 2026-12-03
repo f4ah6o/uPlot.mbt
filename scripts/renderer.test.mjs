@@ -81,6 +81,102 @@ function checkResize(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: runtime data is atomic, owned and drawn explicitly`, async t => {
+    const { series: styles, operations } = cases[1];
+    const { renderer, canvas, config } = await setup(t, target, { series: styles, operations });
+    const peer = await loadRenderer(target, font);
+    assert.equal(peer.setData([], [[], []]), false);
+    const peerCanvas = new Canvas();
+    peer.prepare(config, peerCanvas);
+    peer.create();
+    peer.apply(1);
+    peer.draw();
+    const peerLayout = peer.layout();
+    const peerRow = peer.sampleAt(0);
+    const peerPixels = peerCanvas.pixels;
+    const peerDimensions = peerCanvas.dimensions();
+    renderer.apply(2);
+    assert.deepEqual(renderer.layout().x_range, { min: 0.6, max: 4.4 });
+    assert.deepEqual(renderer.layout().y_range, { min: -1.1, max: 2.1 });
+    renderer.draw();
+    const original = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const allocations = canvas.allocations;
+    const x = [10, 11, 11, 13];
+    const first = [0, null, undefined, 5];
+    const series = [first, [4, 8, 12, 10]];
+    assert.equal(renderer.setData(x, series), true);
+    x[0] = -100;
+    first[0] = 99;
+    series[1][2] = null;
+    series[1] = [];
+    series.length = 0;
+
+    const rows = [[10, [0, 4]], [11, [null, 8]], [11, [undefined, 12]], [13, [5, 10]], null];
+    const readRows = () => rows.map((_, i) => renderer.sampleAt(i));
+    assert.deepEqual(readRows(), rows);
+    assert.deepEqual(renderer.layout().x_range, { min: 10, max: 13 });
+    assert.ok(renderer.layout().y_range.max >= 12);
+    assert.equal(canvas.pixels, original);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.allocations, allocations);
+    renderer.draw();
+    assert.notDeepEqual(canvas.pixels, original);
+
+    assert.equal(renderer.setXRange(10, 11), true);
+    renderer.draw();
+    const layout = renderer.layout();
+    const pixels = canvas.pixels;
+    let hooksCalled = 0;
+    const disguised = { toJSON() { hooksCalled++; return null; } };
+    const accessorRow = [0];
+    Object.defineProperty(accessorRow, 0, { get() { hooksCalled++; return 1; } });
+    const inheritedRow = Array(1);
+    Object.setPrototypeOf(inheritedRow, Object.assign(Object.create(Array.prototype), { 0: undefined }));
+    const invalid = [
+      [null, []], [new Float64Array([1]), [[0], [0]]], [[1], null],
+      [[1], [[]]], [[1], [[0], [0], [0]]], [[1], [[0], []]],
+      [[1], [[0], { 0: 0, length: 1 }]], [[1], [[0], new Float64Array([0])]],
+      [[2, 1], [[0, 0], [0, 0]]], [[-Number.MAX_VALUE, Number.MAX_VALUE], [[0, 0], [0, 0]]],
+      [Array(1), [[0], [0]]], [[1], Array(2)], [[1], [Array(1), [0]]],
+      [[1], [inheritedRow, [0]]], [[1], [accessorRow, [0]]],
+    ];
+    const revoked = Proxy.revocable([0], {});
+    revoked.revoke();
+    invalid.push([[1], [revoked.proxy, [0]]]);
+    for (const value of [NaN, Infinity, -Infinity, '0', false, {}, new Number(0), 0n, Symbol(), disguised]) {
+      invalid.push([[value], [[0], [0]]], [[1], [[value], [0]]]);
+    }
+    invalid.push([[null], [[0], [0]]], [[undefined], [[0], [0]]], [[1], [[{ kind: 'undefined' }], [0]]]);
+    for (const [badX, badY] of invalid) {
+      assert.equal(renderer.setData(badX, badY), false);
+      assert.deepEqual(renderer.layout(), layout);
+      assert.deepEqual(readRows(), rows);
+      assert.deepEqual(canvas.dimensions(), dimensions);
+      assert.equal(canvas.pixels, pixels);
+      assert.equal(canvas.allocations, allocations);
+    }
+    assert.equal(hooksCalled, 0);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+
+    // Serializing caller arrays directly would invoke these hooks.
+    const hooked = array => Object.assign(array, { toJSON: disguised.toJSON, map: disguised.toJSON });
+    assert.equal(renderer.setData(hooked([20]), hooked([hooked([0]), [undefined]])), true);
+    assert.equal(hooksCalled, 0);
+    assert.deepEqual(renderer.sampleAt(0), [20, [0, undefined]]);
+    assert.equal(renderer.setData([], [[], []]), true);
+    assert.deepEqual(renderer.layout().x_range, { min: 0, max: 100 });
+    assert.deepEqual(renderer.layout().y_range, { min: 0, max: 100 });
+    assert.equal(renderer.sampleAt(0), null);
+    renderer.apply(0);
+    assert.deepEqual(renderer.sampleAt(0), [0, operations[0].series.map(row => row[0])]);
+    assert.deepEqual(peer.layout(), peerLayout);
+    assert.deepEqual(peer.sampleAt(0), peerRow);
+    assert.equal(peerCanvas.pixels, peerPixels);
+    assert.deepEqual(peerCanvas.dimensions(), peerDimensions);
+  });
+
   test(`${target}: public size commits only after allocation and core validation`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const { x } = config.operations[0];

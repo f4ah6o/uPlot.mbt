@@ -10,7 +10,7 @@ import {
 import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
-import { checkRendererIsolation } from './renderer-browser.mjs';
+import { checkNearestX, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
   segmentPairs, verifyInk, visibleSegments,
@@ -19,6 +19,7 @@ import {
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const targets = ['js', 'wasm-gc', 'native'];
 const browsers = targets.slice(0, 2);
+const samplePrompt = 'Move the pointer over the plot to inspect a sample.';
 const vlmkit = resolve('node_modules/.bin/vlmkit');
 const upstreamSha = '2cf3fca2d05ae2336f7a8a669a803db518b25690';
 const fontSha = '659809eda7ec80537c26fcc286990c183a71dab0';
@@ -157,33 +158,128 @@ async function demoCheck(browser, url) {
       await page.goto(url);
       const status = page.getByRole('status');
       const canvas = page.getByRole('img');
+      const sample = page.locator('#sample');
+      const prompt = samplePrompt;
       const image = () => canvas.evaluate(node => node.toDataURL());
+      async function point(canvasX, expected) {
+        const rect = await canvas.boundingBox();
+        await page.mouse.move(rect.x + canvasX, rect.y + 40);
+        await page.waitForFunction(text => document.querySelector('#sample').textContent === text, expected);
+      }
       const update = page.getByRole('button', { name: 'Update data' });
       const target = page.getByLabel('Renderer');
       await update.waitFor();
       await page.waitForFunction(() => !document.querySelector('#data').disabled);
       assert.match(await status.innerText(), /Y 0.6 to 5.4/);
       const initial = await image();
-      await update.click();
+      await point(226, 'X 1 · Value 2');
+      assert.equal(await image(), initial);
+      await update.evaluate(button => button.click());
+      assert.equal(await sample.innerText(), prompt);
+      await point(227, 'X 1 · Value 3');
       assert.notEqual(await image(), initial);
-      await page.getByRole('button', { name: 'Zoom in' }).click();
+      await page.getByRole('button', { name: 'Zoom in' }).evaluate(button => button.click());
+      assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0.5 to 3.5/);
       const zoomed = await image();
+      await point(101, 'X 1 · Value 3');
       await target.selectOption('wasm-gc');
       await page.waitForFunction(() => !document.querySelector('#target').disabled);
+      assert.equal(await sample.innerText(), prompt);
       assert.equal(await image(), zoomed);
-      await page.getByRole('button', { name: 'Reset zoom' }).click();
+      await point(102, 'X 1 · Value 3');
+      await page.getByRole('button', { name: 'Reset zoom' }).evaluate(button => button.click());
+      assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0 to 4/);
       assert.notEqual(await image(), zoomed);
       if (viewport.width === 375) {
         assert.ok(await canvas.evaluate(node => node.parentNode.scrollWidth > node.parentNode.clientWidth));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+        await point(226, 'X 1 · Value 3');
+        await canvas.evaluate(node => { node.parentNode.scrollLeft = 200; });
+        await page.waitForFunction(text => document.querySelector('#sample').textContent === text, prompt);
       }
+      const updated = await image();
+      await point(360, 'X 2 · Value gap (null)');
+      await page.mouse.move(1, 1);
+      assert.equal(await sample.innerText(), prompt);
+      assert.equal(await image(), updated);
       assert.deepEqual(errors, []);
       assert.deepEqual(upstreamRequests, []);
     } finally {
       await page.close();
     }
+  }
+}
+
+async function demoFractionalEdges(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.333 });
+  try {
+    await page.goto(url);
+    const target = page.getByLabel('Renderer');
+    const waitForRenderer = () => page.waitForFunction(() => !document.querySelector('#data').disabled);
+    await waitForRenderer();
+    for (const backend of browsers) {
+      if (await target.inputValue() !== backend) {
+        await target.selectOption(backend);
+        await waitForRenderer();
+      }
+      const result = await page.getByRole('img').evaluate((canvas, prompt) => {
+        canvas.style.transformOrigin = 'top left';
+        canvas.style.transform = 'translate(0.375px, 0.625px) scale(0.937, 0.863)';
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio;
+        // The demo's 640×360 chart has this plot rectangle in nominal CSS pixels.
+        const [left, top, width, height] = [92, 12, 536, 284].map(value => value * dpr);
+        const right = left + width;
+        const bottom = top + height;
+        const middleX = left + width / 2;
+        const middleY = top + height / 2;
+        const offset = 0.02;
+        const context = canvas.getContext('2d');
+        const draw = context.putImageData;
+        let draws = 0;
+        context.putImageData = () => { draws++; };
+        const observations = [];
+        try {
+          for (const [edge, x, y, expected] of [
+            ['left inside', left + offset, middleY, 'X 0 · Value 1'],
+            ['left edge', left, middleY, 'X 0 · Value 1'],
+            ['left outside', left - offset, middleY, prompt],
+            ['right inside', right - offset, middleY, 'X 4 · Value 5'],
+            ['right edge', right, middleY, 'X 4 · Value 5'],
+            ['right outside', right + offset, middleY, prompt],
+            ['top inside', middleX, top + offset, 'X 2 · Value gap (null)'],
+            ['top edge', middleX, top, 'X 2 · Value gap (null)'],
+            ['top outside', middleX, top - offset, prompt],
+            ['bottom inside', middleX, bottom - offset, 'X 2 · Value gap (null)'],
+            ['bottom edge', middleX, bottom, 'X 2 · Value gap (null)'],
+            ['bottom outside', middleX, bottom + offset, prompt],
+          ]) {
+            const event = new PointerEvent('pointermove', {
+              clientX: rect.left + x / canvas.width * rect.width,
+              clientY: rect.top + y / canvas.height * rect.height,
+            });
+            canvas.dispatchEvent(event);
+            observations.push({ edge, actual: document.querySelector('#sample').textContent, expected });
+          }
+        } finally {
+          context.putImageData = draw;
+        }
+        return { dpr, canvasWidth: canvas.width, rectWidth: rect.width, rectHeight: rect.height, draws, observations };
+      }, samplePrompt);
+      assert.ok(Math.abs(result.dpr - 1.333) < 1e-6);
+      assert.equal(result.canvasWidth, 853);
+      assert.notEqual(result.canvasWidth, 640 * result.dpr);
+      assert.ok(!Number.isInteger(result.rectWidth) && !Number.isInteger(result.rectHeight));
+      assert.equal(result.draws, 0, `${backend} redrew the canvas on pointermove`);
+      for (const { edge, actual, expected } of result.observations) {
+        assert.equal(actual, expected, `${backend} fractional DPR ${edge}`);
+      }
+    }
+    console.log('PASS standalone demo: inclusive fractional-DPR edges on JS and WasmGC');
+  } finally {
+    await page.close();
   }
 }
 
@@ -430,6 +526,7 @@ if (command === 'demo') {
           compareRange(row.range, expected.ranges[index].range, `recorded ${row.id}`);
         }
         await checkRendererIsolation(browser, server.url, configs[0]);
+        await checkNearestX(browser, server.url, configs[0]);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {
@@ -443,13 +540,19 @@ if (command === 'demo') {
         const demo = await startServer();
         try {
           await demoCheck(browser, demo.url);
-          console.log('PASS standalone demo: renderers, data updates, zoom, desktop and mobile');
-          await new Promise((ok, fail) => {
-            const gate = spawn(vlmkit, ['check', 'integrity',
-              demo.url + '/demo/index.html', '--viewports', '800,375', '--no-ledger'], { stdio: 'inherit' });
-            gate.once('error', fail);
-            gate.once('exit', status => status === 0 ? ok() : fail(new Error('Demo integrity gate failed')));
-          });
+          console.log('PASS standalone demo: renderers, nearest X, data updates, zoom, desktop and mobile');
+          await demoFractionalEdges(browser, demo.url);
+          const url = demo.url + '/demo/index.html';
+          for (const [group, gate, options] of [
+            ['check', 'integrity', ['--viewports', '800,375']],
+            ['verify', 'flow', ['--flow', 'scripts/demo-flow.json']],
+          ]) {
+            await new Promise((ok, fail) => {
+              const child = spawn(vlmkit, [group, gate, url, ...options, '--no-ledger'], { stdio: 'inherit' });
+              child.once('error', fail);
+              child.once('exit', status => status === 0 ? ok() : fail(new Error(`Demo ${gate} gate failed`)));
+            });
+          }
         } finally {
           await demo.close();
         }

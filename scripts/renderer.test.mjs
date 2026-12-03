@@ -71,6 +71,31 @@ function checkResize(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: nearest X follows the chart without drawing or changing its canvas`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const x = config.operations[0].x;
+    const plotWidth = width - 104;
+    const pixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const before = renderer.layout();
+    assert.equal(renderer.xValToPos(before.x_range.max), plotWidth);
+    assert.deepEqual(renderer.nearestXSample(0), [0, x[0]]);
+    assert.deepEqual(renderer.nearestXSample(plotWidth), [x.length - 1, x.at(-1)]);
+    for (const invalid of [NaN, Infinity, -Infinity, -1, plotWidth + 1]) {
+      assert.equal(renderer.nearestXSample(invalid), null);
+    }
+    assert.deepEqual(renderer.layout(), before);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.pixels, pixels);
+    renderer.apply(1);
+    assert.equal(renderer.nearestXSample(plotWidth), null);
+    const resizedWidth = renderer.xValToPos(before.x_range.max);
+    assert.equal(resizedWidth, resize.width - 104);
+    assert.deepEqual(renderer.nearestXSample(resizedWidth), [x.length - 1, x.at(-1)]);
+    renderer.create();
+    assert.equal(renderer.nearestXSample(0), null);
+  });
+
   test(`${target}: renderer owns the prepared configuration`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     config.operations[1].width = 300;

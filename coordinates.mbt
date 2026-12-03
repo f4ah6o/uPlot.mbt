@@ -99,3 +99,62 @@ pub fn Chart::pos_to_val(
     (range.min * 0.5 + span * 0.5 * fraction) * 2.0
   }
 }
+
+///|
+fn x_bound(
+  x : Array[Double],
+  from : Int32,
+  until : Int32,
+  value : Double,
+  upper~ : Bool = false,
+) -> Int32 {
+  let mut lo = from
+  let mut hi = until
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if x[mid] < value || (upper && x[mid] == value) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
+/// Find the nearest shared X sample as (index, X), regardless of series gaps.
+/// The input is a CSS-pixel X position relative to the plot's left edge.
+/// Both plot edges and both ends of the current X range are inclusive.
+/// Invalid positions or a range without samples return None. Ties, including
+/// duplicate X values, choose the lowest eligible index. Takes O(log n).
+pub fn Chart::nearest_x_sample(
+  self : Chart,
+  position_css : Double,
+) -> (Int32, Double)? {
+  let width = self.size.plot_css_width
+  guard position_css.is_finite() && position_css >= 0 && position_css <= width else {
+    return None
+  }
+  let x = self.x
+  let range = self.current.x_range
+  let first = x_bound(x, 0, x.length(), range.min)
+  let end = x_bound(x, first, x.length(), range.max, upper=true)
+  guard first < end else { return None }
+  // Adjacent samples' CSS midpoints are ordered. Search their boundaries in
+  // CSS space so converting the cursor back to X cannot round away a tie.
+  // Only project visible values, keeping the subtraction within the finite span.
+  let mut lo = first
+  let mut hi = end - 1
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    let left = axis_position(X, range, x[mid], 0, width)
+    let right = axis_position(X, range, x[mid + 1], 0, width)
+    if position_css <= left + (right - left) * 0.5 {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  let index = x_bound(x, first, lo, x[lo])
+  Some((index, x[index]))
+}

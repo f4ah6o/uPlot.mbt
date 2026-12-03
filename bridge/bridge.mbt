@@ -78,6 +78,29 @@ pub fn Renderer::layout_snapshot(self : Renderer) -> Bytes {
 }
 
 ///|
+#export_name("x_val_to_pos")
+pub fn Renderer::x_val_to_pos(self : Renderer, value : Double) -> Double {
+  self.current.unwrap().val_to_pos(value, @uplot.X)
+}
+
+///|
+#export_name("nearest_x_sample")
+pub fn Renderer::nearest_x_sample(
+  self : Renderer,
+  position_css : Double,
+) -> Bytes {
+  let sample = match self.current {
+    Some(chart) => chart.nearest_x_sample(position_css)
+    None => None
+  }
+  let result = match sample {
+    Some(pair) => @json.ToJson::to_json(pair)
+    None => Json::null()
+  }
+  @utf8.encode(result.stringify())
+}
+
+///|
 #export_name("snapshot_size")
 pub fn snapshot_size(snapshot : Bytes) -> Int32 {
   snapshot.length()

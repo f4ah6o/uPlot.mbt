@@ -77,6 +77,16 @@ export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
         const original = capture(a);
         const b = await make('B', options(416, 256, 10, '#a52043', [30, 20, 50, 40], [60, 80, 45, 25]));
         const initialB = capture(b);
+        const sample = (chart, position, expected) => {
+          const actual = chart.renderer.nearestXSample(position);
+          if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+            throw new Error(`${target} ${chart.name} at ${position}: got ${actual}, expected ${expected}`);
+          }
+        };
+        sample(a, 0, [0, 0]);
+        sample(b, 0, [0, 10]);
+        unchanged(a, original, 'query A and B');
+        unchanged(b, initialB, 'query A and B');
         canRedraw(a, original, 'create B');
         unchanged(b, initialB, 'redraw A');
         update(a, b, 1, 'update A');
@@ -103,6 +113,101 @@ export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
         update(b, a, 2, 'zoom B after rejection');
       }, { target, xAxis, yAxis });
       console.log(`PASS ${target}: independent canvases, layouts and exact pixels`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+export async function checkNearestX(browser, url, { xAxis, yAxis }) {
+  for (const dpr of [1, 2, 1.25]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      await page.evaluate(async ({ dpr, xAxis, yAxis }) => {
+        if (devicePixelRatio !== dpr) throw new Error(`Expected DPR ${dpr}, got ${devicePixelRatio}`);
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const font = await loadFont();
+        const x = [0, 2, 4, 6, 8];
+        const series = [[1, null, { kind: 'undefined' }, 4, 5]];
+        const upstream = new uPlot({
+          width: 640, height: 360, scales: { x: { time: false } },
+          series: [{}, {}],
+        }, [x, [1, null, undefined, 4, 5]], document.querySelector('#upstream'));
+        await Promise.resolve();
+        const oraclePosition = value => upstream.valToPos(value, 'x');
+        const oracleIndex = value => upstream.posToIdx(oraclePosition(value));
+        const backends = await Promise.all(['js', 'wasm-gc'].map(async target => {
+          const renderer = await loadRenderer(target, font);
+          renderer.prepare({
+            width: 501.25, height: 320.75, dpr, xAxis, yAxis,
+            series: [{ color: '#005adc', width: 2 }],
+            operations: [
+              { kind: 'data', x, series },
+              { kind: 'view', x: [2, 6], y: null },
+              { kind: 'resize', width: 431.5, height: 280.25 },
+              { kind: 'view', x: [0.25, 7.75], y: null },
+              { kind: 'view', x: [4.25, 5.75], y: null },
+              { kind: 'data', x: [10, 12, 12, 16, 16], series },
+            ],
+          }, document.createElement('canvas'));
+          renderer.create();
+          return { target, renderer };
+        }));
+        function check(position, expected) {
+          for (const { target, renderer } of backends) {
+            const actual = renderer.nearestXSample(position);
+            if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+              throw new Error(`${target} DPR ${dpr} at ${position}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
+            }
+          }
+        }
+        const apply = index => backends.forEach(({ renderer }) => renderer.apply(index));
+        function compare(values, min, max, width) {
+          for (const value of values) {
+            const index = oracleIndex(value);
+            check((value - min) / (max - min) * width, [index, x[index]]);
+          }
+        }
+        check(0, null);
+        apply(0);
+        compare([0, 0.8, 2, 3.2, 4, 5.8, 8], 0, 8, 397.25);
+        check(-1, null);
+        check(398, null);
+        check(NaN, null);
+        check(Infinity, null);
+        if (upstream.posToIdx(-1) !== 0 || upstream.posToIdx(oraclePosition(8) + 1) !== 4) {
+          throw new Error('Expected pinned upstream to select endpoints outside the plot');
+        }
+        apply(1);
+        upstream.batch(() => upstream.setScale('x', { min: 2, max: 6 }));
+        compare([2, 2.8, 4, 5.2, 6], 2, 6, 397.25);
+        apply(2);
+        check(397.25, null);
+        compare([2, 2.8, 4, 5.2, 6], 2, 6, 327.5);
+        apply(3);
+        upstream.batch(() => upstream.setScale('x', { min: 0.25, max: 7.75 }));
+        if (oracleIndex(0.25) !== 1 || oracleIndex(7.75) !== 3) {
+          throw new Error('Expected pinned upstream to select visible samples at both zoom edges');
+        }
+        compare([0.25, 2, 3.2, 4, 5.8, 6, 7.75], 0.25, 7.75, 327.5);
+        apply(4);
+        upstream.batch(() => upstream.setScale('x', { min: 4.25, max: 5.75 }));
+        if (oracleIndex(4.25) !== 2 || oracleIndex(5.75) !== 3) {
+          throw new Error('Expected pinned upstream to select samples on either side of the empty range');
+        }
+        check(0, null);
+        check(163.75, null);
+        check(327.5, null);
+        apply(5);
+        const threshold = 327.5 * (4 / 6);
+        check(threshold - 1.0e-8, [1, 12]);
+        check(threshold, [1, 12]);
+        check(threshold + 1.0e-8, [3, 16]);
+        check(327.5, [3, 16]);
+        upstream.destroy();
+      }, { dpr, xAxis, yAxis });
+      console.log(`PASS JS and WasmGC DPR ${dpr}: nearest X, pinned posToIdx overlap and deviations`);
     } finally {
       await page.close();
     }

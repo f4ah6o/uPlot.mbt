@@ -1,6 +1,162 @@
 import assert from 'node:assert/strict';
 import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
 
+export async function checkRuntimeView(browser, url, mixed) {
+  const data = mixed.operations[0]; // The shipped six rows with the explicit blue gap.
+  const view = { kind: 'view', x: [2.25, 2.75], y: [-2.9, 4.3] };
+  await checkRuntimeViewAfterThrowingCreate(browser, url, { ...mixed, dpr: 1, operations: [data] });
+  for (const dpr of [1, 2, 1.25]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      const config = { ...mixed, dpr, operations: [data, view] };
+      const { expected, actual } = await page.evaluate(async config => {
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+        await document.fonts.load('12px Cousine');
+        const font = await loadFont();
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        check(devicePixelRatio === config.dpr, 'Unexpected browser DPR');
+        const upstream = prepareUpstream(config);
+        const recorder = recordCanvas();
+        let expected;
+        try {
+          upstream.create();
+          await Promise.resolve();
+          recorder.clear();
+          upstream.apply(1);
+          expected = { layout: upstream.snapshot(), strokes: recorder.strokes.slice() };
+        } finally {
+          upstream.destroy();
+          recorder.dispose();
+        }
+
+        const [, { x, y }] = config.operations;
+        const actual = [];
+        for (const target of ['js', 'wasm-gc']) {
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          renderer.prepare(config, canvas);
+          renderer.create();
+          renderer.apply(0);
+          const ctx = canvas.getContext('2d');
+          const dimensions = () => [canvas.width, canvas.height, canvas.style.width, canvas.style.height].join(',');
+          const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          const equalPixels = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+          const isRed = (bytes, i) => bytes[i] > bytes[i + 1] && bytes[i] > bytes[i + 2];
+          const isBlue = (bytes, i) => bytes[i + 2] > bytes[i] && bytes[i + 2] > bytes[i + 1];
+          const hasColor = (bytes, color) => bytes.some((_, i) => i % 4 === 0 && color(bytes, i));
+
+          check(renderer.setXRange(...x), `${target}: legacy X range rejected`);
+          const legacyY = renderer.layout().y_range;
+          renderer.draw();
+          const legacy = pixels();
+          const size = dimensions();
+          check(!hasColor(legacy, isRed) && !hasColor(legacy, isBlue), `${target}: legacy Auto Y showed series ink`);
+          check(renderer.setView(x, y), `${target}: runtime XY view rejected`);
+          const layout = renderer.layout();
+          check(dimensions() === size && equalPixels(pixels(), legacy), `${target}: setView changed the canvas`);
+          const positions = x.map(value => renderer.xValToPos(value));
+          for (const position of [positions[0], (positions[0] + positions[1]) / 2, positions[1]]) {
+            check(renderer.nearestXSample(position) === null, `${target}: picked a row between samples`);
+          }
+          renderer.draw();
+          const zoomed = pixels();
+          check(!hasColor(zoomed, isBlue), `${target}: bridged the explicit blue gap`);
+          const [[a, b]] = layout.paths[1];
+          // At every interior backing-store column, sample the expected red
+          // centerline at the pixel center and allow for rasterization.
+          for (let column = Math.ceil(a.x) + 1; column < Math.floor(b.x) - 1; column++) {
+            const row = Math.floor(a.y + (b.y - a.y) * (column + 0.5 - a.x) / (b.x - a.x));
+            check([row - 1, row, row + 1].some(r => isRed(zoomed, (r * canvas.width + column) * 4)),
+              `${target}: missing red line at backing column ${column}`);
+          }
+          renderer.apply(1);
+          check(JSON.stringify(renderer.layout()) === JSON.stringify(layout), `${target}: scripted XY layout differs`);
+          renderer.draw();
+          check(equalPixels(pixels(), zoomed), `${target}: scripted XY RGBA bytes differ`);
+          renderer.destroy();
+          actual.push({ target, legacyY, layout, positions });
+        }
+        return { expected, actual };
+      }, config);
+      const segments = visibleSegments(expected, config);
+      assert.deepEqual(segments.map(series => series.length), [0, 1], `DPR ${dpr} pinned gap and line`);
+      for (const { target, legacyY, layout, positions } of actual) {
+        const name = `${target} DPR ${dpr} runtime XY`;
+        assert.deepEqual(legacyY, { min: 0, max: 100 }, name);
+        compareLayout(layout, expected.layout, name);
+        compareSegments(layout.paths.map(segmentPairs), segments, name);
+        assert.deepEqual(positions, [0, expected.layout.plot.width / dpr], name);
+      }
+      console.log(`PASS JS and WasmGC DPR ${dpr}: runtime XY, exact scripted RGBA, and pinned uPlot geometry`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkRuntimeViewAfterThrowingCreate(browser, url, config) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const results = await page.evaluate(async config => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const canvas = document.querySelector('#moon');
+      const { get: widthGetter } = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const results = [];
+      for (const target of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(target, font);
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        const hadData = renderer.sampleAt(0) !== null;
+        const resized = renderer.setSize(config.width + 16, config.height + 16);
+        const dimensions = () => [canvas.width, canvas.height, canvas.style.width, canvas.style.height].join(',');
+        const size = dimensions();
+        const setterError = new Error('Canvas width setter failed');
+        let createError;
+        let widthWrites = 0;
+        let draws = 0;
+        Object.defineProperty(canvas, 'width', {
+          configurable: true,
+          get: widthGetter,
+          set() { widthWrites++; throw setterError; },
+        });
+        context.putImageData = () => { draws++; };
+        try {
+          const accepted = renderer.setView(new Proxy([1, 2], {
+            getOwnPropertyDescriptor(array, key) {
+              if (key === 'length') {
+                try { renderer.create(); } catch (error) { createError = error; }
+              }
+              return Reflect.getOwnPropertyDescriptor(array, key);
+            },
+          }), [-1, 1]);
+          const { x_range, y_range } = renderer.layout();
+          results.push({ target, hadData, resized, accepted, x_range, y_range, sample: renderer.sampleAt(0),
+            createThrew: createError === setterError, widthWrites, draws, sameSize: dimensions() === size });
+        } finally {
+          delete canvas.width;
+          delete context.putImageData;
+          renderer.destroy();
+        }
+      }
+      return results;
+    }, config);
+    assert.deepEqual(results, ['js', 'wasm-gc'].map(target => ({
+      target, hadData: true, resized: true, accepted: false,
+      x_range: { min: 0, max: 100 }, y_range: { min: 0, max: 100 }, sample: null,
+      createThrew: true, widthWrites: 1, draws: 0, sameSize: true,
+    })));
+    console.log('PASS JS and WasmGC: stale XY view rejected after reentrant create throws');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkPreservedView(browser, url, { width, height, xAxis, yAxis }) {
   for (const dpr of [1, 2]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });

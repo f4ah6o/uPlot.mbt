@@ -62,7 +62,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
   }, document.querySelector('#chart'));
   renderer.create();
   renderer.apply(0);
-  renderer.draw();
+  if (renderer.setView([0.5, 1.5], [0, 4])) renderer.draw();
 </script>
 ```
 
@@ -195,7 +195,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 入力の評価や Canvas のラッパーが同期的に破棄した場合、レンダラーは以降の状態反映や Canvas への書き込みを中止します。呼び出し済みのホスト側コードの処理は、そのコードが管理します。
 
 破棄後の `prepare()`、`create()`、`apply()`、`draw()` は何もせず `undefined` を返します。
-`setSize()`、`setData()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
+`setSize()`、`setData()`、`setView()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
 `layout()`、`plotBox()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
 再描画するには `loadRenderer()` で新しいインスタンスを作成してください。同じ Canvas を渡せます。
 
@@ -262,7 +262,14 @@ JS と WasmGC の `loadRenderer` が返すインスタンスの `sampleAt(index)
 チャートが未生成、空、または行番号が無効な場合は `null` を返します。行番号は 0 以上かつ符号付き 32 ビット整数の範囲内にある JavaScript の数値を受け付けます。
 現在の表示範囲にかかわらず取得でき、Canvas は再描画されません。
 
-JS と WasmGC の `loadRenderer` が返すインスタンスでは、`create()` 後に `setXRange(min, max)` で X の範囲を指定し、`resetXRange()` で自動範囲に戻せます。
+JS と WasmGC の `loadRenderer` が返すインスタンスでは、`create()` 後に `renderer.setView(x, y)` で両軸の表示範囲を一度に指定できます。
+各軸に `[min, max]` または自動範囲を表す `null` を指定します。X を明示して Y を自動にする場合など、軸ごとに指定できます。
+範囲には通常の JavaScript 配列を使い、有限の数値を厳密な昇順で 2 個指定します。幅も有限である必要があります。疎配列、アクセサー、`undefined`、引数の省略は無効です。
+自動 X は共通 X 全体を使い、自動 Y は X の表示範囲内にある表示中の系列の数値を使います。範囲内に数値がなければ自動 Y は 0〜100 です。
+`true` が返ると、新しい範囲は `layout()` と座標検索にすぐ反映され、Canvas の画素は次の `draw()` で更新されます。
+無効な入力やレイアウトの計算失敗では `false` が返り、両軸の範囲、レイアウト、Canvas の寸法と画素、検索結果が保たれます。
+
+`setXRange(min, max)` で X の範囲を指定し、`resetXRange()` で自動範囲に戻せます。
 どちらも Y を自動に設定し、受理すると `true` を返します。新しい範囲は `layout()` と座標検索にすぐ反映され、Canvas には次の `draw()` で反映されます。
 有限の数値でない端点、幅が正でない範囲、幅のオーバーフロー、レイアウトを作れない範囲では `false` を返し、それまでのデータと表示を保持します。範囲内にサンプルがない場合も、有効な X 範囲は指定できます。
 
@@ -276,6 +283,7 @@ Reset X range と Update data は X を自動範囲に戻し、入力欄を空�
 
 固定 upstream との比較では、DPR 1 と 2 で、データ更新、ズーム、明示 Y への切り替え、自動 Y への復帰を確認します。
 ブラウザ API で指定した X の範囲と自動範囲へのリセットは、固定 upstream の `setScale('x', …)` と比較します。比較する Y は、両者が同じデータ点を対象にする範囲に限ります。
+`setView` でサンプル間を表示したときの両軸と線分の位置を固定 upstream と比較します。DPR 1、2、1.25 で、同じ範囲を設定済みの操作で適用したときと画素が一致することも確認します。
 データ差し替え後の明示範囲の保持は、表示区間に対応するインデックスが同じケースで固定 upstream の `setData(next, false)` と比較します。
 自動 Y の再計算を比較するときは、固定 upstream に明示 X と自動 Y を再指定し、両者で表示対象の点を揃えます。
 デモのマウスドラッグで確定した X の端点は、プロット内の位置の割合を揃えて固定 upstream の横ドラッグと比較します。

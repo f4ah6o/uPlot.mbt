@@ -8,6 +8,7 @@ import {
   cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { chromium } from 'playwright';
+import { bench } from './bench.mjs';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
 import { checkBundleFiles, checkStaticBundle } from './browser-bundle.mjs';
@@ -463,74 +464,6 @@ async function mutationCheck(browser, url, config) {
   }
 }
 
-async function bench(browser, url) {
-  for (const dpr of [1, 2]) {
-    const page = await browser.newPage({ deviceScaleFactor: dpr });
-    await page.goto(url + '/scripts/oracle.html');
-    try {
-      for (const target of ['upstream', ...browsers]) {
-        const series = await page.evaluate(async ({ dpr, target }) => {
-          const { loadFont, loadRenderer } = await import('/demo/renderer.js');
-          const { prepareUpstream } = await import('/scripts/oracle-browser.js');
-          await document.fonts.load('12px Cousine');
-          const x = Array.from({ length: 1000 }, (_, i) => i);
-          const values = x.map(i => 10 + 3 * Math.sin(i / 32) + 0.7 * Math.cos(i / 8));
-          const config = {
-            width: 640, height: 360, dpr,
-            xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
-            yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
-            series: [{ color: '#005adc', width: 2 }],
-            operations: [
-              { kind: 'data', x, series: [values] },
-              { kind: 'data', x, series: [values.map((value, i) => value + Math.sin(i / 15))] },
-              { kind: 'view', x: [100.5, 899.5], y: null },
-            ],
-          };
-          const isUpstream = target === 'upstream';
-          const canvas = document.querySelector('#moon');
-          const app = isUpstream ? prepareUpstream(config) : await loadRenderer(target, await loadFont());
-          if (!isUpstream) app.prepare(config, canvas);
-          let context;
-          function read() { context.getImageData(200 * dpr, 100 * dpr, 1, 1); }
-          const samples = [[], [], []];
-          for (let iteration = 0; iteration < 35; iteration++) {
-            const start = performance.now();
-            app.create();
-            if (isUpstream) await Promise.resolve();
-            else {
-              app.apply(0);
-              app.draw();
-            }
-            context = isUpstream ? app.canvas.getContext('2d') : canvas.getContext('2d');
-            read();
-            if (iteration >= 5) samples[0].push(performance.now() - start);
-            for (const operation of [1, 2]) {
-              const begin = performance.now();
-              app.apply(operation);
-              if (!isUpstream) app.draw();
-              read();
-              if (iteration >= 5) samples[operation].push(performance.now() - begin);
-            }
-            if (isUpstream) app.destroy();
-          }
-          return samples;
-        }, { dpr, target });
-        function summary(values) {
-          values.sort((a, b) => a - b);
-          assert.equal(values.length, 30);
-          return { median: (values[14] + values[15]) / 2, p95: values[Math.ceil(0.95 * values.length) - 1] };
-        }
-        console.log(JSON.stringify({
-          target, dpr, unit: 'ms', create: summary(series[0]),
-          data: summary(series[1]), view: summary(series[2]),
-        }));
-      }
-    } finally {
-      await page.close();
-    }
-  }
-}
-
 const command = process.argv[2];
 assert.ok(['verify', 'record', 'demo', 'bench'].includes(command), 'expected verify, record, demo or bench');
 if (command === 'demo') {
@@ -551,8 +484,10 @@ if (command === 'demo') {
       assert.equal(environment.chromium, metadata.recorded.chromium, 'Chromium differs from the oracle');
     }
     if (command === 'bench') {
-      console.log(JSON.stringify({ ...environment, cpus: availableParallelism(), points: 1000, warmups: 5, samples: 30 }));
-      await bench(browser, server.url);
+      await bench(browser, server.url, {
+        ...environment, cpus: availableParallelism(), node: process.version,
+        upstream: upstreamSha, browserMode: 'headless',
+      }, browsers);
     } else {
       const configs = configurations();
       const ranges = readJson(rangeInput);

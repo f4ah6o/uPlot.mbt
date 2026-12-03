@@ -40,6 +40,7 @@ Y の自動範囲には、X の表示区間内にある数値を使います。
 
 `Chart::val_to_pos` と `Chart::pos_to_val` は、現在の表示範囲を使って `ScaleAxis::X` または `ScaleAxis::Y` の値と座標を相互に変換します。
 既定では描画領域の左上を原点とする CSS px を使い、`canvas=true` では Canvas の左上を原点とする実ピクセルを使います。
+小数 DPR でも、Canvas 座標との変換には `Chart::layout` が返す描画領域の位置と寸法を使います。
 Y 座標は画面下向きに増え、表示範囲外の値や座標は外挿します。
 
 `Chart::layout` は範囲、実ピクセル単位の描画領域・目盛位置、クリップ済みの折れ線を返します。`Chart::draw` は白背景の `Canvas` を返します。native ではそのまま `Canvas::to_png()` を呼び出せます。型と引数の一覧は [pkg.generated.mbti](pkg.generated.mbti) にあります。

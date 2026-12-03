@@ -190,7 +190,7 @@ function wrapRenderer(target, api, renderer) {
   }
 
   // Canvas hooks can synchronously replace the chart or accept another size.
-  function allocateImage(context, width, height, dpr, generation) {
+  function stageCanvasSize(context, width, height, dpr, generation, sourceWidth = width, sourceHeight = height) {
     const [pixelWidth, pixelHeight] = backingSize(width, height, dpr);
     if (!isCurrent(generation)) return;
     const createImageData = context.createImageData;
@@ -204,10 +204,20 @@ function wrapRenderer(target, api, renderer) {
     if (actualWidth !== pixelWidth || actualHeight !== pixelHeight) {
       throw new RangeError('Unexpected ImageData size.');
     }
-    return { image, pixelWidth, pixelHeight };
+    // Preserve legacy default coercion for boxed dimensions before committing
+    // or writing to the Canvas. The serialized dimensions determine geometry.
+    if (typeof sourceWidth !== 'number') {
+      void (sourceWidth + 'px');
+      if (!isCurrent(generation)) return;
+    }
+    if (typeof sourceHeight !== 'number') {
+      void (sourceHeight + 'px');
+      if (!isCurrent(generation)) return;
+    }
+    return { image, pixelWidth, pixelHeight, cssWidth: width + 'px', cssHeight: height + 'px' };
   }
 
-  function sizeCanvas(targetCanvas, width, height, { pixelWidth, pixelHeight }, generation) {
+  function sizeCanvas(targetCanvas, { pixelWidth, pixelHeight, cssWidth, cssHeight }, generation) {
     if (!isCurrent(generation)) return false;
     hostGeometryComplete = false;
     let complete = false;
@@ -218,9 +228,9 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return false;
       const style = targetCanvas.style;
       if (!isCurrent(generation)) return false;
-      style.width = width + 'px';
+      style.width = cssWidth;
       if (!isCurrent(generation)) return false;
-      style.height = height + 'px';
+      style.height = cssHeight;
       if (!isCurrent(generation)) return false;
       complete = true;
       hostGeometryComplete = true;
@@ -240,7 +250,7 @@ function wrapRenderer(target, api, renderer) {
     currentSize = { width, height, dpr };
     image = allocation.image;
     resized = true;
-    return sizeCanvas(canvas, width, height, allocation, generation);
+    return sizeCanvas(canvas, allocation, generation);
   }
 
   function encodeInput(value) {
@@ -291,40 +301,41 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return;
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
+      // The bridge applies the serialized operations. Keep the cloned resize
+      // inputs only for their legacy CSS coercion at apply time.
+      const operations = JSON.parse(serialized).operations.map((op, index) => {
+        if (op.kind !== 'resize') return null;
+        const source = accepted.operations?.[index];
+        return {
+          kind: op.kind, width: op.width, height: op.height,
+          sourceWidth: source?.width, sourceHeight: source?.height,
+        };
+      });
+      if (!isCurrent(generation)) return;
       const size = {
         width: api.prepared_width(parsed),
         height: api.prepared_height(parsed),
         dpr: api.prepared_dpr(parsed),
       };
       const { width, height, dpr } = size;
-      const allocation = allocateImage(nextContext, width, height, dpr, generation);
+      const allocation = stageCanvasSize(nextContext, width, height, dpr, generation, clonedWidth, clonedHeight);
       if (!allocation) return;
-      // Boxed dimensions used to be coerced for CSS before the first Canvas
-      // write. Preserve that interruption point, using the parsed size for geometry.
-      if (typeof clonedWidth !== 'number') {
-        void (clonedWidth + 'px');
-        if (!isCurrent(generation)) return;
-      }
-      if (typeof clonedHeight !== 'number') {
-        void (clonedHeight + 'px');
-        if (!isCurrent(generation)) return;
-      }
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
-      config = accepted;
+      config = { series: accepted.series, operations };
       preparedSize = size;
       canvas = nextCanvas;
       context = nextContext;
       image = allocation.image;
       currentSize = undefined;
       resized = true;
-      if (sizeCanvas(nextCanvas, width, height, allocation, preparedGeneration)) resized = false;
+      if (sizeCanvas(nextCanvas, allocation, preparedGeneration)) resized = false;
     },
     create() {
       if (!config) return;
       const generation = lifecycleGeneration;
       const { width, height, dpr } = preparedSize;
-      const allocation = resized ? allocateImage(context, width, height, dpr, generation) : undefined;
+      const allocation = resized ? stageCanvasSize(context, width, height, dpr, generation) : undefined;
       if (!isCurrent(generation)) return;
       api.create(renderer);
       if (allocation) {
@@ -345,11 +356,12 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return;
       const op = config.operations[bridgeIndex];
       if (op?.kind === 'resize') {
+        const { width, height, sourceWidth, sourceHeight } = op;
         const { dpr } = currentSize;
-        const allocation = allocateImage(context, op.width, op.height, dpr, generation);
+        const allocation = stageCanvasSize(context, width, height, dpr, generation, sourceWidth, sourceHeight);
         if (!allocation) return;
         api.apply(renderer, bridgeIndex);
-        finishResize(op.width, op.height, dpr, allocation);
+        finishResize(width, height, dpr, allocation);
       } else {
         api.apply(renderer, bridgeIndex);
       }
@@ -392,7 +404,7 @@ function wrapRenderer(target, api, renderer) {
       const generation = lifecycleGeneration;
       let allocation;
       try {
-        allocation = allocateImage(context, width, height, dpr, generation);
+        allocation = stageCanvasSize(context, width, height, dpr, generation);
         if (!allocation || !api.set_size(renderer, width, height, dpr)) return false;
       } catch {
         return false;

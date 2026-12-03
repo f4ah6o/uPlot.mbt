@@ -19,7 +19,7 @@ import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import {
   checkLiveDprOracle, checkNearestX, checkPrepareReentry, checkPreservedView, checkRawRows, checkRendererIsolation,
-  checkRuntimeView, checkSeriesVisibility,
+  checkRuntimeView, checkScriptedResizePreflight, checkSeriesVisibility,
 } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -515,6 +515,7 @@ if (command === 'demo') {
         }
         await checkRendererIsolation(browser, server.url, configs[0]);
         await checkPrepareReentry(browser, server.url, configs[0]);
+        await checkScriptedResizePreflight(browser, server.url, configs[0]);
         await checkRgbaCopy(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
         await checkLiveDprOracle(browser, server.url);

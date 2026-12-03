@@ -4,6 +4,7 @@ import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegm
 export async function checkRuntimeView(browser, url, mixed) {
   const data = mixed.operations[0]; // The shipped six rows with the explicit blue gap.
   const view = { kind: 'view', x: [2.25, 2.75], y: [-2.9, 4.3] };
+  await checkRuntimeViewAfterThrowingCreate(browser, url, { ...mixed, dpr: 1, operations: [data] });
   for (const dpr of [1, 2, 1.25]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
@@ -92,6 +93,67 @@ export async function checkRuntimeView(browser, url, mixed) {
     } finally {
       await page.close();
     }
+  }
+}
+
+async function checkRuntimeViewAfterThrowingCreate(browser, url, config) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const results = await page.evaluate(async config => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const canvas = document.querySelector('#moon');
+      const { get: widthGetter } = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const results = [];
+      for (const target of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(target, font);
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        const hadData = renderer.sampleAt(0) !== null;
+        const resized = renderer.setSize(config.width + 16, config.height + 16);
+        const dimensions = () => [canvas.width, canvas.height, canvas.style.width, canvas.style.height].join(',');
+        const size = dimensions();
+        const setterError = new Error('Canvas width setter failed');
+        let createError;
+        let widthWrites = 0;
+        let draws = 0;
+        Object.defineProperty(canvas, 'width', {
+          configurable: true,
+          get: widthGetter,
+          set() { widthWrites++; throw setterError; },
+        });
+        context.putImageData = () => { draws++; };
+        try {
+          const accepted = renderer.setView(new Proxy([1, 2], {
+            getOwnPropertyDescriptor(array, key) {
+              if (key === 'length') {
+                try { renderer.create(); } catch (error) { createError = error; }
+              }
+              return Reflect.getOwnPropertyDescriptor(array, key);
+            },
+          }), [-1, 1]);
+          const { x_range, y_range } = renderer.layout();
+          results.push({ target, hadData, resized, accepted, x_range, y_range, sample: renderer.sampleAt(0),
+            createThrew: createError === setterError, widthWrites, draws, sameSize: dimensions() === size });
+        } finally {
+          delete canvas.width;
+          delete context.putImageData;
+          renderer.destroy();
+        }
+      }
+      return results;
+    }, config);
+    assert.deepEqual(results, ['js', 'wasm-gc'].map(target => ({
+      target, hadData: true, resized: true, accepted: false,
+      x_range: { min: 0, max: 100 }, y_range: { min: 0, max: 100 }, sample: null,
+      createThrew: true, widthWrites: 1, draws: 0, sameSize: true,
+    })));
+    console.log('PASS JS and WasmGC: stale XY view rejected after reentrant create throws');
+  } finally {
+    await page.close();
   }
 }
 

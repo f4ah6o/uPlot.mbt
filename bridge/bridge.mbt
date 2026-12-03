@@ -43,8 +43,11 @@ pub fn Renderer::create(self : Renderer) -> Unit {
 
 ///|
 #export_name("apply")
-pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
-  try! self.prepared.unwrap().apply(self.current.unwrap(), index)
+pub fn Renderer::apply(self : Renderer, index : Int32) -> Bool {
+  let prepared = self.prepared.unwrap()
+  try! prepared.apply(self.current.unwrap(), index)
+  // The bridge can have a newer prepared case than the Canvas wrapper.
+  prepared.operations[index] is @support.Resize(_, _)
 }
 
 ///|
@@ -99,12 +102,32 @@ pub fn Renderer::set_series_visible(
 }
 
 ///|
+/// Runtime mode 0 is Auto and ignores its bounds. Mode 1 is Explicit.
 #export_name("set_view")
-pub fn Renderer::set_view(self : Renderer, input : FixedArray[Byte]) -> Bool {
+pub fn Renderer::set_view(
+  self : Renderer,
+  x_mode : Int32,
+  x_min : Double,
+  x_max : Double,
+  y_mode : Int32,
+  y_min : Double,
+  y_max : Double,
+) -> Bool {
+  guard (x_mode == 0 || x_mode == 1) && (y_mode == 0 || y_mode == 1) else {
+    return false
+  }
   guard self.current is Some(chart) else { return false }
+  let x = if x_mode == 0 {
+    @uplot.Auto
+  } else {
+    @uplot.Explicit({ min: x_min, max: x_max, })
+  }
+  let y = if y_mode == 0 {
+    @uplot.Auto
+  } else {
+    @uplot.Explicit({ min: y_min, max: y_max, })
+  }
   try {
-    let bytes = Bytes::from_array(input)
-    let (x, y) = @support.parse_runtime_view(@utf8.decode(bytes[:]))
     chart.set_view(x, y)
     true
   } catch {

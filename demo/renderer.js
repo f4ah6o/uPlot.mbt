@@ -129,8 +129,8 @@ function finiteNumber(value) {
   return value;
 }
 
-function copyViewDomain(domain) {
-  if (domain === null) return null;
+function readViewDomain(domain) {
+  if (domain === null) return { mode: 0, min: 0, max: 0 };
   if (!Array.isArray(domain) || getOwnPropertyDescriptor(domain, 'length')?.value !== 2) {
     throw new TypeError('Expected a two-element array or null.');
   }
@@ -139,10 +139,13 @@ function copyViewDomain(domain) {
   if (!min || !max || !hasOwn(min, 'value') || !hasOwn(max, 'value')) {
     throw new TypeError('Expected own array entries.');
   }
-  const bounds = Object.setPrototypeOf([], null);
-  bounds[0] = finiteNumber(min.value);
-  bounds[1] = finiteNumber(max.value);
-  return bounds;
+  const start = min.value;
+  const end = max.value;
+  if (typeof start !== 'number' || typeof end !== 'number' ||
+      !Number.isFinite(start) || !Number.isFinite(end)) {
+    throw new TypeError('Expected finite numeric bounds.');
+  }
+  return { mode: 1, min: start, max: end };
 }
 
 function transfer(api, bytes) {
@@ -178,6 +181,8 @@ function wrapRenderer(target, api, renderer) {
   let canvas;
   let currentSize;
   let resized = false;
+  // The bridge can commit before a Canvas setter throws, leaving currentSize unchanged.
+  let lifecycleGeneration = 0;
 
   // User-provided inputs and wrapped Canvas methods can synchronously destroy
   // the renderer. Check again before committing state or touching the canvas.
@@ -216,6 +221,7 @@ function wrapRenderer(target, api, renderer) {
 
   return {
     destroy() {
+      lifecycleGeneration++;
       renderer = undefined;
       api = undefined;
       canvas = undefined;
@@ -255,6 +261,7 @@ function wrapRenderer(target, api, renderer) {
       const input = encodeInput(serialized);
       if (!renderer) return;
       api.prepare(renderer, input);
+      lifecycleGeneration++;
       if (!sizeCanvas(nextCanvas, width, height, nextImage)) return;
       config = accepted;
       canvas = nextCanvas;
@@ -269,6 +276,7 @@ function wrapRenderer(target, api, renderer) {
       const nextImage = resized ? allocateImage(context, width, height, dpr) : image;
       if (!renderer) return;
       api.create(renderer);
+      lifecycleGeneration++;
       if (resized) {
         if (!sizeCanvas(canvas, width, height, nextImage)) return;
         image = nextImage;
@@ -289,7 +297,7 @@ function wrapRenderer(target, api, renderer) {
       if (!renderer) return;
       const bridgeIndex = target === 'wasm-gc' ? +index : key;
       if (!renderer) return;
-      api.apply(renderer, bridgeIndex);
+      if (api.apply(renderer, bridgeIndex)) lifecycleGeneration++;
       if (!resize || !sizeCanvas(canvas, op.width, op.height, nextImage)) return;
       image = nextImage;
       if (currentSize) currentSize = { width: op.width, height: op.height };
@@ -338,6 +346,7 @@ function wrapRenderer(target, api, renderer) {
       } catch {
         return false;
       }
+      lifecycleGeneration++;
       // Canvas dimension assignments clear pixels. Allocate and validate the layout first.
       if (!sizeCanvas(canvas, width, height, nextImage)) return false;
       image = nextImage;
@@ -351,16 +360,15 @@ function wrapRenderer(target, api, renderer) {
       return Boolean(api.set_series_visible(renderer, index, visible ? 1 : 0));
     },
     setView(x, y) {
-      const size = currentSize;
-      if (!size) return false;
+      if (!currentSize) return false;
+      const generation = lifecycleGeneration;
       try {
-        const xDomain = copyViewDomain(x);
-        if (currentSize !== size) return false;
-        const yDomain = copyViewDomain(y);
-        if (currentSize !== size) return false;
-        const input = encodeInput(JSON.stringify({ __proto__: null, x: xDomain, y: yDomain }));
-        if (currentSize !== size) return false;
-        return Boolean(api.set_view(renderer, input));
+        const { mode: xMode, min: xMin, max: xMax } = readViewDomain(x);
+        if (lifecycleGeneration !== generation) return false;
+        const { mode: yMode, min: yMin, max: yMax } = readViewDomain(y);
+        if (lifecycleGeneration !== generation) return false;
+        // No host codecs or coercions may run between the guard and commit.
+        return !!api.set_view(renderer, xMode, xMin, xMax, yMode, yMin, yMax);
       } catch {
         return false;
       }

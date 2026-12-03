@@ -161,6 +161,7 @@ export function verifyInk(image, baseline, record, config, name) {
       assert.ok(inkIn(Math.ceil(plot.left), Math.floor(plot.left + plot.width)) > 10,
         `${name} missing series ${index} ink`);
     }
+    if (style.spanGaps) continue;
     for (let start = 1; start < samples.length - 1; start++) {
       if (samples[start] !== null || samples[start - 1] === null) continue;
       let end = start + 1;

@@ -8,7 +8,6 @@ import {
 // Values
 
 // Errors
-type InvalidFixture
 
 // Types and methods
 pub struct Case {
@@ -18,6 +17,8 @@ pub struct Case {
   x_axis : @uplot.mbt.Axis
   y_axis : @uplot.mbt.Axis
   series : Array[@uplot.mbt.Series]
+  y_auto_range : @uplot.mbt.YAutoRange
+  span_gaps : Array[Bool]
   operations : Array[Operation]
 }
 pub fn Case::apply(Self, @uplot.mbt.Chart, Int32) -> Unit raise

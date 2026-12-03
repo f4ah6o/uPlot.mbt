@@ -20,6 +20,9 @@ pub suberror ChartError {
 const EPSILON : Double = 2.220446049250313e-16
 
 ///|
+const MAX_AXIS_INTERVALS : Double = 100_000.0
+
+///|
 fn max_num(a : Double, b : Double) -> Double {
   if a > b {
     a
@@ -324,7 +327,7 @@ pub fn linear_ticks(
     length > 0 &&
     spacing.is_finite() &&
     spacing > 0 &&
-    length / spacing <= 100_000.0 else {
+    length / spacing <= MAX_AXIS_INTERVALS else {
     raise InvalidAxis
   }
   let delta = range.max - range.min

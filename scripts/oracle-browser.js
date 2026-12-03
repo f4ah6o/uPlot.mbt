@@ -82,17 +82,22 @@ function axisOptions(axis, side) {
 
 export function prepareUpstream(config) {
   const data = config.operations.map(op => op.kind === 'data' ? dataFor(op) : null);
+  const tickAware = config.yAutoRange === 'tickAware';
+  const yAxis = axisOptions(config.yAxis, 3);
+  if (tickAware) delete yAxis.space;
   const options = {
     width: config.width, height: config.height, padding: [12, 12, 12, 12],
     cursor: { show: false }, legend: { show: false }, select: { show: false },
     pxAlign: 0,
     scales: {
       x: { time: false },
-      y: { range: (_chart, min, max) => min == null ? [0, 100] : uPlot.rangeNum(min, max, 0.1, true) },
+      y: tickAware ? { axis: 1 } :
+        { range: (_chart, min, max) => min == null ? [0, 100] : uPlot.rangeNum(min, max, 0.1, true) },
     },
-    axes: [axisOptions(config.xAxis, 2), axisOptions(config.yAxis, 3)],
+    axes: [axisOptions(config.xAxis, 2), yAxis],
     series: [{}, ...config.series.map(style => ({
       stroke: style.color, width: style.width, points: { show: false }, pxAlign: 0,
+      spanGaps: style.spanGaps ?? false,
     }))],
   };
   const host = document.querySelector('#upstream');

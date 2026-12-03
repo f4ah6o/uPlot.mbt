@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { availableParallelism, arch, platform, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
+import {
+  cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { chromium } from 'playwright';
+import { rangeNum } from '../vendor/uplot/utils.mjs';
+import { startServer } from './server.mjs';
+import {
+  compareLayout, compareRange, compareSegments, decodePng, imageDifference,
+  segmentPairs, verifyInk, visibleSegments,
+} from './compare.mjs';
+
+process.chdir(fileURLToPath(new URL('../', import.meta.url)));
+const targets = ['js', 'wasm-gc', 'native'];
+const browsers = targets.slice(0, 2);
+const vlmkit = resolve('node_modules/.bin/vlmkit');
+const upstreamSha = '2cf3fca2d05ae2336f7a8a669a803db518b25690';
+const fontSha = '659809eda7ec80537c26fcc286990c183a71dab0';
+const expectedPath = 'fixtures/expected.json';
+const chartInput = 'fixtures/charts.json';
+const rangeInput = 'fixtures/range-inputs.json';
+const output = 'test-results/uplot';
+const manifestPath = 'manifests/oracle.json';
+const nativeExecutable = resolve('_build/native/release/build/native/native.exe');
+const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const playwrightVersion = readJson('node_modules/playwright/package.json').version;
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { stdio: 'inherit', ...options });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `${command} ${args.join(' ')} failed`);
+}
+
+function writeJson(path, value) {
+  const temporary = path + '.tmp';
+  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n');
+  renameSync(temporary, path);
+}
+
+function manifest() {
+  const metadata = readJson(manifestPath);
+  assert.equal(metadata.upstream.commit, upstreamSha);
+  assert.equal(metadata.font.commit, fontSha);
+  assert.equal(playwrightVersion, '1.65.2');
+  const pinned = {
+    'vendor/uplot/LICENSE': 'https://github.com/leeoniya/uPlot/blob/' + upstreamSha + '/LICENSE',
+    'vendor/uplot/uPlot.iife.min.js': 'https://github.com/leeoniya/uPlot/blob/' + upstreamSha + '/dist/uPlot.iife.min.js',
+    'vendor/uplot/uPlot.min.css': 'https://github.com/leeoniya/uPlot/blob/' + upstreamSha + '/dist/uPlot.min.css',
+    'vendor/uplot/utils.mjs': 'https://github.com/leeoniya/uPlot/blob/' + upstreamSha + '/src/utils.js',
+    'vendor/cousine/Cousine-Regular.ttf': 'https://github.com/google/fonts/blob/' + fontSha + '/ofl/cousine/Cousine-Regular.ttf',
+    'vendor/cousine/OFL.txt': 'https://github.com/google/fonts/blob/' + fontSha + '/ofl/cousine/OFL.txt',
+  };
+  assert.deepEqual(Object.keys(metadata.assets).sort(), Object.keys(pinned).sort());
+  for (const [path, url] of Object.entries(pinned)) {
+    assert.equal(metadata.assets[path].source, url);
+    assert.equal(hash(path), metadata.assets[path].sha256, `SHA-256 mismatch for ${path}`);
+  }
+  return metadata;
+}
+
+function configurations() {
+  const { cases, dprs, ...shared } = readJson(chartInput);
+  assert.ok(cases.length > 0, 'no chart cases');
+  assert.deepEqual(dprs, [1, 2]);
+  assert.equal(shared.width, 640);
+  assert.equal(shared.height, 360);
+  assert.equal(new Set(cases.map(item => item.id)).size, cases.length, 'duplicate case id');
+  for (const item of cases) {
+    assert.match(item.id, /^[a-z0-9-]+$/);
+    assert.ok(item.operations.length >= 3, `${item.id}: missing operation stages`);
+    assert.deepEqual(item.operations.slice(0, 3).map(op => op.kind), ['data', 'data', 'view']);
+    assert.ok(item.series.length > 0, `${item.id}: no series`);
+  }
+  return cases.flatMap(item => dprs.map(dpr => ({ ...shared, ...item, dpr })));
+}
+
+function build(target, options = {}) {
+  run('moon', ['build', '--release', '--target', target, target === 'native' ? 'native' : 'bridge'], options);
+}
+
+async function upstreamFrame(page, config) {
+  const stages = await page.evaluate(async config => {
+    const { recordCanvas, prepareUpstream, whitePng } = await import('/scripts/oracle-browser.js');
+    await document.fonts.load('12px Cousine');
+    await document.fonts.ready;
+    if (devicePixelRatio !== config.dpr) throw new Error('Unexpected browser DPR');
+    const recorder = recordCanvas();
+    const app = prepareUpstream(config);
+    try {
+      const result = [];
+      for (let i = 0; i < config.operations.length; i++) {
+        recorder.clear();
+        if (i === 0) {
+          app.create();
+          await Promise.resolve();
+        } else {
+          app.apply(i);
+        }
+        result.push({
+          index: i, layout: app.snapshot(), strokes: structuredClone(recorder.strokes),
+          labels: structuredClone(recorder.labels), png: whitePng(app.canvas),
+        });
+      }
+      return result;
+    } finally {
+      app.destroy();
+      recorder.dispose();
+    }
+  }, config);
+  return stages.map(stage => {
+    const segments = visibleSegments(stage, config);
+    const { strokes, ...capture } = stage;
+    return { ...capture, segments };
+  });
+}
+
+async function moonFrames(page, target, config, ranges) {
+  return page.evaluate(async ({ target, config, ranges }) => {
+    const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+    const renderer = await loadRenderer(target, await loadFont());
+    const canvas = document.querySelector('#moon');
+    renderer.prepare(config, canvas);
+    renderer.create();
+    return {
+      ranges: ranges.map(row => renderer.range(row)),
+      stages: config.operations.map((_, i) => {
+        renderer.apply(i);
+        renderer.draw();
+        return { layout: renderer.layout(), png: canvas.toDataURL('image/png').split(',')[1] };
+      }),
+    };
+  }, { target, config, ranges });
+}
+
+function caseKey(config) {
+  return `${config.id}-dpr${config.dpr}`;
+}
+
+async function demoCheck(browser, url) {
+  for (const viewport of [{ width: 800, height: 600 }, { width: 375, height: 620 }]) {
+    const page = await browser.newPage({ viewport, deviceScaleFactor: 2 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('requestfailed', request => errors.push(request.url()));
+    const upstreamRequests = [];
+    page.on('request', request => {
+      if (request.url().includes('/vendor/uplot/')) upstreamRequests.push(request.url());
+    });
+    try {
+      await page.goto(url);
+      const status = page.getByRole('status');
+      const canvas = page.getByRole('img');
+      const image = () => canvas.evaluate(node => node.toDataURL());
+      const update = page.getByRole('button', { name: 'Update data' });
+      const target = page.getByLabel('Renderer');
+      await update.waitFor();
+      await page.waitForFunction(() => !document.querySelector('#data').disabled);
+      assert.match(await status.innerText(), /Y 0.6 to 5.4/);
+      const initial = await image();
+      await update.click();
+      assert.notEqual(await image(), initial);
+      await page.getByRole('button', { name: 'Zoom in' }).click();
+      assert.match(await status.innerText(), /X 0.5 to 3.5/);
+      const zoomed = await image();
+      await target.selectOption('wasm-gc');
+      await page.waitForFunction(() => !document.querySelector('#target').disabled);
+      assert.equal(await image(), zoomed);
+      await page.getByRole('button', { name: 'Reset zoom' }).click();
+      assert.match(await status.innerText(), /X 0 to 4/);
+      assert.notEqual(await image(), zoomed);
+      if (viewport.width === 375) {
+        assert.ok(await canvas.evaluate(node => node.parentNode.scrollWidth > node.parentNode.clientWidth));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+      }
+      assert.deepEqual(errors, []);
+      assert.deepEqual(upstreamRequests, []);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function verifyCases(browser, url, configList, ranges, record, expected) {
+  const rows = {};
+  const maxima = Object.fromEntries(targets.map(target => [target, 0]));
+  const nativeRangePath = join(output, 'native-ranges');
+  if (!record) {
+    mkdirSync(nativeRangePath, { recursive: true });
+    run(nativeExecutable, [rangeInput, nativeRangePath]);
+    const actualRanges = readJson(join(nativeRangePath, 'ranges.json'));
+    assert.equal(actualRanges.length, ranges.length);
+    actualRanges.forEach((range, i) => {
+      compareRange(range, expected.ranges[i].range, `native ${ranges[i].id}`);
+    });
+  }
+  for (const config of configList) {
+    const key = caseKey(config);
+    const dir = join(output, key);
+    mkdirSync(dir, { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 800, height: 500 }, deviceScaleFactor: config.dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      const stages = await upstreamFrame(page, config);
+      assert.equal(stages.length, config.operations.length);
+      rows[key] = stages.map(({ layout, segments }) => ({ layout, segments }));
+      if (record) continue;
+      assert.equal(expected.cases[key].length, config.operations.length);
+      for (const [index, stage] of stages.entries()) {
+        compareLayout(stage.layout, expected.cases[key][index].layout, `upstream ${key} stage ${index}`);
+        compareSegments(stage.segments, expected.cases[key][index].segments, `upstream ${key} stage ${index}`);
+        writeFileSync(join(dir, `upstream-${index}.png`), Buffer.from(stage.png, 'base64'));
+      }
+      const input = join(dir, 'case.json');
+      writeJson(input, config);
+      run(nativeExecutable, [input, dir]);
+      const native = readJson(join(dir, 'layout.json'));
+      assert.equal(native.length, stages.length);
+      function checkStage(target, layout, index, file) {
+        const stage = stages[index];
+        const name = `${target} ${key} stage ${index}`;
+        compareLayout(layout, stage.layout, name);
+        compareSegments(layout.paths.map(segmentPairs), stage.segments, name);
+        const baseline = join(dir, `upstream-${index}.png`);
+        verifyInk(decodePng(file), decodePng(baseline), stage, config, name);
+        maxima[target] = Math.max(maxima[target], imageDifference(baseline, file, vlmkit));
+      }
+      for (const [index, layout] of native.entries()) {
+        checkStage('native', layout, index, join(dir, `${index}.png`));
+      }
+      for (const target of browsers) {
+        const actual = await moonFrames(page, target, config, ranges);
+        assert.equal(actual.ranges.length, ranges.length);
+        actual.ranges.forEach((range, i) => compareRange(range, expected.ranges[i].range, `${target} ${ranges[i].id}`));
+        assert.equal(actual.stages.length, stages.length);
+        for (const [index, stage] of actual.stages.entries()) {
+          const file = join(dir, `${target}-${index}.png`);
+          writeFileSync(file, Buffer.from(stage.png, 'base64'));
+          checkStage(target, stage.layout, index, file);
+          assert.ok(decodePng(file).data.equals(decodePng(join(dir, `${index}.png`)).data),
+            `${target} ${key} stage ${index} pixels differ from native`);
+        }
+      }
+      console.log(`PASS ${key}: ${stages.length} stages, all targets`);
+    } finally {
+      await page.close();
+    }
+  }
+  if (!record) for (const [target, maximum] of Object.entries(maxima)) {
+    console.log(`PASS ${target}: maximum image difference ${(maximum * 100).toFixed(3)}%`);
+  }
+  return rows;
+}
+
+async function mutationCheck(browser, url, config) {
+  const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
+  const files = ['moon.mod', 'moon.pkg', 'numeric.mbt', 'chart.mbt', 'draw.mbt', 'bridge', 'support'];
+  let server;
+  try {
+    for (const file of files) cpSync(file, join(workspace, file), { recursive: true });
+    const source = join(workspace, 'chart.mbt');
+    const original = readFileSync(source, 'utf8');
+    const gap = /Null => \{\s*previous = None\s*active = None\s*\}/;
+    assert.match(original, gap);
+    writeFileSync(source, original.replace(gap, 'Null => ()'));
+    build('js', { cwd: workspace });
+    server = await startServer(0, { oracle: true, build: join(workspace, '_build') });
+    const page = await browser.newPage({ deviceScaleFactor: config.dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      const [stage] = await upstreamFrame(page, config);
+      await page.goto(server.url + '/scripts/oracle.html');
+      const mutant = (await moonFrames(page, 'js', config, [])).stages[0];
+      assert.throws(() => compareSegments(mutant.layout.paths.map(segmentPairs), stage.segments, 'mutation'),
+        /visible segment count/);
+      const dir = join(output, caseKey(config));
+      const broken = join(dir, 'mutation.png');
+      const baseline = join(dir, 'upstream-0.png');
+      writeFileSync(broken, Buffer.from(mutant.png, 'base64'));
+      assert.throws(() => verifyInk(decodePng(broken), decodePng(baseline), stage, config, 'mutation'),
+        /ink inside a null gap/);
+
+      await page.goto(url + '/scripts/oracle.html');
+      const good = (await moonFrames(page, 'js', config, [])).stages[0];
+      compareSegments(good.layout.paths.map(segmentPairs), stage.segments, 'original');
+      const restored = join(dir, 'restored.png');
+      writeFileSync(restored, Buffer.from(good.png, 'base64'));
+      verifyInk(decodePng(restored), decodePng(baseline), stage, config, 'original');
+      imageDifference(baseline, restored, vlmkit);
+      console.log('PASS gap mutation: path and image gates reject the mutation and pass the original');
+    } finally {
+      await page.close();
+    }
+  } finally {
+    if (server) await server.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+async function bench(browser, url) {
+  for (const dpr of [1, 2]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    await page.goto(url + '/scripts/oracle.html');
+    try {
+      for (const target of ['upstream', ...browsers]) {
+        const series = await page.evaluate(async ({ dpr, target }) => {
+          const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+          const { prepareUpstream } = await import('/scripts/oracle-browser.js');
+          await document.fonts.load('12px Cousine');
+          const x = Array.from({ length: 1000 }, (_, i) => i);
+          const values = x.map(i => 10 + 3 * Math.sin(i / 32) + 0.7 * Math.cos(i / 8));
+          const config = {
+            width: 640, height: 360, dpr,
+            xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
+            yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
+            series: [{ color: '#005adc', width: 2 }],
+            operations: [
+              { kind: 'data', x, series: [values] },
+              { kind: 'data', x, series: [values.map((value, i) => value + Math.sin(i / 15))] },
+              { kind: 'view', x: [100.5, 899.5], y: null },
+            ],
+          };
+          const isUpstream = target === 'upstream';
+          const canvas = document.querySelector('#moon');
+          const app = isUpstream ? prepareUpstream(config) : await loadRenderer(target, await loadFont());
+          if (!isUpstream) app.prepare(config, canvas);
+          let context;
+          function read() { context.getImageData(200 * dpr, 100 * dpr, 1, 1); }
+          const samples = [[], [], []];
+          for (let iteration = 0; iteration < 35; iteration++) {
+            const start = performance.now();
+            app.create();
+            if (isUpstream) await Promise.resolve();
+            else {
+              app.apply(0);
+              app.draw();
+            }
+            context = isUpstream ? app.canvas.getContext('2d') : canvas.getContext('2d');
+            read();
+            if (iteration >= 5) samples[0].push(performance.now() - start);
+            for (const operation of [1, 2]) {
+              const begin = performance.now();
+              app.apply(operation);
+              if (!isUpstream) app.draw();
+              read();
+              if (iteration >= 5) samples[operation].push(performance.now() - begin);
+            }
+            if (isUpstream) app.destroy();
+          }
+          return samples;
+        }, { dpr, target });
+        function summary(values) {
+          values.sort((a, b) => a - b);
+          assert.equal(values.length, 30);
+          return { median: (values[14] + values[15]) / 2, p95: values[Math.ceil(0.95 * values.length) - 1] };
+        }
+        console.log(JSON.stringify({
+          target, dpr, unit: 'ms', create: summary(series[0]),
+          data: summary(series[1]), view: summary(series[2]),
+        }));
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+const command = process.argv[2];
+assert.ok(['verify', 'record', 'demo', 'bench'].includes(command), 'expected verify, record, demo or bench');
+if (command === 'demo') {
+  const server = await startServer(8000);
+  console.log(`Demo running at ${server.url}/demo/index.html`);
+} else {
+  const metadata = manifest();
+  const browser = await chromium.launch();
+  let server;
+  try {
+    server = await startServer(0, { oracle: true });
+    const environment = {
+      playwright: playwrightVersion, chromium: browser.version(), platform: platform(), arch: arch(),
+      width: 640, height: 360, dprs: [1, 2],
+    };
+    if (command !== 'record') {
+      assert.equal(environment.chromium, metadata.recorded.chromium, 'Chromium differs from the oracle');
+    }
+    if (command === 'bench') {
+      console.log(JSON.stringify({ ...environment, cpus: availableParallelism(), points: 1000, warmups: 5, samples: 30 }));
+      await bench(browser, server.url);
+    } else {
+      const configs = configurations();
+      const ranges = readJson(rangeInput);
+      assert.ok(ranges.length > 0, 'no range cases');
+      const liveRanges = ranges.map(row => {
+        const [min, max] = rangeNum(row.min, row.max, row.padding, row.zeroAffinity);
+        return { id: row.id, range: { min, max } };
+      });
+      const record = command === 'record';
+      const expected = record ? null : readJson(expectedPath);
+      if (!record) {
+        assert.deepEqual(metadata.fixtureHashes, Object.fromEntries([chartInput, rangeInput, expectedPath]
+          .map(path => [path, hash(path)])));
+        assert.equal(expected.upstream, upstreamSha);
+        assert.deepEqual(Object.keys(expected.cases), configs.map(caseKey));
+        assert.equal(expected.ranges.length, liveRanges.length);
+        for (const [index, row] of liveRanges.entries()) {
+          assert.equal(row.id, expected.ranges[index].id);
+          compareRange(row.range, expected.ranges[index].range, `recorded ${row.id}`);
+        }
+      }
+      const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
+      if (record) {
+        writeJson(expectedPath, { upstream: upstreamSha, ranges: liveRanges, cases });
+        writeJson(manifestPath, {
+          ...metadata, recorded: environment,
+          fixtureHashes: Object.fromEntries([chartInput, rangeInput, expectedPath].map(path => [path, hash(path)])),
+        });
+        console.log(`Recorded ${ranges.length} range cases and ${configs.length} chart/DPR cases`);
+      } else {
+        const demo = await startServer();
+        try {
+          await demoCheck(browser, demo.url);
+          console.log('PASS standalone demo: renderers, data updates, zoom, desktop and mobile');
+          await new Promise((ok, fail) => {
+            const gate = spawn(vlmkit, ['check', 'integrity',
+              demo.url + '/demo/index.html', '--viewports', '800,375', '--no-ledger'], { stdio: 'inherit' });
+            gate.once('error', fail);
+            gate.once('exit', status => status === 0 ? ok() : fail(new Error('Demo integrity gate failed')));
+          });
+        } finally {
+          await demo.close();
+        }
+        await mutationCheck(browser, server.url, configs[0]);
+      }
+    }
+  } finally {
+    await browser.close();
+    if (server) await server.close();
+  }
+}

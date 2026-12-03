@@ -1,0 +1,46 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn run(program : String, args : Array[String]) -> Unit {
+  let result = @process.run(program, args[:])
+  if result.exit_code != 0 {
+    @env.exit(result.exit_code)
+  }
+}
+
+///|
+async fn verify_moon() -> Unit {
+  let published = @fs.read_binary("pkg.generated.mbti")
+  for target in ["js", "wasm-gc", "native"] {
+    run("moon", ["check", "--target", target])
+    run("moon", ["test", "--target", target])
+    let actual = @fs.read_binary("_build/\{target}/debug/check/uplot.mbt.mbti")
+    guard actual == published else {
+      fail("public interface differs on \{target}. Run moon info .")
+    }
+  }
+  run("moon", ["fmt", "--check"])
+  run("moon", ["build", "--release", "--target", "native", "native"])
+}
+
+///|
+async fn main {
+  guard @env.args() is [_, ("verify" | "record" | "demo" | "bench") as command] else {
+    fail("usage: moon run scripts/uplot.mbtx -- <verify|record|demo|bench>")
+  }
+  if command == "verify" {
+    verify_moon()
+  }
+  if command != "record" {
+    for target in ["js", "wasm-gc"] {
+      run("moon", ["build", "--release", "--target", target, "bridge"])
+    }
+  }
+  run("node", ["scripts/uplot.mjs", command])
+}

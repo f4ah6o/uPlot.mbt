@@ -1,0 +1,107 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "f4ah6o/uplot.mbt"
+
+import {
+  "mizchi/canvas",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn linear_ticks(Range, Double, Double) -> Array[Tick] raise ChartError
+
+pub fn range_num(Double, Double, Double, Bool) -> Range raise ChartError
+
+// Errors
+#derive(@debug.Debug)
+pub suberror ChartError {
+  InvalidRange
+  InvalidSize
+  InvalidAxis
+  InvalidSeries
+  InvalidFont
+  InvalidData
+}
+
+// Types and methods
+pub(all) struct Axis {
+  title : String
+  size : Double
+  title_size : Double
+  spacing : Double
+  font_size : Double
+}
+pub fn Axis::new(String, Double, Double) -> Self
+
+pub struct Chart {
+  // private fields
+}
+pub fn Chart::draw(Self) -> @canvas.Canvas
+pub fn Chart::layout(Self) -> Layout
+pub fn Chart::new(Double, Double, Double, Axis, Axis, Array[Series], Bytes) -> Self raise ChartError
+pub fn Chart::set_data(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
+pub fn Chart::set_view(Self, Domain, Domain) -> Unit raise ChartError
+
+pub(all) enum Domain {
+  Auto
+  Explicit(Range)
+}
+
+#derive(@json.ToJson)
+pub(all) struct Layout {
+  plot : PlotBox
+  x_range : Range
+  y_range : Range
+  x_ticks : Array[PositionedTick]
+  y_ticks : Array[PositionedTick]
+  paths : Array[Array[Array[Point]]]
+}
+
+#derive(@json.ToJson)
+pub(all) struct PlotBox {
+  left : Double
+  top : Double
+  width : Double
+  height : Double
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+
+#derive(@json.ToJson)
+pub(all) struct PositionedTick {
+  value : Double
+  label : String
+  position : Double
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) struct Range {
+  min : Double
+  max : Double
+}
+
+#derive(Eq)
+pub(all) enum Sample {
+  Value(Double)
+  Null
+  Undefined
+}
+
+pub(all) struct Series {
+  color : @canvas.Color
+  width : Double
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) struct Tick {
+  value : Double
+  label : String
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,61 @@
+{
+  "upstream": {
+    "commit": "2cf3fca2d05ae2336f7a8a669a803db518b25690",
+    "repository": "https://github.com/leeoniya/uPlot",
+    "recorder": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/scripts/instrument.mjs",
+    "pathTests": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/test/tooling/instrument-path2d.mjs",
+    "axisSource": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/src/opts.js"
+  },
+  "font": {
+    "commit": "659809eda7ec80537c26fcc286990c183a71dab0",
+    "family": "Cousine Regular"
+  },
+  "assets": {
+    "vendor/uplot/LICENSE": {
+      "source": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/LICENSE",
+      "sha256": "8f989229699b4fe2f1a0432d0e9edc338a8a911e250e2d1b01ecd770a5f5b1bd"
+    },
+    "vendor/uplot/uPlot.iife.min.js": {
+      "source": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/dist/uPlot.iife.min.js",
+      "sha256": "0981cc914a8af70153fe8fcc2d5c727b953bceae2863795bbf3c915b4134a815"
+    },
+    "vendor/uplot/uPlot.min.css": {
+      "source": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/dist/uPlot.min.css",
+      "sha256": "05e9439c8b02d4e01b040d51672d07c656fe411f5901d2b13078acdb96c1f718"
+    },
+    "vendor/uplot/utils.mjs": {
+      "source": "https://github.com/leeoniya/uPlot/blob/2cf3fca2d05ae2336f7a8a669a803db518b25690/src/utils.js",
+      "sha256": "20e8d2bb340a79cd9b95d154456cc9ba94b06e5e5ed8963d57806e71e91cb867"
+    },
+    "vendor/cousine/Cousine-Regular.ttf": {
+      "source": "https://github.com/google/fonts/blob/659809eda7ec80537c26fcc286990c183a71dab0/ofl/cousine/Cousine-Regular.ttf",
+      "sha256": "1da22250675fc4c42fcf3a9736c44bc0570516105331443b663fd5cfbd1412fe"
+    },
+    "vendor/cousine/OFL.txt": {
+      "source": "https://github.com/google/fonts/blob/659809eda7ec80537c26fcc286990c183a71dab0/ofl/cousine/OFL.txt",
+      "sha256": "b81c4d4dc0a9f72c9155e78187316e016e2012a8102468804173dc61468b906d"
+    }
+  },
+  "fixtureSources": {
+    "fixtures/range-inputs.json": "Synthetic cases executed against the pinned src/utils.js numeric overload.",
+    "fixtures/charts.json": "Synthetic aligned series and operation sequences exercising the pinned distribution.",
+    "fixtures/expected.json": "Captured by scripts/uplot.mbtx record using the pinned distribution and Cousine TTF."
+  },
+  "recorded": {
+    "playwright": "1.65.2",
+    "chromium": "159.0.8154.6",
+    "platform": "linux",
+    "arch": "x64",
+    "width": 640,
+    "height": 360,
+    "dprs": [
+      1,
+      2
+    ]
+  },
+  "fixtureHashes": {
+    "fixtures/charts.json": "1c5a6c7f068b214ff8d5013e50c0f383a847be4172da57e9330ee808147e7fc5",
+    "fixtures/range-inputs.json": "7d7eea10beb17296a97c022e78daf89b6a9a99fa50527c104ac3ee312c395afb",
+    "fixtures/expected.json": "897be132fba9297e26bb3f6e8d05717bb24f648a1688b7c3b34899840a4c2c60"
+  }
+}

@@ -1,0 +1,34 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "f4ah6o/uplot.mbt/support"
+
+import {
+  "f4ah6o/uplot.mbt",
+}
+
+// Values
+
+// Errors
+type InvalidFixture
+
+// Types and methods
+pub struct Case {
+  width : Double
+  height : Double
+  dpr : Double
+  x_axis : @uplot.mbt.Axis
+  y_axis : @uplot.mbt.Axis
+  series : Array[@uplot.mbt.Series]
+  operations : Array[Operation]
+}
+pub fn Case::apply(Self, @uplot.mbt.Chart, Int32) -> Unit raise
+pub fn Case::new_chart(Self, Bytes) -> @uplot.mbt.Chart raise
+pub fn Case::parse(String) -> Self raise
+
+pub enum Operation {
+  Data(Array[Double], Array[Array[@uplot.mbt.Sample]])
+  View(@uplot.mbt.Domain, @uplot.mbt.Domain)
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,264 @@
+///|
+priv enum TextAlign {
+  Center
+  Right
+}
+
+///|
+priv enum TextBaseline {
+  Top
+  Middle
+  Bottom
+}
+
+///|
+fn line(
+  path : @canvas.Path2D,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> Unit {
+  path.move_to(x0, y0)
+  path.line_to(x1, y1)
+}
+
+///|
+fn stroke(
+  ctx : @canvas.Context,
+  path : @canvas.Path2D,
+  color : @canvas.Color,
+  width : Double,
+) -> Unit {
+  ctx.set_stroke_style(color)
+  ctx.set_line_width(width)
+  ctx.stroke_path(path)
+}
+
+///|
+fn pixel(value : Double) -> Double {
+  (value + 0.5).floor()
+}
+
+///|
+fn text(
+  ctx : @canvas.Context,
+  font : @font.TTFont,
+  size : Double,
+  label : String,
+  x : Double,
+  y : Double,
+  align : TextAlign,
+  baseline : TextBaseline,
+  vertical~ : Bool = false,
+) -> Unit {
+  ctx.set_font(font, size)
+  let metrics = ctx.measure_text(label)
+  let left = match align {
+    Center => -metrics.width / 2.0
+    Right => -metrics.width
+  }
+  let baseline_y = match baseline {
+    Top => metrics.ascent
+    Middle => (metrics.ascent - metrics.descent) / 2.0
+    Bottom => -metrics.descent
+  }
+  // Canvas 0.9.2's bitmap path flips the already Y-down font outline.
+  // Fill the outline directly to keep glyph orientation, bearings and rotation.
+  let outline = @canvas.Path2D::new()
+  for glyph in font.layout_text(label, size) {
+    let gx = left + glyph.x_offset
+    let gy = baseline_y + glyph.y_offset
+    for command in font.scaled_outline(glyph.codepoint, size) {
+      match command {
+        @svg.MoveTo(x, y) => outline.move_to(gx + x, gy + y)
+        @svg.LineTo(x, y) => outline.line_to(gx + x, gy + y)
+        @svg.QuadraticCurveTo(cx, cy, x, y) =>
+          outline.quadratic_curve_to(gx + cx, gy + cy, gx + x, gy + y)
+        @svg.CurveTo(cx, cy, dx, dy, x, y) =>
+          outline.bezier_curve_to(
+            gx + cx,
+            gy + cy,
+            gx + dx,
+            gy + dy,
+            gx + x,
+            gy + y,
+          )
+        @svg.ClosePath => outline.close()
+        _ => () // TTFont outlines use only the commands above.
+      }
+    }
+  }
+  let matrix = if vertical {
+    @canvas.Matrix2D::of(0, -1, 1, 0, x, y)
+  } else {
+    @canvas.Matrix2D::of(1, 0, 0, 1, x, y)
+  }
+  paint_text_outline(ctx, outline, matrix)
+}
+
+///|
+fn paint_text_outline(
+  ctx : @canvas.Context,
+  outline : @canvas.Path2D,
+  matrix : @canvas.Matrix2D,
+) -> Unit {
+  let mut left = ctx.canvas.width.to_double()
+  let mut top = ctx.canvas.height.to_double()
+  let mut right = 0.0
+  let mut bottom = 0.0
+  for contour in @canvas.flatten(outline.commands, matrix, 0.0625) {
+    for (x, y) in contour {
+      left = min_num(left, x)
+      top = min_num(top, y)
+      right = max_num(right, x)
+      bottom = max_num(bottom, y)
+    }
+  }
+  left = max_num(0, left.floor())
+  top = max_num(0, top.floor())
+  right = min_num(ctx.canvas.width.to_double(), right.ceil())
+  bottom = min_num(ctx.canvas.height.to_double(), bottom.ceil())
+  guard left < right && top < bottom else { return }
+  let width = (right - left).to_int()
+  let height = (bottom - top).to_int()
+  // Canvas 0.9.2 can drop short edges before its AA pass. Render a small
+  // monochrome mask at 4× resolution and average coverage in each pixel.
+  let samples = 4
+  let high = @canvas.Canvas::new(
+    width * samples,
+    height * samples,
+    antialias=false,
+  )
+  let pen = high.context()
+  let scale = samples.to_double()
+  pen.set_transform(
+    matrix.a * scale,
+    matrix.b * scale,
+    matrix.c * scale,
+    matrix.d * scale,
+    (matrix.e - left) * scale,
+    (matrix.f - top) * scale,
+  )
+  pen.fill_path(outline)
+  let mask = @canvas.Canvas::new(width, height)
+  for row in 0..<height {
+    for col in 0..<width {
+      let mut coverage = 0
+      for dy in 0..<samples {
+        for dx in 0..<samples {
+          let index = ((row * samples + dy) * high.width + col * samples + dx) *
+            4 +
+            3
+          coverage += high.pixels[index].to_int()
+        }
+      }
+      mask.pixels[(row * width + col) * 4 + 3] = ((coverage + 8) /
+      (samples * samples)).to_byte()
+    }
+  }
+  ctx.draw_image(mask.to_image_data(), left, top, smoothing=false)
+}
+
+///|
+/// Rasterize the current layout into an opaque RGBA8 backing store.
+pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
+  let target = @canvas.Canvas::new(self.pixel_width, self.pixel_height)
+  let ctx = target.context()
+  let layout = self.current
+  let { left, top, width, height, } = layout.plot
+  let right = left + width
+  let bottom = top + height
+  let dpr = self.dpr
+  ctx.set_fill_style(@canvas.Color::white())
+  ctx.fill_rect(
+    0,
+    0,
+    self.pixel_width.to_double(),
+    self.pixel_height.to_double(),
+  )
+  let grid = @canvas.Path2D::new()
+  let marks = @canvas.Path2D::new()
+  let mark_size = pixel(TICK_SIZE * dpr)
+  let gap = pixel(TICK_GAP * dpr)
+  let black = @canvas.Color::black()
+  ctx.set_fill_style(black)
+  let x_font = pixel(self.x_axis.font_size * dpr)
+  for tick in layout.x_ticks {
+    let x = tick.position
+    line(grid, x, top, x, bottom)
+    line(marks, x, bottom, x, bottom + mark_size)
+    text(
+      ctx,
+      self.font,
+      x_font,
+      tick.label,
+      x,
+      bottom + mark_size + gap,
+      Center,
+      Top,
+    )
+  }
+  if !self.x_axis.title.is_empty() {
+    text(
+      ctx,
+      self.font,
+      x_font,
+      self.x_axis.title,
+      pixel(left + width / 2.0),
+      pixel(bottom + (self.x_axis.size + TITLE_GAP) * dpr),
+      Center,
+      Top,
+    )
+  }
+  let y_font = pixel(self.y_axis.font_size * dpr)
+  for tick in layout.y_ticks {
+    let y = tick.position
+    line(grid, left, y, right, y)
+    line(marks, left - mark_size, y, left, y)
+    text(
+      ctx,
+      self.font,
+      y_font,
+      tick.label,
+      left - mark_size - gap,
+      y,
+      Right,
+      Middle,
+    )
+  }
+  if !self.y_axis.title.is_empty() {
+    text(
+      ctx,
+      self.font,
+      y_font,
+      self.y_axis.title,
+      pixel(left - (self.y_axis.size + TITLE_GAP) * dpr),
+      pixel(top + height / 2.0),
+      Center,
+      Bottom,
+      vertical=true,
+    )
+  }
+  stroke(ctx, grid, @canvas.Color::rgb(233, 233, 233), dpr)
+  stroke(ctx, marks, @canvas.Color::rgb(170, 170, 170), dpr)
+  ctx.save()
+  ctx.begin_path()
+  ctx.rect(left, top, width, height)
+  ctx.clip()
+  for series_index, paths in layout.paths {
+    let path = @canvas.Path2D::new()
+    for points in paths {
+      let first = points[0]
+      path.move_to(first.x, first.y)
+      for index in 1..<points.length() {
+        let point = points[index]
+        path.line_to(point.x, point.y)
+      }
+    }
+    let style = self.series[series_index]
+    stroke(ctx, path, style.color, style.width * dpr)
+  }
+  ctx.restore()
+  target
+}

@@ -1,0 +1,453 @@
+///|
+#derive(Eq)
+pub(all) enum Sample {
+  Value(Double)
+  Null
+  Undefined
+}
+
+///|
+/// CSS-pixel dimensions and spacing for a bottom X axis or left Y axis.
+pub(all) struct Axis {
+  title : String
+  size : Double
+  title_size : Double
+  spacing : Double
+  font_size : Double
+}
+
+///|
+pub fn Axis::new(title : String, size : Double, spacing : Double) -> Axis {
+  { title, size, title_size: 24, spacing, font_size: 12, }
+}
+
+///|
+pub(all) struct Series {
+  color : @canvas.Color
+  width : Double
+}
+
+///|
+pub(all) enum Domain {
+  Auto
+  Explicit(Range)
+}
+
+///|
+#derive(ToJson)
+pub(all) struct PlotBox {
+  left : Double
+  top : Double
+  width : Double
+  height : Double
+}
+
+///|
+#derive(Eq, ToJson)
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+
+///|
+#derive(ToJson)
+pub(all) struct PositionedTick {
+  value : Double
+  label : String
+  position : Double
+}
+
+///|
+/// Positions and clipped paths in backing-store pixels. Each path is a
+/// separate polyline and the outer array follows the configured series order.
+#derive(ToJson)
+pub(all) struct Layout {
+  plot : PlotBox
+  x_range : Range
+  y_range : Range
+  x_ticks : Array[PositionedTick]
+  y_ticks : Array[PositionedTick]
+  paths : Array[Array[Array[Point]]]
+}
+
+///|
+pub struct Chart {
+  priv pixel_width : Int32
+  priv pixel_height : Int32
+  priv dpr : Double
+  priv x_axis : Axis
+  priv y_axis : Axis
+  priv series : Array[Series]
+  priv font : @font.TTFont
+  priv plot : PlotBox
+  priv mut x : Array[Double]
+  priv mut values : Array[Array[Sample]]
+  priv mut current : Layout
+}
+
+///|
+const OUTER_PADDING : Double = 12.0
+
+///|
+const TICK_SIZE : Double = 5.0
+
+///|
+const TICK_GAP : Double = 4.0
+
+///|
+const TITLE_GAP : Double = 4.0
+
+///|
+fn Axis::valid(self : Axis) -> Bool {
+  self.size.is_finite() &&
+  self.size >= 0 &&
+  self.title_size.is_finite() &&
+  self.title_size >= 0 &&
+  self.spacing.is_finite() &&
+  self.spacing > 0 &&
+  self.font_size.is_finite() &&
+  self.font_size > 0
+}
+
+///|
+fn Axis::extent(self : Axis) -> Double {
+  self.size + (if self.title.is_empty() { 0.0 } else { self.title_size })
+}
+
+///|
+/// Start an empty chart. Sizes are CSS pixels and the TTF is parsed once.
+pub fn Chart::new(
+  width : Double,
+  height : Double,
+  dpr : Double,
+  x_axis : Axis,
+  y_axis : Axis,
+  series : Array[Series],
+  font_bytes : Bytes,
+) -> Chart raise ChartError {
+  guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
+  let left = OUTER_PADDING + y_axis.extent()
+  let plot_width = width - left - OUTER_PADDING
+  let plot_height = height - OUTER_PADDING * 2.0 - x_axis.extent()
+  let w = width * dpr
+  let h = height * dpr
+  guard width.is_finite() &&
+    height.is_finite() &&
+    dpr.is_finite() &&
+    dpr > 0 &&
+    w >= 1 &&
+    h >= 1 &&
+    w * h <= 16_777_216.0 &&
+    plot_width > 0 &&
+    plot_height > 0 else {
+    raise InvalidSize
+  }
+  guard x_axis.font_size * dpr <= 256 && y_axis.font_size * dpr <= 256 else {
+    raise InvalidAxis
+  }
+  for style in series {
+    guard style.width.is_finite() && style.width > 0 && style.width * dpr <= 256 else {
+      raise InvalidSeries
+    }
+  }
+  guard @font.parse_font(font_bytes) is Some(font) else { raise InvalidFont }
+  let plot = {
+    left: left * dpr,
+    top: OUTER_PADDING * dpr,
+    width: plot_width * dpr,
+    height: plot_height * dpr,
+  }
+  let values = series.map(_ => [])
+  let current = build_layout(
+    plot,
+    plot_width,
+    plot_height,
+    x_axis,
+    y_axis,
+    [],
+    values,
+    Auto,
+    Auto,
+  )
+  {
+    pixel_width: (w + 0.5).floor().to_int(),
+    pixel_height: (h + 0.5).floor().to_int(),
+    dpr,
+    x_axis,
+    y_axis,
+    series: series.copy(),
+    font,
+    plot,
+    x: [],
+    values,
+    current,
+  }
+}
+
+///|
+/// Replace the data and restore both automatic domains. X must be
+/// nondecreasing. The chart owns a copy of the accepted data.
+pub fn Chart::set_data(
+  self : Chart,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+) -> Unit raise ChartError {
+  guard values.length() == self.series.length() else { raise InvalidData }
+  for index, value in x {
+    guard value.is_finite() && (index == 0 || x[index - 1] <= value) else {
+      raise InvalidData
+    }
+  }
+  for samples in values {
+    guard samples.length() == x.length() else { raise InvalidData }
+    for sample in samples {
+      if sample is Value(value) && !value.is_finite() {
+        raise InvalidData
+      }
+    }
+  }
+  let next = self.make_layout(x, values, Auto, Auto)
+  self.x = x.copy()
+  self.values = values.map(samples => samples.copy())
+  self.current = next
+}
+
+///|
+/// Change both domains atomically. Auto Y uses finite samples inside X.
+pub fn Chart::set_view(
+  self : Chart,
+  x : Domain,
+  y : Domain,
+) -> Unit raise ChartError {
+  self.current = self.make_layout(self.x, self.values, x, y)
+}
+
+///|
+fn Chart::make_layout(
+  self : Chart,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  x_view : Domain,
+  y_view : Domain,
+) -> Layout raise ChartError {
+  build_layout(
+    self.plot,
+    self.plot.width / self.dpr,
+    self.plot.height / self.dpr,
+    self.x_axis,
+    self.y_axis,
+    x,
+    values,
+    x_view,
+    y_view,
+  )
+}
+
+///|
+/// Return a snapshot that callers may inspect or mutate independently.
+pub fn Chart::layout(self : Chart) -> Layout {
+  let current = self.current
+  {
+    ..current,
+    x_ticks: current.x_ticks.copy(),
+    y_ticks: current.y_ticks.copy(),
+    paths: current.paths.map(paths => paths.map(path => path.copy())),
+  }
+}
+
+///|
+fn auto_x(x : Array[Double]) -> Range raise ChartError {
+  if x.is_empty() {
+    return { min: 0, max: 100, }
+  }
+  let min = x[0]
+  let max = x[x.length() - 1]
+  if min == max {
+    range_num(min, max, 0.1, true)
+  } else {
+    { min, max, }
+  }
+}
+
+///|
+fn auto_y(
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  range : Range,
+) -> Range raise ChartError {
+  let mut bounds : Range? = None
+  for series in values {
+    for index, value in series {
+      if x[index] < range.min {
+        continue
+      }
+      if x[index] > range.max {
+        break
+      }
+      if value is Value(y) {
+        bounds = Some(
+          match bounds {
+            None => { min: y, max: y, }
+            Some(previous) =>
+              { min: min_num(previous.min, y), max: max_num(previous.max, y), }
+          },
+        )
+      }
+    }
+  }
+  match bounds {
+    Some(bounds) => range_num(bounds.min, bounds.max, 0.1, true)
+    None => { min: 0, max: 100, }
+  }
+}
+
+///|
+fn x_position(plot : PlotBox, range : Range, value : Double) -> Double {
+  plot.left + plot.width * ((value - range.min) / (range.max - range.min))
+}
+
+///|
+fn y_position(plot : PlotBox, range : Range, value : Double) -> Double {
+  plot.top + plot.height * (1.0 - (value - range.min) / (range.max - range.min))
+}
+
+///|
+fn build_layout(
+  plot : PlotBox,
+  width : Double,
+  height : Double,
+  x_axis : Axis,
+  y_axis : Axis,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  x_view : Domain,
+  y_view : Domain,
+) -> Layout raise ChartError {
+  let x_range = match x_view {
+    Auto => auto_x(x)
+    Explicit(range) => range
+  }
+  guard x_range.valid() else { raise InvalidRange }
+  let y_range = match y_view {
+    Auto => auto_y(x, values, x_range)
+    Explicit(range) => range
+  }
+  let x_ticks = linear_ticks(x_range, width, x_axis.spacing).map(tick => {
+    value: tick.value,
+    label: tick.label,
+    position: x_position(plot, x_range, tick.value),
+  })
+  let y_ticks = linear_ticks(y_range, height, y_axis.spacing).map(tick => {
+    value: tick.value,
+    label: tick.label,
+    position: y_position(plot, y_range, tick.value),
+  })
+  let paths = values.map(samples => {
+    series_paths(x, samples, x_range, y_range, plot)
+  })
+  { plot, x_range, y_range, x_ticks, y_ticks, paths, }
+}
+
+///|
+fn clip_axis(a : Double, b : Double, range : Range) -> (Double, Double)? {
+  if (a < range.min && b < range.min) || (a > range.max && b > range.max) {
+    return None
+  }
+  if a == b {
+    return Some((0.0, 1.0))
+  }
+  // Halve first when subtracting extremes would overflow.
+  let factor = if (b - a).is_finite() { 1.0 } else { 0.5 }
+  let start = a * factor
+  let delta = b * factor - start
+  let enter = if a < range.min {
+    (range.min * factor - start) / delta
+  } else if a > range.max {
+    (range.max * factor - start) / delta
+  } else {
+    0.0
+  }
+  let leave = if b < range.min {
+    (range.min * factor - start) / delta
+  } else if b > range.max {
+    (range.max * factor - start) / delta
+  } else {
+    1.0
+  }
+  Some((enter, leave))
+}
+
+///|
+fn interpolate(a : Double, b : Double, t : Double, range : Range) -> Double {
+  let value = if t == 0 {
+    a
+  } else if t == 1 {
+    b
+  } else {
+    a * (1.0 - t) + b * t
+  }
+  min_num(range.max, max_num(range.min, value))
+}
+
+///|
+fn clip_segment(
+  a : Point,
+  b : Point,
+  x : Range,
+  y : Range,
+  plot : PlotBox,
+) -> (Point, Point)? {
+  guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
+  guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
+  let start = max_num(x0, y0)
+  let stop = min_num(x1, y1)
+  guard start < stop else { return None }
+  fn project(t) {
+    {
+      x: x_position(plot, x, interpolate(a.x, b.x, t, x)),
+      y: y_position(plot, y, interpolate(a.y, b.y, t, y)),
+    }
+  }
+  Some((project(start), project(stop)))
+}
+
+///|
+fn series_paths(
+  x : Array[Double],
+  samples : Array[Sample],
+  x_range : Range,
+  y_range : Range,
+  plot : PlotBox,
+) -> Array[Array[Point]] {
+  let paths : Array[Array[Point]] = []
+  let mut previous : Point? = None
+  let mut active : Array[Point]? = None
+  for index, sample in samples {
+    match sample {
+      Undefined => ()
+      Null => {
+        previous = None
+        active = None
+      }
+      Value(y) => {
+        let point = { x: x[index], y, }
+        if previous is Some(last) {
+          match clip_segment(last, point, x_range, y_range, plot) {
+            Some((a, b)) if a != b =>
+              match active {
+                Some(path) if path[path.length() - 1] == a => path.push(b)
+                _ => {
+                  let path = [a, b]
+                  paths.push(path)
+                  active = Some(path)
+                }
+              }
+            _ => active = None
+          }
+        }
+        previous = Some(point)
+      }
+    }
+  }
+  paths
+}

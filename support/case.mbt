@@ -1,0 +1,136 @@
+///|
+pub struct Case {
+  width : Double
+  height : Double
+  dpr : Double
+  x_axis : @uplot.Axis
+  y_axis : @uplot.Axis
+  series : Array[@uplot.Series]
+  operations : Array[Operation]
+}
+
+///|
+pub enum Operation {
+  Data(Array[Double], Array[Array[@uplot.Sample]])
+  View(@uplot.Domain, @uplot.Domain)
+}
+
+///|
+priv suberror InvalidFixture {
+  InvalidFixture(String)
+}
+
+///|
+fn field(object : Json, name : String) -> Json raise InvalidFixture {
+  guard object is Object(fields) && fields.get(name) is Some(value) else {
+    raise InvalidFixture("missing field: " + name)
+  }
+  value
+}
+
+///|
+fn number(json : Json) -> Double raise InvalidFixture {
+  guard json is Number(value, ..) else {
+    raise InvalidFixture("expected number")
+  }
+  value
+}
+
+///|
+fn str(json : Json) -> String raise InvalidFixture {
+  guard json is String(value) else { raise InvalidFixture("expected string") }
+  value
+}
+
+///|
+fn items(json : Json) -> Array[Json] raise InvalidFixture {
+  guard json is Array(values) else { raise InvalidFixture("expected array") }
+  values
+}
+
+///|
+fn axis(json : Json) -> @uplot.Axis raise InvalidFixture {
+  {
+    title: str(field(json, "title")),
+    size: number(field(json, "size")),
+    title_size: number(field(json, "titleSize")),
+    spacing: number(field(json, "spacing")),
+    font_size: number(field(json, "fontSize")),
+  }
+}
+
+///|
+fn domain(json : Json) -> @uplot.Domain raise InvalidFixture {
+  match json {
+    Null => Auto
+    Array([Number(min, ..), Number(max, ..)]) => Explicit({ min, max, })
+    _ => raise InvalidFixture("invalid domain")
+  }
+}
+
+///|
+fn sample(json : Json) -> @uplot.Sample raise InvalidFixture {
+  match json {
+    Null => Null
+    Number(value, ..) => Value(value)
+    Object(_) if field(json, "kind") == Json::string("undefined") => Undefined
+    _ => raise InvalidFixture("invalid sample")
+  }
+}
+
+///|
+fn operation(json : Json) -> Operation raise InvalidFixture {
+  match str(field(json, "kind")) {
+    "data" => {
+      let x = items(field(json, "x")).map(number)
+      let y = items(field(json, "series")).map(values => {
+        items(values).map(sample)
+      })
+      Data(x, y)
+    }
+    "view" => View(domain(field(json, "x")), domain(field(json, "y")))
+    _ => raise InvalidFixture("unknown operation")
+  }
+}
+
+///|
+pub fn Case::parse(text : String) -> Case raise {
+  let config = @json.parse(text)
+  {
+    width: number(field(config, "width")),
+    height: number(field(config, "height")),
+    dpr: number(field(config, "dpr")),
+    x_axis: axis(field(config, "xAxis")),
+    y_axis: axis(field(config, "yAxis")),
+    series: items(field(config, "series")).map(style => {
+      let color = @canvas.Color::parse(str(field(style, "color")))
+      { color, width: number(field(style, "width")), }
+    }),
+    operations: items(field(config, "operations")).map(operation),
+  }
+}
+
+///|
+pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
+  @uplot.Chart::new(
+    self.width,
+    self.height,
+    self.dpr,
+    self.x_axis,
+    self.y_axis,
+    self.series,
+    font,
+  )
+}
+
+///|
+pub fn Case::apply(
+  self : Case,
+  chart : @uplot.Chart,
+  index : Int32,
+) -> Unit raise {
+  match self.operations[index] {
+    Data(x, y) => chart.set_data(x, y)
+    View(x, y) => chart.set_view(x, y)
+  }
+}

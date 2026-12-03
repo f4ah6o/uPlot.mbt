@@ -1,0 +1,7 @@
+/_build/
+/.mooncakes/
+/node_modules/
+/test-results/
+
+/scripts/_build/
+/.vlmkit/

@@ -86,6 +86,21 @@ pub fn Renderer::set_size(
 }
 
 ///|
+#export_name("set_series_visible")
+pub fn Renderer::set_series_visible(
+  self : Renderer,
+  index : Int32,
+  visible : Int32,
+) -> Bool {
+  guard self.current is Some(chart) && (visible == 0 || visible == 1) else {
+    return false
+  }
+  chart.set_series_visible(index, visible == 1) catch {
+    _ => false
+  }
+}
+
+///|
 fn Renderer::set_x_view(self : Renderer, domain : @uplot.Domain) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {

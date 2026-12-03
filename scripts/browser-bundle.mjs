@@ -479,6 +479,29 @@ async function checkResponsive(page) {
   assert.notEqual(await image(), drawn);
   assert.equal((await counts()).draws, disconnected.draws + 1);
   assert.deepEqual(await canvas.evaluate(node => [node.width, node.height]), [346, 240]);
+
+  const toggle = page.getByRole('checkbox', { name: 'Show reference series' });
+  const referenceInk = () => canvas.evaluate(node => {
+    const { data } = node.getContext('2d').getImageData(0, 0, node.width, node.height);
+    return data.some((value, i) => i % 4 === 0 && value === 164 && data[i + 1] === 73 && data[i + 2] === 0);
+  });
+  const both = await image();
+  assert.equal(await toggle.isChecked(), true);
+  assert.ok(await referenceInk());
+  await toggle.press('Space');
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await referenceInk(), false);
+  assert.notEqual(await image(), both);
+  await toggle.press('Space');
+  assert.equal(await toggle.isChecked(), true);
+  assert.equal(await image(), both);
+  await toggle.press('Space');
+  await update.press('Enter');
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await referenceInk(), false);
+  await toggle.press('Space');
+  assert.ok(await referenceInk());
+  assert.equal((await counts()).draws, disconnected.draws + 6);
 }
 
 export async function checkStaticBundle(browser, checkIntegrity) {
@@ -514,7 +537,7 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       }
       await checkPage(browser, server.origin, prefix, responsive,
         runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
-      console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), and observer disconnect`);
+      console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), keyboard visibility toggle and observer disconnect`);
     }
     await checkIntegrity(server.origin + prefixes.at(-1) + responsive);
   } finally {

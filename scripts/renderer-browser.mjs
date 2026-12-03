@@ -442,3 +442,148 @@ export async function checkRawRows(browser, url, { xAxis, yAxis }) {
     await page.close();
   }
 }
+
+export async function checkSeriesVisibility(browser, url, { width, height, xAxis, yAxis }) {
+  for (const dpr of [1, 2, 1.25]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      const results = await page.evaluate(async ({ width, height, dpr, xAxis, yAxis }) => {
+        const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const font = await loadFont();
+        await document.fonts.load('12px Cousine');
+        const check = (ok, message) => { if (!ok) throw new Error(`DPR ${dpr}: ${message}`); };
+        const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+        check(devicePixelRatio === dpr, 'unexpected browser DPR');
+
+        const series = [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }];
+        const x = [0, 1, 2, 3, 4];
+        const data = { kind: 'data', x, series: [[500, 0, 10, 20, 600], [50, 200, 300, 400, 60]] };
+        const view = { kind: 'view', x: [1, 3], y: null };
+        const config = { width, height, dpr, xAxis, yAxis, series,
+          operations: [data, view, { ...view, y: [-10, 450] }] };
+        const charts = [];
+        for (const target of ['js', 'wasm-gc']) {
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          renderer.prepare(config, canvas);
+          renderer.create();
+          renderer.apply(0);
+          const context = canvas.getContext('2d');
+          let allocations = 0;
+          let draws = 0;
+          const allocate = context.createImageData.bind(context);
+          const put = context.putImageData.bind(context);
+          context.createImageData = (...args) => { allocations++; return allocate(...args); };
+          context.putImageData = (...args) => { draws++; return put(...args); };
+          charts.push({
+            target, renderer, canvas,
+            capture: () => ({
+              layout: renderer.layout(), pixels: canvas.toDataURL(), draws, allocations,
+              size: [canvas.width, canvas.height, canvas.style.width, canvas.style.height],
+            }),
+          });
+        }
+        const results = [];
+        for (const [op, hidden] of [[1, 1], [2, 0]]) {
+          const recorder = recordCanvas();
+          const upstream = prepareUpstream(config);
+          let expected;
+          try {
+            upstream.create();
+            await Promise.resolve();
+            upstream.apply(op);
+            recorder.clear();
+            const picks = upstream.hideSeries(hidden, config.operations[op].y);
+            expected = { picks, layout: upstream.snapshot(), strokes: recorder.strokes.slice() };
+          } finally {
+            upstream.destroy();
+            recorder.dispose();
+          }
+          for (const { renderer } of charts) {
+            renderer.apply(op);
+            renderer.draw();
+          }
+          const actual = [];
+          for (const [i, chart] of charts.entries()) {
+            const { target, renderer, capture } = chart;
+            const peer = charts[1 - i];
+            const before = capture();
+            const peerBefore = peer.capture();
+            const { layout, ...canvasBefore } = before;
+            const nearest = x.slice(1, 4).map(value => renderer.nearestXSample(renderer.xValToPos(value)));
+            check(renderer.setSeriesVisible(hidden, false) === true, `${target}: hide rejected`);
+            check(renderer.setSeriesVisible(hidden, false) === false &&
+              renderer.setSeriesVisible(hidden + 2 ** 32, true) === false &&
+              renderer.setSeriesVisible(hidden, 'true') === false,
+            `${target}: no-op or invalid toggle accepted`);
+            const { layout: hiddenLayout, ...canvasHidden } = capture();
+            check(equal(canvasHidden, canvasBefore), `${target}: hide changed canvas before drawing`);
+            check(hiddenLayout.paths.length === 2 && hiddenLayout.paths[hidden].length === 0,
+              `${target}: hidden path slot`);
+            const selected = x.slice(1, 4).map(value => renderer.nearestXSample(renderer.xValToPos(value)));
+            check(equal(selected, nearest), `${target}: X selection changed`);
+            const picks = selected.map(([index]) => {
+              const [value, raw] = renderer.sampleAt(index);
+              return [value, raw[1 - hidden]];
+            });
+            renderer.draw();
+            check(capture().pixels !== before.pixels, `${target}: pixels did not change after draw`);
+            check(renderer.setSeriesVisible(hidden, true) === true, `${target}: show rejected`);
+            renderer.draw();
+            const restored = capture();
+            check(equal(restored.layout, layout) && restored.pixels === before.pixels &&
+              equal(restored.size, before.size), `${target}: hide/show round trip`);
+            check(equal(peer.capture(), peerBefore), `${target}: changed peer`);
+            actual.push({ target, layout: hiddenLayout, picks });
+          }
+          results.push({ op, hidden, expected, actual });
+        }
+
+        for (const [i, { target, renderer, capture }] of charts.entries()) {
+          const peer = charts[1 - i];
+          const peerBefore = peer.capture();
+          renderer.apply(1);
+          check(renderer.setSeriesVisible(1, false), `${target}: hide before replacement`);
+          check(renderer.setData(x, [[900, 0, null, undefined, 20], [0, -1.7e308, 0, 1.7e308, 0]],
+            { preserveView: true }), `${target}: hidden finite extremes affected Auto Y`);
+          renderer.draw();
+          const before = capture();
+          check(renderer.sampleAt(1)[1][0] === 0 && renderer.sampleAt(2)[1][0] === null &&
+            renderer.sampleAt(3)[1][0] === undefined, `${target}: raw sample markers changed`);
+          check(renderer.setSeriesVisible(1, true) === false &&
+            renderer.setSeriesVisible(1, false) === false && equal(capture(), before),
+          `${target}: rejected show changed layout or canvas`);
+          renderer.draw();
+          const after = capture();
+          check(after.pixels === before.pixels && equal(after.size, before.size),
+            `${target}: rejected show changed exact pixels on redraw`);
+          check(renderer.setSeriesVisible(0, false), `${target}: hide remaining series`);
+          const allHidden = renderer.layout();
+          check(equal(allHidden.y_range, { min: 0, max: 100 }) &&
+            equal(allHidden.x_range, before.layout.x_range) && equal(allHidden.paths, [[], []]) &&
+            equal(renderer.nearestXSample(0), [1, 1]), `${target}: all-hidden fallback or selection`);
+          check(equal(peer.capture(), peerBefore), `${target}: rejection affected peer`);
+        }
+        return results;
+      }, { width, height, dpr, xAxis, yAxis });
+
+      for (const { op, hidden, expected, actual } of results) {
+        const name = `DPR ${dpr}, hidden series ${hidden}, ${op === 1 ? 'Auto' : 'explicit'} Y`;
+        assert.deepEqual(expected.picks, op === 1 ? [[1, 0], [2, 10], [3, 20]] : [[1, 200], [2, 300], [3, 400]], name);
+        const segments = visibleSegments(expected, { series: [{ color: '#005adc' }, { color: '#a44900' }] });
+        assert.equal(segments[hidden].length, 0, name);
+        assert.equal(segments[1 - hidden].length, 2, name);
+        for (const { target, layout, picks } of actual) {
+          assert.deepEqual(picks, expected.picks, `${target} ${name}`);
+          compareLayout(layout, expected.layout, `${target} ${name}`);
+          compareSegments(layout.paths.map(segmentPairs), segments, `${target} ${name}`);
+        }
+      }
+      console.log(`PASS JS and WasmGC DPR ${dpr}: pinned uPlot series visibility, atomic canvas updates and independent peers`);
+    } finally {
+      await page.close();
+    }
+  }
+}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { loadRenderer } from '../demo/renderer.js';
 import { assertPlotBoxTransfers, measurePlotBoxTransfers } from './browser-bundle.mjs';
 
@@ -103,6 +104,15 @@ function checkDestroyed(renderer, config, canvas) {
   assert.equal(renderer.setData([1, 2], [[3, 4]], unread), false);
   assert.equal(renderer.setXRange(1, 2), false);
   assert.equal(renderer.resetXRange(), false);
+  let domainReads = 0;
+  const unreadDomain = new Proxy([1, 2], {
+    getOwnPropertyDescriptor(array, key) {
+      domainReads++;
+      return Reflect.getOwnPropertyDescriptor(array, key);
+    },
+  });
+  assert.equal(renderer.setView(unreadDomain, unreadDomain), false);
+  assert.equal(domainReads, 0);
   assert.equal(renderer.setSeriesVisible(0, false), false);
   assert.equal(renderer.layout(), null);
   assert.equal(renderer.plotBox(), null);
@@ -797,6 +807,126 @@ for (const target of ['js', 'wasm-gc']) {
     assert.equal(canvas.pixels, drawn);
     renderer.draw();
     assert.deepEqual(canvas.pixels, originalPixels);
+  });
+
+  test(`${target}: runtime XY views are atomic and follow the chart lifecycle`, async t => {
+    const mixed = cases.find(({ id }) => id === 'mixed');
+    const initial = mixed.operations[0];
+    const x = [2.25, 2.75];
+    const y = [-2.9, 4.3];
+    const zoom = { kind: 'view', x, y };
+    const { renderer, canvas, config } = await setup(t, target, {
+      series: mixed.series, operations: [initial, zoom, resize],
+    });
+    const peer = await loadRenderer(target, font);
+    const peerCanvas = new Canvas();
+    assert.equal(peer.setView(x, y), false);
+    peer.prepare(config, peerCanvas);
+    assert.equal(peer.setView(x, y), false);
+    peer.create();
+    peer.apply(0);
+    peer.draw();
+    const auto = peer.layout();
+    const initialPixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const draws = t.mock.method(canvas.context, 'putImageData');
+    const allocations = canvas.allocations;
+
+    assert.equal(renderer.setXRange(...x), true);
+    assert.deepEqual(renderer.layout().y_range, { min: 0, max: 100 });
+    assert.deepEqual(renderer.layout().paths, [[], []]);
+    assert.equal(renderer.setView(x, y), true);
+    const explicit = renderer.layout();
+    assert.deepEqual(explicit.x_range, { min: x[0], max: x[1] });
+    assert.deepEqual(explicit.y_range, { min: y[0], max: y[1] });
+    assert.deepEqual(explicit.paths.map(paths => paths.map(path => path.length)), [[], [2]]);
+    assert.equal(renderer.nearestXSample(0), null);
+    let reads = 0;
+    const accessor = [0, 1];
+    Object.defineProperty(accessor, '0', { get() { reads++; return 0; } });
+    const inherited = Object.setPrototypeOf([, 2], [1, 2]);
+    const revoked = Proxy.revocable([0, 1], {});
+    revoked.revoke();
+    const invalid = [
+      undefined, 1, '0,1', { 0: 0, 1: 1, length: 2 }, new Float64Array([0, 1]),
+      [], [0], [0, 1, 2], [, 1], [0, ,], inherited, accessor, revoked.proxy,
+      ['0', 1], [0, null], [0, undefined], [NaN, 1], [-Infinity, 1], [0, Infinity],
+      [1, 1], [1, 0], [-Number.MAX_VALUE, Number.MAX_VALUE],
+    ];
+    for (const domain of invalid) {
+      for (const args of [[domain, [-10, 10]], [[1, 3], domain], [domain, null], [null, domain]]) {
+        assert.equal(renderer.setView(...args), false);
+        assert.deepEqual(renderer.layout(), explicit);
+        assert.equal(renderer.nearestXSample(0), null);
+      }
+    }
+    assert.equal(reads, 0);
+    assert.equal(canvas.pixels, initialPixels);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.allocations, allocations);
+    assert.equal(draws.mock.callCount(), 0);
+    assert.deepEqual(peer.layout(), auto);
+    assert.deepEqual(peerCanvas.pixels, initialPixels);
+    renderer.draw();
+    peer.apply(1);
+    peer.draw();
+    assert.deepEqual(renderer.layout(), peer.layout());
+    assert.deepEqual(canvas.pixels, peerCanvas.pixels);
+    assert.notDeepEqual(canvas.pixels, initialPixels);
+
+    assert.equal(renderer.setView(null, y), true);
+    assert.deepEqual(renderer.layout().x_range, auto.x_range);
+    assert.deepEqual(renderer.layout().y_range, explicit.y_range);
+    assert.equal(renderer.setView(x, null), true);
+    assert.deepEqual(renderer.layout().y_range, { min: 0, max: 100 });
+    assert.equal(renderer.setView(null, null), true);
+    assert.deepEqual(renderer.layout(), auto);
+    const [foreignX, foreignY] = runInNewContext(JSON.stringify([x, y]));
+    assert.equal(renderer.setView(foreignX, foreignY), true);
+    assert.deepEqual(renderer.layout(), explicit);
+    const replacement = mixed.operations[1];
+    assert.equal(renderer.setData(replacement.x, replacement.series, { preserveView: true }), true);
+    assert.deepEqual(renderer.sampleAt(2), [2, [0, 1]]);
+    assert.deepEqual(renderer.layout().x_range, explicit.x_range);
+    assert.deepEqual(renderer.layout().y_range, explicit.y_range);
+    assert.equal(peer.setData(replacement.x, replacement.series, { preserveView: true }), true);
+    assert.equal(renderer.setSize(resize.width, resize.height), true);
+    peer.apply(2);
+    assert.deepEqual(renderer.layout(), peer.layout());
+    assert.equal(renderer.setData(initial.x, initial.series), true);
+    assert.deepEqual(renderer.layout().x_range, auto.x_range);
+    assert.deepEqual(renderer.layout().y_range, auto.y_range);
+
+    // Both arguments are valid, but Auto Y cannot lay out the visible values.
+    assert.equal(renderer.setView([0, 1], y), true);
+    const extreme = [-Number.MAX_VALUE, Number.MAX_VALUE];
+    assert.equal(renderer.setData([0, 1], [extreme, [0, 1]], { preserveView: true }), true);
+    renderer.draw();
+    const before = renderer.layout();
+    const beforePixels = canvas.pixels;
+    const beforeDimensions = canvas.dimensions();
+    assert.equal(renderer.setView(null, null), false);
+    assert.equal(renderer.setView([0, 2], null), false);
+    assert.deepEqual(renderer.layout(), before);
+    assert.deepEqual(renderer.nearestXSample(0), [0, 0]);
+    assert.equal(canvas.pixels, beforePixels);
+    assert.deepEqual(canvas.dimensions(), beforeDimensions);
+
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.setView(x, y), false);
+    renderer.create();
+    assert.equal(renderer.setView(x, y), true);
+    const reentrant = action => new Proxy([...x], {
+      getOwnPropertyDescriptor(array, key) {
+        if (key === 'length') action();
+        return Reflect.getOwnPropertyDescriptor(array, key);
+      },
+    });
+    assert.equal(renderer.setView(reentrant(() => renderer.create()), y), false);
+    assert.deepEqual(renderer.layout().x_range, { min: 0, max: 100 });
+    assert.equal(renderer.setView(x, reentrant(() => renderer.destroy())), false);
+    checkDestroyed(renderer, config, canvas);
+    assert.deepEqual(peer.layout().y_range, explicit.y_range);
   });
 
   test(`${target}: nearest X follows the chart without drawing or changing its canvas`, async t => {

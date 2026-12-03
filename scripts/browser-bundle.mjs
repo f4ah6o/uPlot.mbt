@@ -24,6 +24,7 @@ export async function checkBundleFiles() {
   assert.deepEqual(entries.map(entry => relative(bundle, join(entry.parentPath, entry.name))).sort(),
     [...demo, responsive, ...notices, 'assets', 'licenses'].sort());
   for (const [name, source] of [
+    ['renderer.js', 'demo/renderer.js'],
     ['assets/bridge.js', '_build/js/release/build/bridge/bridge.js'],
     ['assets/bridge.wasm', '_build/wasm-gc/release/build/bridge/bridge.wasm'],
     ['assets/Cousine-Regular.ttf', 'vendor/cousine/Cousine-Regular.ttf'],
@@ -173,6 +174,21 @@ async function checkEmbed(page) {
     await page.mouse.move(...point);
     await page.waitForFunction(text => document.querySelector('#sample').textContent === text,
       `${target} ${value} null undefined`);
+
+    const view = await page.evaluate(({ target, value }) => {
+      const canvas = document.getElementById(target);
+      const renderer = window.charts[target];
+      const before = canvas.toDataURL();
+      const accepted = renderer.setView([value - 0.5, value + 0.5], [-1, 9]);
+      const deferred = canvas.toDataURL() === before;
+      renderer.draw();
+      const { x_range, y_range } = renderer.layout();
+      return { accepted, deferred, changed: canvas.toDataURL() !== before, x_range, y_range };
+    }, { target, value });
+    assert.deepEqual(view, {
+      accepted: true, deferred: true, changed: true,
+      x_range: { min: value - 0.5, max: value + 0.5 }, y_range: { min: -1, max: 9 },
+    });
   }
 }
 

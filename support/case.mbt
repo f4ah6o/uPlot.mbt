@@ -92,6 +92,15 @@ fn domain(json : Json) -> @uplot.Domain raise InvalidFixture {
 }
 
 ///|
+#cfg(any(target="js", target="wasm-gc"))
+pub fn parse_runtime_view(
+  text : String,
+) -> (@uplot.Domain, @uplot.Domain) raise {
+  let json = @json.parse(text)
+  (domain(field(json, "x")), domain(field(json, "y")))
+}
+
+///|
 fn sample(json : Json) -> @uplot.Sample raise InvalidFixture {
   match json {
     Null => Null

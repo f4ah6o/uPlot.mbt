@@ -129,6 +129,22 @@ function finiteNumber(value) {
   return value;
 }
 
+function copyViewDomain(domain) {
+  if (domain === null) return null;
+  if (!Array.isArray(domain) || getOwnPropertyDescriptor(domain, 'length')?.value !== 2) {
+    throw new TypeError('Expected a two-element array or null.');
+  }
+  const min = getOwnPropertyDescriptor(domain, '0');
+  const max = getOwnPropertyDescriptor(domain, '1');
+  if (!min || !max || !hasOwn(min, 'value') || !hasOwn(max, 'value')) {
+    throw new TypeError('Expected own array entries.');
+  }
+  const bounds = Object.setPrototypeOf([], null);
+  bounds[0] = finiteNumber(min.value);
+  bounds[1] = finiteNumber(max.value);
+  return bounds;
+}
+
 function transfer(api, bytes) {
   const input = api.new_input(bytes.length);
   for (let i = 0; i < bytes.length; i++) api.set_input_byte(input, i, bytes[i]);
@@ -333,6 +349,21 @@ function wrapRenderer(target, api, renderer) {
       if (!currentSize || typeof visible !== 'boolean' || !Number.isInteger(index) ||
           index < 0 || index > 0x7fffffff || index >= config.series.length) return false;
       return Boolean(api.set_series_visible(renderer, index, visible ? 1 : 0));
+    },
+    setView(x, y) {
+      const size = currentSize;
+      if (!size) return false;
+      try {
+        const xDomain = copyViewDomain(x);
+        if (currentSize !== size) return false;
+        const yDomain = copyViewDomain(y);
+        if (currentSize !== size) return false;
+        const input = encodeInput(JSON.stringify({ __proto__: null, x: xDomain, y: yDomain }));
+        if (currentSize !== size) return false;
+        return Boolean(api.set_view(renderer, input));
+      } catch {
+        return false;
+      }
     },
     setXRange(min, max) {
       if (!renderer || !Number.isFinite(min) || !Number.isFinite(max)) return false;

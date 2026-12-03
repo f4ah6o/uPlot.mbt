@@ -99,6 +99,20 @@ pub fn Renderer::set_series_visible(
 }
 
 ///|
+#export_name("set_view")
+pub fn Renderer::set_view(self : Renderer, input : FixedArray[Byte]) -> Bool {
+  guard self.current is Some(chart) else { return false }
+  try {
+    let bytes = Bytes::from_array(input)
+    let (x, y) = @support.parse_runtime_view(@utf8.decode(bytes[:]))
+    chart.set_view(x, y)
+    true
+  } catch {
+    _ => false
+  }
+}
+
+///|
 fn Renderer::set_x_view(self : Renderer, domain : @uplot.Domain) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {

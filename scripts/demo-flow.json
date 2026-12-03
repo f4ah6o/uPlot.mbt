@@ -15,15 +15,15 @@
     },
     {
       "do": { "action": "click", "selector": "#next-sample" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Measured 2 · Reference 3" }]
     },
     {
       "do": { "action": "hover", "selector": "canvas" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Measured gap (null) · Reference gap (undefined)" }]
     },
     {
       "do": { "action": "hover", "selector": "#target" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Measured 2 · Reference 3" }]
     },
     {
       "do": { "action": "click", "selector": "#reset-x" },
@@ -31,11 +31,11 @@
     },
     {
       "do": { "action": "click", "selector": "#next-sample" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Measured gap (null) · Reference gap (undefined)" }]
     },
     {
       "do": { "action": "click", "selector": "#previous-sample" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Measured 2 · Reference 3" }]
     }
   ]
 }

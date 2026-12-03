@@ -71,6 +71,54 @@ function checkResize(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: sampleAt reads owned raw rows from the current chart`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const other = await loadRenderer(target, font);
+    assert.equal(other.sampleAt(0), null);
+    const series = [
+      [1.2345678901234567, null, 4],
+      [{ kind: 'undefined' }, 3, null],
+    ];
+    const valid = { kind: 'data', x: [0, 1, 2], series };
+    renderer.prepare({
+      ...config, series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+      operations: [valid, { ...valid, x: [2, 1, 0] }],
+    }, canvas);
+    renderer.create();
+    assert.equal(renderer.sampleAt(0), null);
+    renderer.apply(0);
+    renderer.draw();
+    const pixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    series[0][0] = 99;
+    const first = renderer.sampleAt(0);
+    assert.deepEqual(first, [0, [1.2345678901234567, undefined]]);
+    first[0] = 99;
+    first[1][1] = null;
+    assert.deepEqual(renderer.sampleAt(0), [0, [1.2345678901234567, undefined]]);
+    assert.deepEqual(renderer.sampleAt(1), [1, [null, 3]]);
+    assert.deepEqual(renderer.sampleAt(2), [2, [4, null]]);
+    for (const invalid of [
+      -1, 3, 0.5, NaN, Infinity, -Infinity, 2 ** 31, 2 ** 32, 2 ** 32 + 1,
+      '0', null, undefined, false, 0n, { valueOf() { throw new Error('coerced'); } },
+    ]) {
+      assert.equal(renderer.sampleAt(invalid), null);
+    }
+    assert.equal(renderer.setXRange(0.5, 1.5), true);
+    assert.deepEqual(renderer.sampleAt(0), [0, [1.2345678901234567, undefined]]);
+    assert.deepEqual(renderer.sampleAt(2), [2, [4, null]]);
+    assert.throws(() => renderer.apply(1));
+    for (const invalid of [NaN, Infinity, -Infinity]) {
+      assert.throws(() => renderer.prepare({
+        ...config, operations: [{ ...valid, series: [[invalid, 1, 2]] }],
+      }, canvas), /must be finite/);
+      assert.deepEqual(renderer.sampleAt(1), [1, [null, 3]]);
+    }
+    assert.equal(other.sampleAt(0), null);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.pixels, pixels);
+  });
+
   test(`${target}: runtime X is atomic and requires an explicit draw`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const auto = renderer.layout();

@@ -294,6 +294,17 @@ pub fn Chart::set_data(
 }
 
 ///|
+/// Read a zero-based raw row in configured series order, regardless of view.
+/// The returned array belongs to the caller.
+pub fn Chart::sample_at(
+  self : Chart,
+  index : Int32,
+) -> (Double, Array[Sample])? {
+  guard index >= 0 && index < self.x.length() else { return None }
+  Some((self.x[index], self.values.map(series => series[index])))
+}
+
+///|
 /// Change both domains atomically. Auto Y uses finite samples inside X.
 pub fn Chart::set_view(
   self : Chart,

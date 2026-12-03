@@ -128,6 +128,32 @@ pub fn Renderer::nearest_x_sample(
 }
 
 ///|
+#export_name("sample_at")
+pub fn Renderer::sample_at(self : Renderer, index : Int32) -> Bytes {
+  let row = match self.current {
+    Some(chart) => chart.sample_at(index)
+    None => None
+  }
+  let result = match row {
+    Some((x, samples)) =>
+      Json::array([
+        Json::number(x),
+        Json::array(
+          samples.map(sample => {
+            match sample {
+              @uplot.Value(y) => Json::number(y)
+              @uplot.Null => Json::null()
+              @uplot.Undefined => Json::string("undefined")
+            }
+          }),
+        ),
+      ])
+    None => Json::null()
+  }
+  @utf8.encode(result.stringify())
+}
+
+///|
 #export_name("snapshot_size")
 pub fn snapshot_size(snapshot : Bytes) -> Int32 {
   snapshot.length()

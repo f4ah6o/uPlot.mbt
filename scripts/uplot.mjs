@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
-import { checkNearestX, checkRendererIsolation } from './renderer-browser.mjs';
+import { checkNearestX, checkRawRows, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
   segmentPairs, verifyInk, visibleSegments,
@@ -173,23 +173,23 @@ async function demoCheck(browser, url) {
       await page.waitForFunction(() => !document.querySelector('#data').disabled);
       assert.match(await status.innerText(), /Y 0.6 to 5.4/);
       const initial = await image();
-      await point(226, 'X 1 · Value 2');
+      await point(226, 'X 1 · Measured 2 · Reference 3');
       assert.equal(await image(), initial);
       await update.evaluate(button => button.click());
       assert.equal(await sample.innerText(), prompt);
-      await point(227, 'X 1 · Value 3');
+      await point(227, 'X 1 · Measured 3 · Reference 4');
       assert.notEqual(await image(), initial);
       await fillXRange(page, 0.5, 3.5);
       await page.getByRole('button', { name: 'Apply X range' }).click();
       assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0.5 to 3.5/);
       const zoomed = await image();
-      await point(101, 'X 1 · Value 3');
+      await point(101, 'X 1 · Measured 3 · Reference 4');
       await target.selectOption('wasm-gc');
       await page.waitForFunction(() => !document.querySelector('#target').disabled);
       assert.equal(await sample.innerText(), prompt);
       assert.equal(await image(), zoomed);
-      await point(102, 'X 1 · Value 3');
+      await point(102, 'X 1 · Measured 3 · Reference 4');
       await page.getByRole('button', { name: 'Reset X range' }).click();
       assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0 to 4/);
@@ -197,12 +197,12 @@ async function demoCheck(browser, url) {
       if (viewport.width === 375) {
         assert.ok(await canvas.evaluate(node => node.parentNode.scrollWidth > node.parentNode.clientWidth));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
-        await point(226, 'X 1 · Value 3');
+        await point(226, 'X 1 · Measured 3 · Reference 4');
         await canvas.evaluate(node => { node.parentNode.scrollLeft = 200; });
         await page.waitForFunction(text => document.querySelector('#sample').textContent === text, prompt);
       }
       const updated = await image();
-      await point(360, 'X 2 · Value gap (null)');
+      await point(360, 'X 2 · Measured gap (null) · Reference 4');
       await page.mouse.move(1, 1);
       assert.equal(await sample.innerText(), prompt);
       assert.equal(await image(), updated);
@@ -245,17 +245,17 @@ async function demoFractionalEdges(browser, url) {
         const observations = [];
         try {
           for (const [edge, x, y, expected] of [
-            ['left inside', left + offset, middleY, 'X 0 · Value 1'],
-            ['left edge', left, middleY, 'X 0 · Value 1'],
+            ['left inside', left + offset, middleY, 'X 0 · Measured 1 · Reference 2'],
+            ['left edge', left, middleY, 'X 0 · Measured 1 · Reference 2'],
             ['left outside', left - offset, middleY, prompt],
-            ['right inside', right - offset, middleY, 'X 4 · Value 5'],
-            ['right edge', right, middleY, 'X 4 · Value 5'],
+            ['right inside', right - offset, middleY, 'X 4 · Measured 5 · Reference gap (null)'],
+            ['right edge', right, middleY, 'X 4 · Measured 5 · Reference gap (null)'],
             ['right outside', right + offset, middleY, prompt],
-            ['top inside', middleX, top + offset, 'X 2 · Value gap (null)'],
-            ['top edge', middleX, top, 'X 2 · Value gap (null)'],
+            ['top inside', middleX, top + offset, 'X 2 · Measured gap (null) · Reference gap (undefined)'],
+            ['top edge', middleX, top, 'X 2 · Measured gap (null) · Reference gap (undefined)'],
             ['top outside', middleX, top - offset, prompt],
-            ['bottom inside', middleX, bottom - offset, 'X 2 · Value gap (null)'],
-            ['bottom edge', middleX, bottom, 'X 2 · Value gap (null)'],
+            ['bottom inside', middleX, bottom - offset, 'X 2 · Measured gap (null) · Reference gap (undefined)'],
+            ['bottom edge', middleX, bottom, 'X 2 · Measured gap (null) · Reference gap (undefined)'],
             ['bottom outside', middleX, bottom + offset, prompt],
           ]) {
             const event = new PointerEvent('pointermove', {
@@ -529,6 +529,7 @@ if (command === 'demo') {
         }
         await checkRendererIsolation(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
+        await checkRawRows(browser, server.url, configs[0]);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {

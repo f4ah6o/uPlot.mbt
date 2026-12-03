@@ -20,6 +20,9 @@
     #x-range-error:empty { margin: 0; }
     .chart { margin-top: 1rem; overflow-x: auto; background: white; border: 1px solid #d5dce6; border-radius: .5rem; }
     canvas { display: block; }
+    #series-key { margin: .75rem 0 0; padding: 0; list-style: none; }
+    #series-key li { display: flex; align-items: center; gap: .4rem; }
+    #series-key li::before { content: ""; width: 1.1rem; border-top: 3px solid var(--series-color); }
     .sample-controls { margin-top: .75rem; }
     .sample-controls button { min-height: 44px; }
     button[aria-disabled="true"] { background: #e8edf4; color: #546177; }
@@ -51,7 +54,8 @@
         <p id="x-range-error" role="alert"></p>
       </fieldset>
     </form>
-    <div class="chart"><canvas aria-label="Value over time, with a gap in the data" role="img" aria-describedby="sample"></canvas></div>
+    <div class="chart"><canvas aria-label="Measured and reference values over time" role="img" aria-describedby="sample"></canvas></div>
+    <ul id="series-key" class="controls" role="list" aria-label="Chart series"></ul>
     <div class="controls sample-controls" role="group" aria-label="Sample navigation">
       <button id="previous-sample" type="button" aria-disabled="true">Previous sample</button>
       <button id="next-sample" type="button" aria-disabled="true">Next sample</button>

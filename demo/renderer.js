@@ -53,10 +53,17 @@ export async function loadRenderer(target, font) {
   return {
     prepare(nextConfig, nextCanvas) {
       const accepted = structuredClone(nextConfig);
+      const serialized = JSON.stringify(accepted, (_, value) => {
+        // JSON would otherwise turn a non-finite Y into an accepted null gap.
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+          throw new RangeError('Chart configuration numbers must be finite.');
+        }
+        return value;
+      });
       const { width, height, dpr } = accepted;
       const nextContext = nextCanvas.getContext('2d', { willReadFrequently: true });
       const nextImage = allocateImage(nextContext, width, height, dpr);
-      api.prepare(renderer, transfer(new TextEncoder().encode(JSON.stringify(accepted))));
+      api.prepare(renderer, transfer(new TextEncoder().encode(serialized)));
       sizeCanvas(nextCanvas, width, height, nextImage);
       config = accepted;
       canvas = nextCanvas;
@@ -107,6 +114,17 @@ export async function loadRenderer(target, font) {
     layout: () => snapshot(api.layout_snapshot(renderer)),
     xValToPos: value => api.x_val_to_pos(renderer, value),
     nearestXSample: positionCss => snapshot(api.nearest_x_sample(renderer, positionCss)),
+    sampleAt(index) {
+      // Wasm converts to i32, so reject values that would coerce or wrap.
+      if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) return null;
+      const row = snapshot(api.sample_at(renderer, index));
+      if (row !== null) {
+        for (const [i, value] of row[1].entries()) {
+          if (value === 'undefined') row[1][i] = undefined;
+        }
+      }
+      return row;
+    },
     range: ({ min, max, padding, zeroAffinity }) =>
       snapshot(api.range_snapshot(min, max, padding, Number(zeroAffinity))),
   };

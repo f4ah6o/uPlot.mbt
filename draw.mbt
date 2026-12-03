@@ -161,6 +161,33 @@ fn paint_text_outline(
 }
 
 ///|
+fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
+  let { plot, x_range, y_range, .. } = self.current
+  let x = self.x[0]
+  guard x >= x_range.min && x <= x_range.max else { return }
+  let center_x = x_position(plot, x_range, x)
+  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
+  let radius = max_num(1.5, 3.0 * self.dpr)
+  for index, samples in self.values {
+    if self.series_visible[index] &&
+      samples[0] is Value(y) &&
+      y >= y_range.min &&
+      y <= y_range.max {
+      let point = @canvas.Path2D::new()
+      point.arc(
+        center_x,
+        y_position(plot, y_range, y),
+        radius,
+        0,
+        2.0 * @math.PI,
+      )
+      ctx.set_fill_style(self.series[index].color)
+      ctx.fill_path(point)
+    }
+  }
+}
+
+///|
 /// Rasterize the current layout into an opaque RGBA8 backing store.
 pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let { pixel_width, pixel_height, .. } = self.size
@@ -242,18 +269,22 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   ctx.begin_path()
   ctx.rect(left, top, width, height)
   ctx.clip()
-  for series_index, paths in layout.paths {
-    let path = @canvas.Path2D::new()
-    for points in paths {
-      let first = points[0]
-      path.move_to(first.x, first.y)
-      for index in 1..<points.length() {
-        let point = points[index]
-        path.line_to(point.x, point.y)
+  if self.x.length() == 1 {
+    self.draw_singleton(ctx)
+  } else {
+    for series_index, paths in layout.paths {
+      let path = @canvas.Path2D::new()
+      for points in paths {
+        let first = points[0]
+        path.move_to(first.x, first.y)
+        for index in 1..<points.length() {
+          let point = points[index]
+          path.line_to(point.x, point.y)
+        }
       }
+      let style = self.series[series_index]
+      stroke(ctx, path, style.color, style.width * dpr)
     }
-    let style = self.series[series_index]
-    stroke(ctx, path, style.color, style.width * dpr)
   }
   ctx.restore()
   target

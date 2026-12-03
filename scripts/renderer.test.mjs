@@ -564,3 +564,99 @@ for (const target of ['js', 'wasm-gc']) {
     checkResize(renderer, canvas);
   });
 }
+
+for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: series visibility is strict, persistent and atomic`, async t => {
+    const x = [0, 1, 1, 2, 3, 4];
+    const samples = [[900, 0, null, { kind: 'undefined' }, 10, 900], [100, 200, 210, 250, 300, 400]];
+    const data = { kind: 'data', x, series: samples };
+    const autoY = { kind: 'view', x: [1, 3], y: null };
+    const explicit = { ...autoY, y: [-10, 500] };
+    const { renderer, canvas, config } = await setup(t, target, {
+      series: cases[1].series, operations: [data, autoY, explicit, resize],
+    });
+    const peer = await loadRenderer(target, font);
+    assert.equal(peer.setSeriesVisible(1, false), false);
+    const peerCanvas = new Canvas();
+    peer.prepare(config, peerCanvas);
+    assert.equal(peer.setSeriesVisible(1, false), false);
+    peer.create();
+    peer.apply(0);
+    peer.draw();
+    const peerLayout = peer.layout();
+    const peerPixels = peerCanvas.pixels;
+
+    renderer.apply(2);
+    renderer.draw();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const allocations = canvas.allocations;
+    let coercions = 0;
+    const trap = { valueOf() { coercions++; return 1; } };
+    for (const args of [[-1, false], [2, false], [1.5, false], [NaN, false], [Infinity, false],
+      [2 ** 31, false], [2 ** 32 + 1, false], [1n, false], ['1', false], [trap, false],
+      [1], [1, 0], [1, null], [1, 'false'], [1, new Boolean(false)], [1, trap], [1, true]]) {
+      assert.equal(renderer.setSeriesVisible(...args), false);
+    }
+    assert.equal(coercions, 0);
+    assert.deepEqual(renderer.layout(), before);
+    assert.equal(renderer.setSeriesVisible(1, false), true);
+    assert.equal(renderer.setSeriesVisible(1, false), false);
+    assert.deepEqual(renderer.layout(), { ...before, paths: [before.paths[0], []] });
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.allocations, allocations);
+    assert.equal(canvas.pixels, pixels);
+    renderer.draw();
+    assert.notDeepEqual(canvas.pixels, pixels);
+
+    renderer.apply(1);
+    assert.deepEqual(renderer.layout().y_range, renderer.range({ min: 0, max: 10, padding: 0.1, zeroAffinity: true }));
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    assert.deepEqual(renderer.layout().paths, [[], []]);
+    assert.deepEqual(renderer.layout().x_range, { min: 1, max: 3 });
+    assert.deepEqual(renderer.layout().y_range, { min: 0, max: 100 });
+    assert.deepEqual(renderer.sampleAt(1), [1, [0, 200]]);
+    assert.deepEqual(renderer.sampleAt(2), [1, [null, 210]]);
+    assert.deepEqual(renderer.sampleAt(3), [2, [undefined, 250]]);
+    assert.deepEqual(renderer.nearestXSample(0), [1, 1]);
+
+    assert.equal(renderer.setSeriesVisible(0, true), true);
+    const extreme = [-1.7e308, -1.7e308, 0, 0, 1.7e308, 1.7e308];
+    const next = [[80, 0, null, undefined, 15, 90], extreme];
+    assert.equal(renderer.setData(x, next, { preserveView: true }), true);
+    assert.deepEqual(renderer.layout().x_range, { min: 1, max: 3 });
+    assert.equal(renderer.setData(x, next), true);
+    assert.deepEqual(renderer.layout().x_range, { min: 0, max: 4 });
+    assert.equal(renderer.setSize(325.5, 201.25), true);
+    renderer.apply(3);
+    renderer.draw();
+    const accepted = renderer.layout();
+    const drawn = canvas.pixels;
+    const size = canvas.dimensions();
+    const allocated = canvas.allocations;
+    assert.equal(renderer.setSeriesVisible(1, true), false);
+    assert.equal(renderer.setSeriesVisible(1, false), false);
+    assert.deepEqual(renderer.layout(), accepted);
+    assert.deepEqual(renderer.sampleAt(1), [1, [0, -1.7e308]]);
+    assert.deepEqual(canvas.dimensions(), size);
+    assert.equal(canvas.allocations, allocated);
+    assert.equal(canvas.pixels, drawn);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, drawn);
+
+    renderer.apply(0);
+    assert.deepEqual(renderer.layout().paths[1], []);
+    renderer.create();
+    renderer.apply(0);
+    assert.ok(renderer.layout().paths[1].length);
+    assert.equal(renderer.setSeriesVisible(1, false), true);
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.setSeriesVisible(1, true), false);
+    renderer.create();
+    renderer.apply(0);
+    assert.ok(renderer.layout().paths[1].length);
+    assert.deepEqual(peer.layout(), peerLayout);
+    assert.equal(peerCanvas.pixels, peerPixels);
+  });
+}

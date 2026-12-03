@@ -171,6 +171,11 @@ export async function loadRenderer(target, font) {
       resized = true;
       return true;
     },
+    setSeriesVisible(index, visible) {
+      if (!currentSize || typeof visible !== 'boolean' || !Number.isInteger(index) ||
+          index < 0 || index > 0x7fffffff || index >= config.series.length) return false;
+      return Boolean(api.set_series_visible(renderer, index, visible ? 1 : 0));
+    },
     setXRange(min, max) {
       if (!Number.isFinite(min) || !Number.isFinite(max)) return false;
       return Boolean(api.set_x_range(renderer, min, max));

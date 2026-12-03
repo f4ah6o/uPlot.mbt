@@ -145,6 +145,17 @@ export function prepareUpstream(config) {
       return chart.data[0].slice(first, last + 1);
     },
     get canvas() { return chart.ctx.canvas; },
+    hideSeries(index, explicitY) {
+      chart.batch(() => {
+        chart.setSeries(index + 1, { show: false });
+        // setSeries requests a Y rescale. Compare explicit Y at the same domain.
+        if (explicitY) chart.setScale('y', { min: explicitY[0], max: explicitY[1] });
+      });
+      const [first, last] = chart.series[0].idxs;
+      return chart.data[0].slice(first, last + 1).map((x, offset) =>
+        [x, ...chart.series.slice(1).flatMap((series, i) =>
+          series.show ? [chart.data[i + 1][first + offset]] : [])]);
+    },
     snapshot() {
       const { left, top, width, height } = chart.bbox;
       const range = key => ({ min: chart.scales[key].min, max: chart.scales[key].max });

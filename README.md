@@ -33,7 +33,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 `http://127.0.0.1:8000/` でデモを開けます。ビルドは `dist/browser/` を作り直します。
 別の場所で使うには、ディレクトリ内の構成を保って任意の URL プレフィックスに配置します。
 例えば `/examples/a/charts/` に配置すると、デモは `/examples/a/charts/index.html` で開けます。
-同じディレクトリの `responsive.html` は、親要素の幅に追従する独立したサンプルです。Generate new data ボタンで生成データに差し替え、Stop resizing ボタンで監視を終了できます。
+同じディレクトリの `responsive.html` は、親要素の幅に追従する独立したサンプルです。Generate new data ボタンで 2 系列の生成データに差し替え、Show reference series チェックボックスで参照系列の表示を切り替えられます。Stop resizing ボタンで監視を終了できます。
 サーバーでは `.js` を `text/javascript`、`.css` を `text/css`、`.wasm` を `application/wasm` で配信してください。WasmGC を選ぶには対応ブラウザが必要です。
 ビルド済みファイルは静的ホストだけで動き、`licenses/` に Cousine の SIL Open Font License などの配布時の通知を同梱しています。
 
@@ -69,7 +69,7 @@ JS と WasmGC の両方で、`create()` 後に `renderer.setData(x, series)` を
 空にするには `x` に `[]` を、`series` には系列ごとに空配列を渡します。
 
 表示範囲を指定したままデータを差し替えるには、`renderer.setData(x, series, { preserveView: true })` を使います。
-明示範囲を指定した軸はその範囲を維持します。自動範囲の X は新しい X 全体から、自動範囲の Y は X の表示範囲内にある新しい数値から再計算します。
+明示範囲を指定した軸はその範囲を維持します。自動範囲の X は新しい X 全体から、自動範囲の Y は X の表示範囲内にある表示中の系列の数値から再計算します。
 空データの自動 X と、表示範囲に数値がない場合の自動 Y には、従来どおり 0〜100 が適用されます。
 
 第 3 引数は省略、`undefined`、または配列以外のオブジェクトを指定できます。
@@ -86,6 +86,19 @@ if (renderer.setData([0, 1, 2, 3, 4], [[0, undefined, 3, null, 4]], { preserveVi
   renderer.draw();
 }
 ```
+
+### ブラウザの系列表示
+
+JS と WasmGC の `renderer.setSeriesVisible(index, visible)` は、0 始まりの系列番号とプリミティブな真偽値を受け取り、変更を反映した場合に `true` を返します。
+数値の整数を系列番号に指定してください。文字列などからの型変換は行いません。
+`create()` 前、範囲外の番号、無効な引数、現在と同じ表示状態、レイアウトの計算失敗では `false` を返し、直前の状態を保ちます。
+無効な引数と変更のない呼び出しではレイアウトや描画バッファを確保しません。
+Canvas の寸法・DPR と画素はそのままで、変更後の描画には `draw()` を呼びます。
+
+非表示の系列は `layout().paths` の同じ位置に空配列を持ちます。`sampleAt` は非表示の系列も含めて元の順序で値を返し、`nearestXSample` の検索対象は共通 X のままです。
+X と明示 Y は保持され、自動 Y は現在の X 表示範囲内にある表示中の系列の数値だけで再計算されます。
+対象の数値がなければ、全系列を非表示にした場合も含めて自動 Y は 0〜100 になります。
+データ差し替え、サイズ・表示範囲の変更、`apply()` は系列の表示状態を引き継ぎます。`create()` で新しいチャートを作成すると全系列が表示されます。
 
 ### ブラウザのサイズ変更
 
@@ -127,12 +140,16 @@ function stopResizing() {
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
-Y の自動範囲には、X の表示区間内にある数値を使います。
+Y の自動範囲には、X の表示区間内にある表示中の系列の数値を使います。
 その区間に数値がなければ `[0, 100]` を使います。
 この空の自動範囲と明示範囲の目盛には、Y 軸の `spacing` を使います。
 チャートの生成時に指定したオプションは、データ更新やズーム後も有効です。
 不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。
 `TickAware` で目盛を構成できない数値範囲は `InvalidRange`、目盛の区間数が 100,000 を超える場合は `InvalidAxis` になります。
+
+`Chart::set_series_visible(index, visible)` は 0 始まりの `Int32` と `Bool` を受け取り、状態が変われば `true` を返します。
+範囲外、変更なし、またはレイアウトを計算できない場合は `false` を返し、直前の状態を保ちます。範囲外または変更なしの場合は新しいレイアウトを確保しません。
+描画は `Chart::draw` で行います。系列の表示状態はデータ、サイズ、表示範囲を更新しても維持され、新しいチャートでは全系列が表示されます。
 
 `Chart::set_size(width, height)` は CSS px でサイズを変更し、データ、DPR、各軸に指定した `Auto` または `Explicit` を引き継ぎます。
 新しい描画領域に合わせて目盛と折れ線を更新します。

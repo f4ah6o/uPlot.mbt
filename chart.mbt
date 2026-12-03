@@ -75,6 +75,7 @@ pub(all) struct PositionedTick {
 ///|
 /// Positions and clipped paths in backing-store pixels. Each path is a
 /// separate polyline and the outer array follows the configured series order.
+/// A hidden series has an empty array in its slot.
 #derive(ToJson)
 pub(all) struct Layout {
   plot : PlotBox
@@ -101,6 +102,7 @@ pub struct Chart {
   priv x_axis : Axis
   priv y_axis : Axis
   priv series : Array[Series]
+  priv mut series_visible : Array[Bool]
   priv y_auto_range : YAutoRange
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
@@ -231,6 +233,7 @@ pub fn Chart::new_with_options(
   }
   guard @font.parse_font(font_bytes) is Some(font) else { raise InvalidFont }
   let values = series.map(_ => [])
+  let series_visible = Array::make(series.length(), true)
   let current = build_layout(
     size.plot,
     size.plot_css_width,
@@ -239,6 +242,7 @@ pub fn Chart::new_with_options(
     y_axis,
     [],
     values,
+    series_visible,
     Auto,
     Auto,
     y_auto_range,
@@ -251,6 +255,7 @@ pub fn Chart::new_with_options(
     x_axis,
     y_axis,
     series: series.copy(),
+    series_visible,
     y_auto_range,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
@@ -307,7 +312,14 @@ fn Chart::replace_data(
       }
     }
   }
-  let next = self.make_layout(self.size, x, values, x_view, y_view)
+  let next = self.make_layout(
+    self.size,
+    x,
+    values,
+    x_view,
+    y_view,
+    self.series_visible,
+  )
   self.x = x.copy()
   self.values = values.map(samples => samples.copy())
   self.x_view = x_view
@@ -327,16 +339,54 @@ pub fn Chart::sample_at(
 }
 
 ///|
-/// Change both domains atomically. Auto Y uses finite samples inside X.
+/// Change both domains atomically. Auto Y uses visible series inside X.
 pub fn Chart::set_view(
   self : Chart,
   x : Domain,
   y : Domain,
 ) -> Unit raise ChartError {
-  let next = self.make_layout(self.size, self.x, self.values, x, y)
+  let next = self.make_layout(
+    self.size,
+    self.x,
+    self.values,
+    x,
+    y,
+    self.series_visible,
+  )
   self.x_view = x
   self.y_view = y
   self.current = next
+}
+
+///|
+/// Change visibility at a zero-based series index without drawing.
+/// Returns true if changed, or false for an out-of-bounds index,
+/// an unchanged value, or a rejected layout.
+pub fn Chart::set_series_visible(
+  self : Chart,
+  index : Int32,
+  visible : Bool,
+) -> Bool {
+  guard index >= 0 &&
+    index < self.series_visible.length() &&
+    self.series_visible[index] != visible else {
+    return false
+  }
+  let series_visible = self.series_visible.copy()
+  series_visible[index] = visible
+  let next = self.make_layout(
+    self.size,
+    self.x,
+    self.values,
+    self.x_view,
+    self.y_view,
+    series_visible,
+  ) catch {
+    _ => return false
+  }
+  self.series_visible = series_visible
+  self.current = next
+  true
 }
 
 ///|
@@ -354,6 +404,7 @@ pub fn Chart::set_size(
     self.values,
     self.x_view,
     self.y_view,
+    self.series_visible,
   )
   self.size = size
   self.current = next
@@ -367,6 +418,7 @@ fn Chart::make_layout(
   values : Array[Array[Sample]],
   x_view : Domain,
   y_view : Domain,
+  series_visible : Array[Bool],
 ) -> Layout raise ChartError {
   build_layout(
     size.plot,
@@ -376,6 +428,7 @@ fn Chart::make_layout(
     self.y_axis,
     x,
     values,
+    series_visible,
     x_view,
     y_view,
     self.y_auto_range,
@@ -414,10 +467,14 @@ fn auto_x(x : Array[Double]) -> Range raise ChartError {
 fn visible_y_bounds(
   x : Array[Double],
   values : Array[Array[Sample]],
+  series_visible : Array[Bool],
   range : Range,
 ) -> Range? {
   let mut bounds : Range? = None
-  for series in values {
+  for series_index, series in values {
+    if !series_visible[series_index] {
+      continue
+    }
     for index, value in series {
       if x[index] < range.min {
         continue
@@ -443,6 +500,7 @@ fn visible_y_bounds(
 fn y_layout(
   x : Array[Double],
   values : Array[Array[Sample]],
+  series_visible : Array[Bool],
   x_range : Range,
   y_view : Domain,
   mode : YAutoRange,
@@ -452,7 +510,7 @@ fn y_layout(
   let range = match y_view {
     Explicit(range) => range
     Auto =>
-      match visible_y_bounds(x, values, x_range) {
+      match visible_y_bounds(x, values, series_visible, x_range) {
         None => { min: 0, max: 100, }
         Some(bounds) =>
           match mode {
@@ -473,6 +531,7 @@ fn build_layout(
   y_axis : Axis,
   x : Array[Double],
   values : Array[Array[Sample]],
+  series_visible : Array[Bool],
   x_view : Domain,
   y_view : Domain,
   y_auto_range : YAutoRange,
@@ -487,6 +546,7 @@ fn build_layout(
   let (y_range, ticks) = y_layout(
     x,
     values,
+    series_visible,
     x_range,
     y_view,
     y_auto_range,
@@ -504,6 +564,7 @@ fn build_layout(
     position: y_position(plot, y_range, tick.value),
   })
   let paths = values.mapi((index, samples) => {
+    guard series_visible[index] else { return [] }
     series_paths(
       x,
       samples,

@@ -25,17 +25,25 @@ export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
         operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
       };
 
-      for (const [target, codec, method] of [
+      for (const [target, host, method, stopAt] of [
         ['js', TextDecoder.prototype, 'decode'],
         ['wasm-gc', TextEncoder.prototype, 'encode'],
+        ['js', Number.prototype, Symbol.toPrimitive, outer.width],
+        ['js', Number.prototype, Symbol.toPrimitive, outer.height],
+        ['wasm-gc', Number.prototype, Symbol.toPrimitive, outer.width],
+        ['wasm-gc', Number.prototype, Symbol.toPrimitive, outer.height],
       ]) {
-        const original = codec[method];
+        const descriptor = Object.getOwnPropertyDescriptor(host, method);
+        const attempt = stopAt === undefined ? outer : {
+          ...outer, width: new Number(outer.width), height: new Number(outer.height),
+        };
+        const source = stopAt === undefined ? method : `boxed ${stopAt === outer.width ? 'width' : 'height'}`;
         for (const [action, sameCanvas] of [
           ['destroy', false],
           ['prepare', true], ['prepare', false],
           ['create', true], ['create', false],
         ]) {
-          const label = `${target} ${method} / ${action} / ${sameCanvas ? 'same' : 'distinct'} Canvas`;
+          const label = `${target} ${source} / ${action} / ${sameCanvas ? 'same' : 'distinct'} Canvas`;
           const renderer = await loadRenderer(target, font);
           const candidate = createCanvas();
           const successor = sameCanvas ? candidate : createCanvas();
@@ -47,6 +55,7 @@ export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
           const oldFrame = capture(old);
           const candidateFrame = capture(candidate);
           const readChart = () => [renderer.layout(), renderer.sampleAt(0)];
+          const oldChart = readChart();
           const startChart = () => {
             renderer.create();
             renderer.apply(0);
@@ -55,7 +64,7 @@ export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
           let entered = false;
           let acceptedCanvases;
           let acceptedChart;
-          codec[method] = function (...args) {
+          const interrupt = () => {
             if (!entered) {
               entered = true;
               if (action === 'destroy') {
@@ -67,15 +76,39 @@ export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
               acceptedCanvases = [capture(candidate), capture(successor)];
               acceptedChart = readChart();
             }
-            return Reflect.apply(original, this, args);
           };
+          const defaultCoercions = [];
+          Object.defineProperty(host, method, {
+            ...descriptor, configurable: true,
+            value(...args) {
+              if (stopAt === undefined) {
+                interrupt();
+                return Reflect.apply(descriptor.value, this, args);
+              }
+              const value = this.valueOf();
+              if (args[0] === 'number') return value;
+              check(args[0] === 'default', `${label}: unexpected coercion hint`);
+              defaultCoercions.push(value);
+              if (value === stopAt) {
+                check(equal(capture(candidate), candidateFrame), `${label}: Canvas changed before coercion`);
+                check(equal(readChart(), oldChart), `${label}: chart committed before coercion`);
+                interrupt();
+              }
+              return '900';
+            },
+          });
           try {
-            renderer.prepare(outer, candidate);
+            renderer.prepare(attempt, candidate);
           } finally {
-            codec[method] = original;
+            if (descriptor) Object.defineProperty(host, method, descriptor);
+            else delete host[method];
           }
 
-          check(entered, `${label}: codec hook did not run`);
+          check(entered, `${label}: host hook did not run`);
+          if (stopAt !== undefined) {
+            const expected = stopAt === outer.width ? [outer.width] : [outer.width, outer.height];
+            check(equal(defaultCoercions, expected), `${label}: unexpected CSS coercions`);
+          }
           check(equal([capture(candidate), capture(successor)], acceptedCanvases),
             `${label}: outer prepare changed Canvas state`);
           check(equal(readChart(), acceptedChart), `${label}: outer prepare replaced the current chart`);
@@ -107,7 +140,7 @@ export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
         }
       }
     }, { xAxis, yAxis });
-    console.log('PASS prepare reentry: JS TextDecoder and WasmGC TextEncoder with real canvases');
+    console.log('PASS prepare reentry: codecs and boxed dimensions on JS/WasmGC with real canvases');
   } finally {
     await page.close();
   }

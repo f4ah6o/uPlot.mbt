@@ -37,6 +37,18 @@ pub fn parse_case(input : FixedArray[Byte]) -> @support.Case {
 }
 
 ///|
+#export_name("prepared_width")
+pub fn prepared_width(parsed : @support.Case) -> Double {
+  parsed.width
+}
+
+///|
+#export_name("prepared_height")
+pub fn prepared_height(parsed : @support.Case) -> Double {
+  parsed.height
+}
+
+///|
 #export_name("prepared_dpr")
 pub fn prepared_dpr(parsed : @support.Case) -> Double {
   parsed.dpr

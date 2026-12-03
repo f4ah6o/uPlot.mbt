@@ -312,9 +312,9 @@ for (const target of ['js', 'wasm-gc']) {
       const canvas = new Canvas();
       if (phase === 'prepared') renderer.prepare(config, canvas);
       if (phase === 'failed prepare') {
-        // Allocation succeeds, but the bridge rejects the serialized config.
+        // The detached parser rejects the config before allocating ImageData.
         assert.throws(() => renderer.prepare({ ...config, series: null }, canvas));
-        assert.equal(canvas.allocations, 1);
+        assert.equal(canvas.allocations, 0);
       }
       const dimensions = canvas.dimensions();
       const allocations = canvas.allocations;
@@ -760,31 +760,114 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(canvas.dimensions(), baseline[1]);
   });
 
-  test(`${target}: boxed prepared DPR is canonical for resize and create`, async t => {
+  test(`${target}: boxed prepared geometry is canonical for resize and create`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);
-    const config = chartConfig({ width: 480, height: 240 });
-    for (const dpr of [new Number(1), runInNewContext('new Number(1)')]) {
+    const config = chartConfig();
+    const preparedSize = [600, 301, '480.25px', '240.5px'];
+    for (const box of [value => new Number(value), value => runInNewContext('new Number(value)', { value })]) {
+      const dpr = box(1.25);
       const canvas = new Canvas();
-      renderer.prepare({ ...config, dpr }, canvas);
+      renderer.prepare({ ...config, width: box(480.25), height: box(240.5), dpr }, canvas);
       renderer.create();
-      assert.deepEqual(canvas.dimensions(), [480, 240, '480px', '240px']);
+      assert.deepEqual(canvas.dimensions(), preparedSize);
+      assert.equal(renderer.layout().plot.width, (480.25 - 104) * 1.25);
+      assert.equal(renderer.layout().plot.height, (240.5 - 76) * 1.25);
       const allocations = canvas.allocations;
-      assert.equal(renderer.setSize(480, 240), false);
+      assert.equal(renderer.setSize(480.25, 240.5), false);
       assert.equal(canvas.allocations, allocations);
 
       assert.equal(renderer.setSize(416, 256), true);
-      assert.deepEqual(canvas.dimensions(), [416, 256, '416px', '256px']);
-      assert.equal(renderer.layout().plot.width, 416 - 104);
+      assert.deepEqual(canvas.dimensions(), [520, 320, '416px', '256px']);
+      assert.equal(renderer.layout().plot.width, (416 - 104) * 1.25);
       assert.equal(renderer.setSize(480, 240, dpr), false);
       assert.equal(renderer.setSize(416, 256, 2), true);
       assert.deepEqual(canvas.dimensions(), [832, 512, '416px', '256px']);
 
       renderer.create();
-      assert.deepEqual(canvas.dimensions(), [480, 240, '480px', '240px']);
-      assert.equal(renderer.setSize(480, 240), false);
+      assert.deepEqual(canvas.dimensions(), preparedSize);
+      assert.equal(renderer.setSize(480.25, 240.5), false);
       assert.equal(renderer.setSize(416, 256), true);
-      assert.deepEqual(canvas.dimensions(), [416, 256, '416px', '256px']);
+      assert.deepEqual(canvas.dimensions(), [520, 320, '416px', '256px']);
+    }
+  });
+
+  test(`${target}: boxed prepared dimensions preflight legacy CSS coercion`, async t => {
+    mockBridgeFetch(t, target);
+    const outer = chartConfig({ width: new Number(480), height: new Number(240), dpr: 1 });
+    const nested = chartConfig({
+      width: 256, height: 160, dpr: 1.25,
+      operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
+    });
+    const capture = canvas => [canvas.dimensions(), canvas.pixels];
+    for (const action of ['accept', 'reject', 'destroy', 'replace on same Canvas', 'replace on peer Canvas']) {
+      for (const stopAt of action === 'accept' ? [null] : [480, 240]) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = new Canvas();
+        const successor = action === 'replace on same Canvas' ? canvas : new Canvas();
+        const untouched = capture(canvas);
+        const coercions = [];
+        const rejection = new Error('Rejected CSS coercion');
+        let acceptedChart;
+        let acceptedFrame;
+        Object.defineProperty(Number.prototype, Symbol.toPrimitive, {
+          configurable: true,
+          value(hint) {
+            const value = this.valueOf();
+            coercions.push([hint, value]);
+            if (hint === 'number') return value + 0.75;
+            assert.equal(hint, 'default');
+            assert.deepEqual(capture(canvas), untouched);
+            if (value === stopAt) {
+              if (action === 'reject') throw rejection;
+              if (action === 'destroy') renderer.destroy();
+              else {
+                renderer.prepare(nested, successor);
+                renderer.create();
+                renderer.apply(0);
+                renderer.draw();
+                acceptedChart = renderer.layout();
+                acceptedFrame = capture(successor);
+              }
+            }
+            return '900';
+          },
+        });
+        try {
+          if (action === 'reject') {
+            assert.throws(() => renderer.prepare(outer, canvas), error => error === rejection);
+          } else {
+            renderer.prepare(outer, canvas);
+          }
+          if (action === 'accept') {
+            renderer.create();
+            assert.deepEqual(canvas.dimensions(), [481, 241, '480.75px', '240.75px']);
+            assert.equal(renderer.setSize(480.75, 240.75), false);
+            assert.equal(renderer.setSize(416, 256), true);
+            renderer.create();
+            assert.deepEqual(canvas.dimensions(), [481, 241, '480.75px', '240.75px']);
+          }
+        } finally {
+          delete Number.prototype[Symbol.toPrimitive];
+        }
+        assert.deepEqual(coercions, [
+          ['number', 480], ['number', 240], ['default', 480],
+          ...(stopAt === 480 ? [] : [['default', 240]]),
+        ], action);
+        if (action === 'accept') continue;
+        if (successor !== canvas) assert.deepEqual(capture(canvas), untouched, action);
+        if (action === 'destroy') checkDestroyed(renderer, outer, canvas);
+        assert.deepEqual(renderer.layout(), acceptedChart ?? null, action);
+        if (acceptedFrame) {
+          assert.deepEqual(renderer.sampleAt(0), [11, [42]], action);
+          assert.deepEqual(capture(successor), acceptedFrame, action);
+          renderer.create();
+          renderer.apply(0);
+          renderer.draw();
+          assert.deepEqual(renderer.layout(), acceptedChart, action);
+          assert.deepEqual(capture(successor), acceptedFrame, action);
+        }
+      }
     }
   });
 

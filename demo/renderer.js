@@ -178,7 +178,7 @@ function wrapRenderer(target, api, renderer) {
   let image;
   let context;
   let config;
-  let preparedDpr;
+  let preparedSize;
   let canvas;
   let currentSize;
   let resized = false;
@@ -257,7 +257,7 @@ function wrapRenderer(target, api, renderer) {
       context = undefined;
       image = undefined;
       config = undefined;
-      preparedDpr = undefined;
+      preparedSize = undefined;
       currentSize = undefined;
     },
     prepare(nextConfig, nextCanvas) {
@@ -282,7 +282,7 @@ function wrapRenderer(target, api, renderer) {
         return value;
       });
       if (!isCurrent(generation)) return;
-      const { width, height } = accepted;
+      const { width: clonedWidth, height: clonedHeight } = accepted;
       const getContext = nextCanvas.getContext;
       if (!isCurrent(generation)) return;
       const nextContext = Reflect.apply(getContext, nextCanvas, ['2d', { willReadFrequently: true }]);
@@ -291,13 +291,28 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return;
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
-      const dpr = api.prepared_dpr(parsed);
+      const size = {
+        width: api.prepared_width(parsed),
+        height: api.prepared_height(parsed),
+        dpr: api.prepared_dpr(parsed),
+      };
+      const { width, height, dpr } = size;
       const allocation = allocateImage(nextContext, width, height, dpr, generation);
       if (!allocation) return;
+      // Boxed dimensions used to be coerced for CSS before the first Canvas
+      // write. Preserve that interruption point, using the parsed size for geometry.
+      if (typeof clonedWidth !== 'number') {
+        void (clonedWidth + 'px');
+        if (!isCurrent(generation)) return;
+      }
+      if (typeof clonedHeight !== 'number') {
+        void (clonedHeight + 'px');
+        if (!isCurrent(generation)) return;
+      }
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
       config = accepted;
-      preparedDpr = dpr;
+      preparedSize = size;
       canvas = nextCanvas;
       context = nextContext;
       image = allocation.image;
@@ -308,8 +323,7 @@ function wrapRenderer(target, api, renderer) {
     create() {
       if (!config) return;
       const generation = lifecycleGeneration;
-      const { width, height } = config;
-      const dpr = preparedDpr;
+      const { width, height, dpr } = preparedSize;
       const allocation = resized ? allocateImage(context, width, height, dpr, generation) : undefined;
       if (!isCurrent(generation)) return;
       api.create(renderer);

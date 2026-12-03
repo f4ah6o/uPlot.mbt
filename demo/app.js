@@ -4,8 +4,11 @@ const canvas = document.querySelector('canvas');
 const target = document.querySelector('#target');
 const data = document.querySelector('#data');
 const view = document.querySelector('#view');
-const status = document.querySelector('[role="status"]');
+const status = document.querySelector('#chart-status');
 const sample = document.querySelector('#sample');
+const announcement = document.querySelector('#sample-announcement');
+const previous = document.querySelector('#previous-sample');
+const next = document.querySelector('#next-sample');
 const samplePrompt = sample.textContent;
 const chart = {
   width: 640,
@@ -24,16 +27,24 @@ const chart = {
 let renderer;
 let plot;
 let plotCssWidth;
+let firstSample = 0;
+let endSample = 0;
+let selected = null;
 let dataset = 0;
 let zoomed = false;
 const font = loadFont();
 
 function paint() {
-  clearSample();
   renderer.draw();
   const { x_range, y_range, plot: nextPlot } = renderer.layout();
   plot = nextPlot;
   plotCssWidth = renderer.xValToPos(x_range.max);
+  const { x } = chart.operations[dataset];
+  firstSample = sampleBound(x, x_range.min, false);
+  endSample = sampleBound(x, x_range.max, true);
+  if (selected !== null && !(selected >= firstSample && selected < endSample)) selected = null;
+  restoreSample();
+  syncSampleButtons();
   status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
   view.textContent = zoomed ? 'Reset zoom' : 'Zoom in';
 }
@@ -42,12 +53,62 @@ function showSample(text) {
   if (sample.textContent !== text) sample.textContent = text;
 }
 
-function clearSample() {
-  showSample(samplePrompt);
+// Both zoom edges are inclusive. Keep all equal X values in input order.
+function sampleBound(x, edge, includeEqual) {
+  let low = 0;
+  let high = x.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (x[middle] < edge || (includeEqual && x[middle] === edge)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function sampleText(index) {
+  const { x, series } = chart.operations[dataset];
+  const y = series[0][index];
+  const label = y === null ? 'gap (null)' :
+    y === undefined || y.kind === 'undefined' ? 'gap (undefined)' : y;
+  return `X ${x[index]} · Value ${label}`;
+}
+
+function restoreSample() {
+  const visible = selected !== null && selected >= firstSample && selected < endSample;
+  showSample(visible ? sampleText(selected) : samplePrompt);
+}
+
+function syncSampleButtons() {
+  const empty = firstSample === endSample;
+  previous.setAttribute('aria-disabled', empty || selected === firstSample);
+  next.setAttribute('aria-disabled', empty || selected === endSample - 1);
+}
+
+for (const [button, direction] of [[previous, -1], [next, 1]]) {
+  function guardEdge(event) {
+    if (button.getAttribute('aria-disabled') !== 'true') return false;
+    event.preventDefault();
+    return true;
+  }
+  for (const type of ['pointerdown', 'pointerup']) button.addEventListener(type, guardEdge);
+  for (const type of ['keydown', 'keyup']) {
+    button.addEventListener(type, event => {
+      if (event.key === 'Enter' || event.key === ' ') guardEdge(event);
+    });
+  }
+  button.addEventListener('click', event => {
+    if (guardEdge(event)) return;
+    selected = selected === null ? (direction < 0 ? endSample - 1 : firstSample) :
+      selected + direction;
+    const text = sampleText(selected);
+    showSample(text);
+    syncSampleButtons();
+    announcement.textContent = `Sample ${selected + 1}: ${text}`;
+  });
 }
 
 canvas.addEventListener('pointermove', event => {
-  if (!plot || data.disabled) return;
+  if (event.pointerType === 'touch' || !plot || data.disabled) return;
   const rect = canvas.getBoundingClientRect();
   const x = (event.clientX - rect.left) / rect.width * canvas.width - plot.left;
   const y = (event.clientY - rect.top) / rect.height * canvas.height - plot.top;
@@ -56,29 +117,34 @@ canvas.addEventListener('pointermove', event => {
   const yTolerance = 4 * Number.EPSILON * canvas.height;
   if (!(x >= -xTolerance && x <= plot.width + xTolerance &&
         y >= -yTolerance && y <= plot.height + yTolerance)) {
-    clearSample();
+    restoreSample();
     return;
   }
   const fraction = Math.max(0, Math.min(1, x / plot.width));
-  const match = renderer.nearestXSample(fraction * plotCssWidth);
-  if (match === null) {
-    clearSample();
-    return;
+  try {
+    const match = renderer.nearestXSample(fraction * plotCssWidth);
+    if (match !== null) {
+      showSample(sampleText(match[0]));
+      return;
+    }
+  } catch {
+    // A readout failure should leave the chart and selection intact.
   }
-  const [index, value] = match;
-  const ySample = chart.operations[dataset].series[0][index];
-  const label = ySample === null ? 'gap (null)' :
-    ySample === undefined || ySample.kind === 'undefined' ? 'gap (undefined)' : ySample;
-  showSample(`X ${value} · Value ${label}`);
+  restoreSample();
 });
-canvas.addEventListener('pointerleave', clearSample);
-canvas.addEventListener('pointercancel', clearSample);
-window.addEventListener('scroll', clearSample, { capture: true, passive: true });
-window.addEventListener('resize', clearSample);
+for (const type of ['pointerleave', 'pointercancel']) {
+  canvas.addEventListener(type, event => {
+    if (event.pointerType !== 'touch') restoreSample();
+  });
+}
+window.addEventListener('scroll', restoreSample, { capture: true, passive: true });
+window.addEventListener('resize', restoreSample);
 
 async function switchRenderer() {
   target.disabled = data.disabled = view.disabled = true;
-  clearSample();
+  firstSample = endSample = 0;
+  syncSampleButtons();
+  restoreSample();
   try {
     renderer = await loadRenderer(target.value, await font);
     renderer.prepare(chart, canvas);
@@ -96,14 +162,16 @@ async function switchRenderer() {
 
 target.addEventListener('change', switchRenderer);
 data.addEventListener('click', () => {
-  dataset = 1 - dataset;
-  renderer.apply(dataset);
+  const nextDataset = 1 - dataset;
+  renderer.apply(nextDataset);
+  dataset = nextDataset;
+  selected = null;
   zoomed = false;
   paint();
 });
 view.addEventListener('click', () => {
+  renderer.apply(zoomed ? 3 : 2);
   zoomed = !zoomed;
-  renderer.apply(zoomed ? 2 : 3);
   paint();
 });
 await switchRenderer();

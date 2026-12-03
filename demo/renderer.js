@@ -124,9 +124,18 @@ export async function loadRenderer(target, font) {
       if (currentSize) currentSize = { width, height };
       resized = true;
     },
-    setData(x, series) {
+    setData(x, series, options) {
       if (!currentSize) return false;
       try {
+        let preserveView = false;
+        if (options !== undefined) {
+          if (options === null || typeof options !== 'object' || Array.isArray(options)) return false;
+          const entry = Object.getOwnPropertyDescriptor(options, 'preserveView');
+          if (entry) {
+            if (!Object.hasOwn(entry, 'value') || typeof entry.value !== 'boolean') return false;
+            preserveView = entry.value;
+          }
+        }
         const data = {
           __proto__: null,
           x: copyDataArray(x, finiteNumber),
@@ -135,7 +144,8 @@ export async function loadRenderer(target, font) {
             return value === null ? null : finiteNumber(value);
           })),
         };
-        return Boolean(api.set_data(renderer, transfer(new TextEncoder().encode(JSON.stringify(data)))));
+        const input = transfer(new TextEncoder().encode(JSON.stringify(data)));
+        return Boolean(api.set_data(renderer, input, preserveView ? 1 : 0));
       } catch {
         return false;
       }

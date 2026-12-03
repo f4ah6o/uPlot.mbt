@@ -177,6 +177,99 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(peerCanvas.dimensions(), peerDimensions);
   });
 
+  test(`${target}: data replacement preserves requested zoom and validates options first`, async t => {
+    const { series: styles, operations } = cases[1];
+    const { renderer, canvas, config } = await setup(t, target, { series: styles, operations });
+    const peer = await loadRenderer(target, font);
+    const peerCanvas = new Canvas();
+    peer.prepare(config, peerCanvas);
+    peer.create();
+    peer.apply(1);
+    peer.draw();
+    const peerLayout = peer.layout();
+    const peerRow = peer.sampleAt(0);
+    const peerPixels = peerCanvas.pixels;
+    const peerSize = peerCanvas.dimensions();
+    const options = { preserveView: true };
+    const x = [0, 1, 2, 3, 4];
+    const next = [[-900, 0, null, undefined, 900], [900, 10, 20, 30, 900]];
+    const range = { min: 1, max: 3 };
+    assert.equal(renderer.setData(x, [[900, 20, 30, 40, 900], [0, 10, 20, 30, 0]]), true);
+    assert.equal(renderer.setXRange(range.min, range.max), true);
+    renderer.draw();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    const size = canvas.dimensions();
+    const allocations = canvas.allocations;
+
+    assert.equal(renderer.setData(x, next, options), true);
+    const accepted = renderer.layout();
+    assert.deepEqual(accepted.x_range, range);
+    assert.notDeepEqual(accepted.y_range, before.y_range);
+    assert.deepEqual(accepted.y_range, { min: 0, max: 33 });
+    assert.deepEqual(accepted.plot, before.plot);
+    assert.deepEqual(renderer.nearestXSample(renderer.xValToPos(2)), [2, 2]);
+    const readRows = () => x.map((_, i) => renderer.sampleAt(i));
+    const rows = readRows();
+    assert.deepEqual(rows, [
+      [0, [-900, 900]], [1, [0, 10]], [2, [null, 20]], [3, [undefined, 30]], [4, [900, 900]],
+    ]);
+    assert.equal(canvas.pixels, pixels);
+    renderer.draw();
+    const newPixels = canvas.pixels;
+    assert.notDeepEqual(newPixels, pixels);
+
+    function unchanged() {
+      assert.deepEqual(renderer.layout(), accepted);
+      assert.deepEqual(readRows(), rows);
+      assert.deepEqual(canvas.dimensions(), size);
+      assert.equal(canvas.allocations, allocations);
+      assert.equal(canvas.pixels, newPixels);
+    }
+    let calls = 0;
+    const hook = () => { calls++; return true; };
+    const unread = new Proxy([1], { getOwnPropertyDescriptor: hook });
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    for (const invalid of [
+      null, true, [], () => {}, revoked.proxy, { get preserveView() { return hook(); } },
+      ...['true', 1, null, undefined, new Boolean(true), { valueOf: hook, toJSON: hook }]
+        .map(preserveView => ({ preserveView })),
+    ]) {
+      assert.equal(renderer.setData(unread, [[1], [2]], invalid), false);
+      unchanged();
+    }
+    assert.equal(calls, 0);
+    for (const [badX, badY] of [
+      [[1], [[NaN], [0]]],
+      [[1, 3], [[-Number.MAX_VALUE, Number.MAX_VALUE], [0, 0]]],
+    ]) {
+      assert.equal(renderer.setData(badX, badY, options), false);
+      unchanged();
+    }
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, newPixels);
+
+    for (const [otherX, otherY] of [[[10, 20], [[1, 2], [3, 4]]], [[], [[], []]]]) {
+      assert.equal(renderer.setData(otherX, otherY, options), true);
+      assert.deepEqual(renderer.layout().x_range, range);
+      assert.deepEqual(renderer.layout().y_range, { min: 0, max: 100 });
+      assert.equal(renderer.nearestXSample(0), null);
+    }
+    const inherited = Object.create({ get preserveView() { return hook(); } });
+    for (const reset of [{ preserveView: false }, {}, inherited]) {
+      assert.equal(renderer.setXRange(range.min, range.max), true);
+      assert.equal(renderer.setData(x, next, reset), true);
+      assert.deepEqual(renderer.layout().x_range, { min: 0, max: 4 });
+      assert.ok(renderer.layout().y_range.max >= 900);
+    }
+    assert.equal(calls, 0);
+    assert.deepEqual(peer.layout(), peerLayout);
+    assert.deepEqual(peer.sampleAt(0), peerRow);
+    assert.deepEqual(peerCanvas.dimensions(), peerSize);
+    assert.equal(peerCanvas.pixels, peerPixels);
+  });
+
   test(`${target}: public size commits only after allocation and core validation`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const { x } = config.operations[0];

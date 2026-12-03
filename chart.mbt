@@ -271,6 +271,28 @@ pub fn Chart::set_data(
   x : Array[Double],
   values : Array[Array[Sample]],
 ) -> Unit raise ChartError {
+  self.replace_data(x, values, Auto, Auto)
+}
+
+///|
+/// Replace the data while retaining the requested domains. Automatic domains
+/// are recalculated from the replacement data. A rejected update is atomic.
+pub fn Chart::set_data_preserving_view(
+  self : Chart,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+) -> Unit raise ChartError {
+  self.replace_data(x, values, self.x_view, self.y_view)
+}
+
+///|
+fn Chart::replace_data(
+  self : Chart,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  x_view : Domain,
+  y_view : Domain,
+) -> Unit raise ChartError {
   guard values.length() == self.series.length() else { raise InvalidData }
   for index, value in x {
     guard value.is_finite() && (index == 0 || x[index - 1] <= value) else {
@@ -285,11 +307,11 @@ pub fn Chart::set_data(
       }
     }
   }
-  let next = self.make_layout(self.size, x, values, Auto, Auto)
+  let next = self.make_layout(self.size, x, values, x_view, y_view)
   self.x = x.copy()
   self.values = values.map(samples => samples.copy())
-  self.x_view = Auto
-  self.y_view = Auto
+  self.x_view = x_view
+  self.y_view = y_view
   self.current = next
 }
 

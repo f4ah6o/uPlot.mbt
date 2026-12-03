@@ -1,4 +1,86 @@
-import { compareRange } from './compare.mjs';
+import assert from 'node:assert/strict';
+import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
+
+export async function checkPreservedView(browser, url, { width, height, xAxis, yAxis }) {
+  for (const dpr of [1, 2]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      const scenarios = await page.evaluate(async config => {
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+        await document.fonts.load('12px Cousine');
+        const font = await loadFont();
+        const canvas = document.querySelector('#moon');
+        const xDomain = [1, 4];
+        const data = (x, values) => ({ kind: 'data', x, series: [values] });
+        const initial = data([0, 1, 2, 3, 4, 5], [100, 1, 2, 3, 4, 100]);
+        const result = [];
+        for (const autoY of [false, true]) {
+          const view = { kind: 'view', x: xDomain, y: autoY ? null : [-10, 50] };
+          const replacement = autoY
+            ? data([0, 0.5, 1, 2.25, 3.25, 4, 5], [900, 800, 10, 20, 15, 30, 900])
+            : data([0, 1, 2.25, 3.25, 4, 5], [100, 10, 20, 15, 30, 100]);
+          const input = { ...config, operations: [initial, view, replacement] };
+          const upstream = prepareUpstream(input);
+          const recorder = recordCanvas();
+          let expected;
+          let picks;
+          let previous;
+          try {
+            upstream.create();
+            await Promise.resolve();
+            upstream.apply(1);
+            previous = upstream.snapshot();
+            recorder.clear();
+            picks = upstream.replaceDataRetainingX(2, autoY ? xDomain : undefined);
+            expected = { layout: upstream.snapshot(), strokes: recorder.strokes.slice() };
+          } finally {
+            upstream.destroy();
+            recorder.dispose();
+          }
+          const actual = [];
+          for (const target of ['js', 'wasm-gc']) {
+            const renderer = await loadRenderer(target, font);
+            renderer.prepare(input, canvas);
+            renderer.create();
+            renderer.apply(0);
+            renderer.apply(1);
+            if (!renderer.setData(replacement.x, replacement.series, { preserveView: true })) {
+              throw new Error(`${target}: replacement rejected`);
+            }
+            const visible = replacement.x
+              .filter(x => x >= xDomain[0] && x <= xDomain[1])
+              .map(x => renderer.nearestXSample(renderer.xValToPos(x))?.[1]);
+            actual.push({ target, layout: renderer.layout(), visible });
+          }
+          result.push({ autoY, previous, expected, picks, actual });
+        }
+        return result;
+      }, { width, height, dpr, xAxis, yAxis, series: [{ color: '#005adc', width: 2 }] });
+      for (const { autoY, previous, expected, picks, actual } of scenarios) {
+        const name = `DPR ${dpr} explicit X / ${autoY ? 'Auto' : 'explicit'} Y`;
+        compareRange(expected.layout.x_range, previous.x_range, name);
+        if (autoY) {
+          assert.notDeepEqual(expected.layout.y_range, previous.y_range, name);
+        } else {
+          compareRange(expected.layout.y_range, previous.y_range, name);
+        }
+        assert.deepEqual(picks, [1, 2.25, 3.25, 4], name);
+        const segments = visibleSegments(expected, { series: [{ color: '#005adc' }] });
+        assert.equal(segments[0].length, 3, name);
+        for (const { target, layout, visible } of actual) {
+          assert.deepEqual(visible, picks, `${target} ${name}`);
+          compareLayout(layout, expected.layout, `${target} ${name}`);
+          compareSegments(layout.paths.map(segmentPairs), segments, `${target} ${name}`);
+        }
+      }
+    } finally {
+      await page.close();
+    }
+  }
+  console.log('PASS preserveView vs pinned uPlot: explicit X/Y and explicit X with refreshed Auto Y');
+}
 
 export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
   for (const target of ['js', 'wasm-gc']) {

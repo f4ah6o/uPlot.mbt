@@ -95,9 +95,7 @@ pub fn Renderer::set_series_visible(
   guard self.current is Some(chart) && (visible == 0 || visible == 1) else {
     return false
   }
-  chart.set_series_visible(index, visible == 1) catch {
-    _ => false
-  }
+  chart.set_series_visible(index, visible == 1)
 }
 
 ///|

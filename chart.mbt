@@ -360,13 +360,13 @@ pub fn Chart::set_view(
 
 ///|
 /// Change visibility at a zero-based series index without drawing.
-/// Returns false for an out-of-bounds index or an unchanged value.
-/// A layout error raises ChartError and leaves the chart unchanged.
+/// Returns true if changed, or false for an out-of-bounds index,
+/// an unchanged value, or a rejected layout.
 pub fn Chart::set_series_visible(
   self : Chart,
   index : Int32,
   visible : Bool,
-) -> Bool raise ChartError {
+) -> Bool {
   guard index >= 0 &&
     index < self.series_visible.length() &&
     self.series_visible[index] != visible else {
@@ -381,7 +381,9 @@ pub fn Chart::set_series_visible(
     self.x_view,
     self.y_view,
     series_visible,
-  )
+  ) catch {
+    _ => return false
+  }
   self.series_visible = series_visible
   self.current = next
   true

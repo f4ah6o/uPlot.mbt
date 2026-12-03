@@ -83,14 +83,7 @@ test "replacement and resize retain visibility and reject an invalid show atomic
     chart.set_view(Explicit(range), Auto)
     let before = @json.ToJson::to_json(chart.layout())
     let pixels = chart.draw().pixels
-    let failed = try {
-      ignore(chart.set_series_visible(1, true))
-      false
-    } catch {
-      InvalidRange => true
-      _ => false
-    }
-    assert_true(failed)
+    assert_false(chart.set_series_visible(1, true))
     assert_false(chart.set_series_visible(1, false))
     assert_true(@json.ToJson::to_json(chart.layout()) == before)
     assert_true(chart.draw().pixels == pixels)

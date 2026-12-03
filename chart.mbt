@@ -414,15 +414,25 @@ pub fn Chart::set_series_visible(
 }
 
 ///|
-/// Resize in CSS pixels, retaining the current DPR unless `dpr` is supplied.
+/// Resize in CSS pixels using the current DPR, data, and requested domains.
 /// A size or layout error leaves the chart unchanged.
 pub fn Chart::set_size(
   self : Chart,
   width : Double,
   height : Double,
-  dpr? : Double,
 ) -> Unit raise ChartError {
-  let dpr = dpr.unwrap_or(self.dpr)
+  self.set_size_with_dpr(width, height, self.dpr)
+}
+
+///|
+/// Resize in CSS pixels and set the DPR, retaining data and requested domains.
+/// A size or layout error leaves the chart unchanged.
+pub fn Chart::set_size_with_dpr(
+  self : Chart,
+  width : Double,
+  height : Double,
+  dpr : Double,
+) -> Unit raise ChartError {
   let size = ChartSize::new(width, height, dpr, self.x_axis, self.y_axis)
   if dpr != self.dpr {
     validate_axis_dpr(self.x_axis, self.y_axis, dpr)

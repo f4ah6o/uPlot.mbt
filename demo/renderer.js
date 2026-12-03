@@ -178,6 +178,7 @@ function wrapRenderer(target, api, renderer) {
   let image;
   let context;
   let config;
+  let preparedDpr;
   let canvas;
   let currentSize;
   let resized = false;
@@ -206,20 +207,30 @@ function wrapRenderer(target, api, renderer) {
     return { image, pixelWidth, pixelHeight };
   }
 
-  function sizeCanvas(canvas, width, height, { pixelWidth, pixelHeight }, generation) {
+  function sizeCanvas(targetCanvas, width, height, { pixelWidth, pixelHeight }, generation) {
+    if (!isCurrent(generation)) return false;
     hostGeometryComplete = false;
-    canvas.width = pixelWidth;
-    if (!isCurrent(generation)) return false;
-    canvas.height = pixelHeight;
-    if (!isCurrent(generation)) return false;
-    const style = canvas.style;
-    if (!isCurrent(generation)) return false;
-    style.width = width + 'px';
-    if (!isCurrent(generation)) return false;
-    style.height = height + 'px';
-    if (!isCurrent(generation)) return false;
-    hostGeometryComplete = true;
-    return true;
+    let complete = false;
+    try {
+      targetCanvas.width = pixelWidth;
+      if (!isCurrent(generation)) return false;
+      targetCanvas.height = pixelHeight;
+      if (!isCurrent(generation)) return false;
+      const style = targetCanvas.style;
+      if (!isCurrent(generation)) return false;
+      style.width = width + 'px';
+      if (!isCurrent(generation)) return false;
+      style.height = height + 'px';
+      if (!isCurrent(generation)) return false;
+      complete = true;
+      hostGeometryComplete = true;
+      return true;
+    } finally {
+      // An in-flight host write can outlast a nested resize of this canvas.
+      if (!complete && renderer !== undefined && canvas === targetCanvas) {
+        hostGeometryComplete = false;
+      }
+    }
   }
 
   function finishResize(width, height, dpr, allocation) {
@@ -246,6 +257,7 @@ function wrapRenderer(target, api, renderer) {
       context = undefined;
       image = undefined;
       config = undefined;
+      preparedDpr = undefined;
       currentSize = undefined;
     },
     prepare(nextConfig, nextCanvas) {
@@ -270,18 +282,22 @@ function wrapRenderer(target, api, renderer) {
         return value;
       });
       if (!isCurrent(generation)) return;
-      const { width, height, dpr } = accepted;
+      const { width, height } = accepted;
       const getContext = nextCanvas.getContext;
       if (!isCurrent(generation)) return;
       const nextContext = Reflect.apply(getContext, nextCanvas, ['2d', { willReadFrequently: true }]);
       if (!isCurrent(generation)) return;
-      const allocation = allocateImage(nextContext, width, height, dpr, generation);
-      if (!allocation) return;
       const input = encodeInput(serialized);
       if (!isCurrent(generation)) return;
-      api.prepare(renderer, input);
+      const parsed = api.parse_case(input);
+      if (!isCurrent(generation)) return;
+      const dpr = api.prepared_dpr(parsed);
+      const allocation = allocateImage(nextContext, width, height, dpr, generation);
+      if (!allocation) return;
+      api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
       config = accepted;
+      preparedDpr = dpr;
       canvas = nextCanvas;
       context = nextContext;
       image = allocation.image;
@@ -292,7 +308,8 @@ function wrapRenderer(target, api, renderer) {
     create() {
       if (!config) return;
       const generation = lifecycleGeneration;
-      const { width, height, dpr } = config;
+      const { width, height } = config;
+      const dpr = preparedDpr;
       const allocation = resized ? allocateImage(context, width, height, dpr, generation) : undefined;
       if (!isCurrent(generation)) return;
       api.create(renderer);

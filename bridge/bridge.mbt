@@ -29,10 +29,26 @@ pub fn Renderer::new(font : FixedArray[Byte]) -> Renderer {
 }
 
 ///|
-#export_name("prepare")
-pub fn Renderer::prepare(self : Renderer, input : FixedArray[Byte]) -> Unit {
+// JS UTF-8 decoding can reenter the wrapper. Parse without a renderer handle.
+#export_name("parse_case")
+pub fn parse_case(input : FixedArray[Byte]) -> @support.Case {
   let bytes = Bytes::from_array(input)
-  self.prepared = Some(try! @support.Case::parse(@utf8.decode(bytes[:])))
+  try! @support.Case::parse(@utf8.decode(bytes[:]))
+}
+
+///|
+#export_name("prepared_dpr")
+pub fn prepared_dpr(parsed : @support.Case) -> Double {
+  parsed.dpr
+}
+
+///|
+#export_name("commit_prepared")
+pub fn Renderer::commit_prepared(
+  self : Renderer,
+  parsed : @support.Case,
+) -> Unit {
+  self.prepared = Some(parsed)
   self.current = None
 }
 
@@ -80,7 +96,7 @@ pub fn Renderer::set_size(
 ) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {
-    chart.set_size(width, height, dpr~)
+    chart.set_size_with_dpr(width, height, dpr)
     true
   } catch {
     _ => false

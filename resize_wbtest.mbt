@@ -221,7 +221,7 @@ test "live DPR and layout match a fresh chart, including retained zoom and visib
   }
   let chart = make(480, 240, 1)
   for dpr in [1.25, 2.0, 1.0] {
-    chart.set_size(480, 240, dpr~)
+    chart.set_size_with_dpr(480, 240, dpr)
     let fresh = make(480, 240, dpr)
     assert_eq(chart.dpr, dpr)
     assert_eq(chart.nearest_x_sample(chart.val_to_pos(2, X)), Some((2, 2.0)))
@@ -235,19 +235,19 @@ test "live DPR and layout match a fresh chart, including retained zoom and visib
     assert_eq((actual.width, actual.height), (expected.width, expected.height))
     assert_true(actual.pixels == expected.pixels)
   }
-  chart.set_size(480, 240, dpr=1.25)
+  chart.set_size_with_dpr(480, 240, 1.25)
   chart.set_size(420.25, 200.5)
   let before = @json.ToJson::to_json(chart.layout())
   let raster = chart.draw()
   let invalid_axis = try {
-    chart.set_size(110, 80, dpr=22)
+    chart.set_size_with_dpr(110, 80, 22)
     false
   } catch {
     InvalidAxis => true
     _ => false
   }
   let invalid_size = try {
-    chart.set_size(420.25, 200.5, dpr=0)
+    chart.set_size_with_dpr(420.25, 200.5, 0)
     false
   } catch {
     InvalidSize => true
@@ -259,4 +259,14 @@ test "live DPR and layout match a fresh chart, including retained zoom and visib
   let after = chart.draw()
   assert_eq((after.width, after.height), (525, 251))
   assert_true(after.pixels == raster.pixels)
+}
+
+///|
+test "set_size keeps its public function type and uses the live DPR" {
+  let resize : (Chart, Double, Double) -> Unit raise ChartError = Chart::set_size
+  let chart = coordinate_test_chart(1)
+  chart.set_size_with_dpr(480, 240, 1.25)
+  resize(chart, 420.25, 200.5)
+  let raster = chart.draw()
+  assert_eq((raster.width, raster.height), (525, 251))
 }

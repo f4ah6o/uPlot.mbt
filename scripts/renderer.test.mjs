@@ -122,6 +122,54 @@ function checkDestroyed(renderer, config, canvas) {
   assert.equal(renderer.range(unread), null);
 }
 
+test('js: prepare discards a parse superseded inside UTF-8 decoding', async t => {
+  const outer = chartConfig({ width: 480, height: 240, dpr: 1 });
+  const nested = chartConfig({
+    width: 256, height: 160, dpr: 1.25,
+    operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
+  });
+  const decode = TextDecoder.prototype.decode;
+  for (const action of ['destroy', 'replace on same Canvas', 'replace on distinct Canvas']) {
+    await t.test(action, async t => {
+      const renderer = await loadRenderer('js', font);
+      const candidate = new Canvas();
+      const successor = action === 'replace on same Canvas' ? candidate : new Canvas();
+      let entered = false;
+      let acceptedLayout;
+      const hook = t.mock.method(TextDecoder.prototype, 'decode', function (...args) {
+        if (!entered) {
+          entered = true;
+          if (action === 'destroy') {
+            renderer.destroy();
+          } else {
+            renderer.prepare(nested, successor);
+            renderer.create();
+            renderer.apply(0);
+            acceptedLayout = renderer.layout();
+          }
+        }
+        return Reflect.apply(decode, this, args);
+      });
+      try { renderer.prepare(outer, candidate); } finally { hook.mock.restore(); }
+      assert.equal(entered, true);
+      if (candidate !== successor) {
+        assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+      }
+      if (action === 'destroy') {
+        checkDestroyed(renderer, outer, candidate);
+      } else {
+        assert.deepEqual(renderer.layout(), acceptedLayout);
+        assert.deepEqual(renderer.sampleAt(0), [11, [42]]);
+        renderer.create();
+        renderer.apply(0);
+        assert.deepEqual(renderer.layout(), acceptedLayout);
+        assert.deepEqual(renderer.sampleAt(0), [11, [42]]);
+        assert.deepEqual(successor.dimensions(), [320, 200, '256px', '160px']);
+      }
+    });
+  }
+});
+
 test('js: generated RGBA bytes and observable fallback writes', async () => {
   const api = await import('../_build/js/release/build/bridge/bridge.js');
   function bridgeInput(bytes) {
@@ -131,7 +179,7 @@ test('js: generated RGBA bytes and observable fallback writes', async () => {
   }
   const config = chartConfig({ width: 224, height: 144, dpr: 1 });
   const handle = api.new_renderer(bridgeInput(font));
-  api.prepare(handle, bridgeInput(Buffer.from(JSON.stringify(config))));
+  api.commit_prepared(handle, api.parse_case(bridgeInput(Buffer.from(JSON.stringify(config)))));
   api.create(handle);
   api.apply(handle, 0);
   const pixels = api.render(handle);
@@ -712,6 +760,34 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(canvas.dimensions(), baseline[1]);
   });
 
+  test(`${target}: boxed prepared DPR is canonical for resize and create`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const config = chartConfig({ width: 480, height: 240 });
+    for (const dpr of [new Number(1), runInNewContext('new Number(1)')]) {
+      const canvas = new Canvas();
+      renderer.prepare({ ...config, dpr }, canvas);
+      renderer.create();
+      assert.deepEqual(canvas.dimensions(), [480, 240, '480px', '240px']);
+      const allocations = canvas.allocations;
+      assert.equal(renderer.setSize(480, 240), false);
+      assert.equal(canvas.allocations, allocations);
+
+      assert.equal(renderer.setSize(416, 256), true);
+      assert.deepEqual(canvas.dimensions(), [416, 256, '416px', '256px']);
+      assert.equal(renderer.layout().plot.width, 416 - 104);
+      assert.equal(renderer.setSize(480, 240, dpr), false);
+      assert.equal(renderer.setSize(416, 256, 2), true);
+      assert.deepEqual(canvas.dimensions(), [832, 512, '416px', '256px']);
+
+      renderer.create();
+      assert.deepEqual(canvas.dimensions(), [480, 240, '480px', '240px']);
+      assert.equal(renderer.setSize(480, 240), false);
+      assert.equal(renderer.setSize(416, 256), true);
+      assert.deepEqual(canvas.dimensions(), [416, 256, '416px', '256px']);
+    }
+  });
+
   test(`${target}: an in-flight resize cannot overwrite a newer geometry`, async t => {
     mockBridgeFetch(t, target);
     const config = chartConfig({ width: 480, height: 240, dpr: 1 });
@@ -783,12 +859,58 @@ for (const target of ['js', 'wasm-gc']) {
       if (action === 'prepare' || action === 'setter prepare') {
         assert.deepEqual(successor.dimensions(), [720, 360, '480px', '240px'], action);
         if (action === 'prepare') renderer.create();
+        const allocations = successor.allocations;
+        assert.equal(renderer.setSize(480, 240, 1.5), false, action);
+        assert.equal(successor.allocations, allocations, action);
         assert.equal(renderer.setSize(500, 250), true, action);
         assert.deepEqual(successor.dimensions(), [750, 375, '500px', '250px'], action);
       }
       renderer.draw();
     }
   });
+
+  for (const outcome of ['throw', 'return']) {
+    test(`${target}: identical nested resize repairs a stale same-canvas width write after ${outcome}`, async t => {
+      mockBridgeFetch(t, target);
+      const config = chartConfig({ width: 480, height: 240, dpr: 1 });
+      const width = Object.getOwnPropertyDescriptor(Canvas.prototype, 'width');
+      const failure = new Error('stale width setter threw after writing');
+      const nestedSize = [420, 210, 1.25];
+      const nestedDimensions = [525, 263, '420px', '210px'];
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      Object.defineProperty(canvas, 'width', {
+        configurable: true, get: width.get,
+        set(value) {
+          delete canvas.width;
+          assert.equal(renderer.setSize(...nestedSize), true);
+          assert.deepEqual(canvas.dimensions(), nestedDimensions);
+          width.set.call(this, value);
+          if (outcome === 'throw') throw failure;
+        },
+      });
+
+      const resize = () => renderer.setSize(480, 240, 2);
+      if (outcome === 'throw') assert.throws(resize, error => error === failure);
+      else assert.equal(resize(), false);
+      assert.deepEqual(canvas.dimensions(), [960, 263, '420px', '210px']);
+      const committedLayout = renderer.layout();
+
+      assert.equal(renderer.setSize(...nestedSize), true);
+      assert.deepEqual(canvas.dimensions(), nestedDimensions);
+      assert.deepEqual(renderer.layout(), committedLayout);
+      renderer.draw();
+      assert.ok(canvas.pixels);
+      const pixels = canvas.pixels;
+      const allocations = canvas.allocations;
+      assert.equal(renderer.setSize(...nestedSize), false);
+      assert.equal(canvas.allocations, allocations);
+      assert.equal(canvas.pixels, pixels);
+    });
+  }
 
   test(`${target}: throwing borrowed width setter leaves a coherent committed DPR and image`, async t => {
     const { renderer, canvas } = await setup(t, target, { width: 480, height: 240, dpr: 1 });
@@ -1237,7 +1359,7 @@ for (const target of ['js', 'wasm-gc']) {
       return JSON.parse(new TextDecoder().decode(bytes));
     };
     assert.equal(view(0, 0, 0, 0, 0, 0), false);
-    api.prepare(handle, bridgeInput(Buffer.from(JSON.stringify(chartConfig()))));
+    api.commit_prepared(handle, api.parse_case(bridgeInput(Buffer.from(JSON.stringify(chartConfig())))));
     api.create(handle);
     api.apply(handle, 0);
     const auto = layout();

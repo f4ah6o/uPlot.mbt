@@ -1,6 +1,118 @@
 import assert from 'node:assert/strict';
 import { compareLayout, compareRange, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
 
+export async function checkPrepareReentry(browser, url, { xAxis, yAxis }) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async ({ xAxis, yAxis }) => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const check = (ok, message) => { if (!ok) throw new Error(message); };
+      const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+      const createCanvas = () => document.createElement('canvas');
+      const capture = canvas => [
+        canvas.width, canvas.height, canvas.style.width, canvas.style.height, canvas.toDataURL(),
+      ];
+      const outer = {
+        width: 480, height: 240, dpr: 1, xAxis, yAxis,
+        series: [{ color: '#005adc', width: 2 }],
+        operations: [{ kind: 'data', x: [0, 1], series: [[2, 3]] }],
+      };
+      const nested = {
+        ...outer, width: 256, height: 160, dpr: 1.25,
+        series: [{ color: '#a44900', width: 3 }],
+        operations: [{ kind: 'data', x: [11, 12], series: [[42, 43]] }],
+      };
+
+      for (const [target, codec, method] of [
+        ['js', TextDecoder.prototype, 'decode'],
+        ['wasm-gc', TextEncoder.prototype, 'encode'],
+      ]) {
+        const original = codec[method];
+        for (const [action, sameCanvas] of [
+          ['destroy', false],
+          ['prepare', true], ['prepare', false],
+          ['create', true], ['create', false],
+        ]) {
+          const label = `${target} ${method} / ${action} / ${sameCanvas ? 'same' : 'distinct'} Canvas`;
+          const renderer = await loadRenderer(target, font);
+          const candidate = createCanvas();
+          const successor = sameCanvas ? candidate : createCanvas();
+          const old = createCanvas();
+          renderer.prepare(outer, old);
+          renderer.create();
+          renderer.apply(0);
+          renderer.draw();
+          const oldFrame = capture(old);
+          const candidateFrame = capture(candidate);
+          const readChart = () => [renderer.layout(), renderer.sampleAt(0)];
+          const startChart = () => {
+            renderer.create();
+            renderer.apply(0);
+            renderer.draw();
+          };
+          let entered = false;
+          let acceptedCanvases;
+          let acceptedChart;
+          codec[method] = function (...args) {
+            if (!entered) {
+              entered = true;
+              if (action === 'destroy') {
+                renderer.destroy();
+              } else {
+                renderer.prepare(nested, successor);
+                if (action === 'create') startChart();
+              }
+              acceptedCanvases = [capture(candidate), capture(successor)];
+              acceptedChart = readChart();
+            }
+            return Reflect.apply(original, this, args);
+          };
+          try {
+            renderer.prepare(outer, candidate);
+          } finally {
+            codec[method] = original;
+          }
+
+          check(entered, `${label}: codec hook did not run`);
+          check(equal([capture(candidate), capture(successor)], acceptedCanvases),
+            `${label}: outer prepare changed Canvas state`);
+          check(equal(readChart(), acceptedChart), `${label}: outer prepare replaced the current chart`);
+          if (action === 'destroy') {
+            renderer.create();
+            check(equal(readChart(), [null, null]), `${label}: current chart restored after destroy`);
+          } else {
+            check(equal(acceptedChart[1], action === 'create' ? [11, [42]] : null),
+              `${label}: unexpected current raw data after nested action`);
+            if (action === 'prepare') {
+              check(acceptedChart[0] === null, `${label}: chart became current before create`);
+            }
+            startChart();
+            const recreated = readChart();
+            check(recreated[0] && equal(recreated[1], [11, [42]]),
+              `${label}: later create lost the nested prepared chart`);
+            check(equal(capture(successor).slice(0, 4), [320, 200, '256px', '160px']),
+              `${label}: later create lost the nested dimensions or DPR`);
+            if (action === 'create') {
+              check(equal(recreated, acceptedChart) && equal(capture(successor), acceptedCanvases[1]),
+                `${label}: later create changed the nested chart or frame`);
+            }
+          }
+          check(equal(capture(old), oldFrame), `${label}: changed the previously bound Canvas`);
+          if (!sameCanvas) {
+            check(equal(capture(candidate), candidateFrame), `${label}: changed the abandoned Canvas`);
+          }
+          renderer.destroy();
+        }
+      }
+    }, { xAxis, yAxis });
+    console.log('PASS prepare reentry: JS TextDecoder and WasmGC TextEncoder with real canvases');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkLiveDprOracle(browser, url) {
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   try {

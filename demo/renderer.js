@@ -9,8 +9,8 @@ export async function loadFont() {
 function allocateImage(context, width, height, dpr) {
   const w = width * dpr;
   const h = height * dpr;
-  const pixelsWide = Math.round(w);
-  const pixelsHigh = Math.round(h);
+  const pixelsWide = Math.floor(w + 0.5);
+  const pixelsHigh = Math.floor(h + 0.5);
   // Match the chart's backing store limits before attempting an allocation.
   if (!(w >= 1 && h >= 1 && w * h <= 16_777_216 && pixelsWide * pixelsHigh <= 16_777_216)) {
     throw new RangeError('Invalid canvas size.');
@@ -49,6 +49,7 @@ export async function loadRenderer(target, font) {
   let context;
   let config;
   let canvas;
+  let currentSize;
   let resized = false;
   return {
     prepare(nextConfig, nextCanvas) {
@@ -69,6 +70,7 @@ export async function loadRenderer(target, font) {
       canvas = nextCanvas;
       context = nextContext;
       image = nextImage;
+      currentSize = undefined;
       resized = false;
     },
     create() {
@@ -80,6 +82,7 @@ export async function loadRenderer(target, font) {
         image = nextImage;
         resized = false;
       }
+      currentSize = { width, height };
     },
     apply(index) {
       const op = config.operations[index];
@@ -92,7 +95,29 @@ export async function loadRenderer(target, font) {
       api.apply(renderer, index);
       sizeCanvas(canvas, width, height, nextImage);
       image = nextImage;
+      if (currentSize) currentSize = { width, height };
       resized = true;
+    },
+    setSize(width, height) {
+      // Match the constructor's fractional CSS sizes and pass Doubles to both backends.
+      if (!currentSize || !Number.isFinite(width) || !Number.isFinite(height) ||
+          width <= 0 || height <= 0 ||
+          (width === currentSize.width && height === currentSize.height)) return false;
+      let nextImage;
+      let nextSize;
+      try {
+        nextSize = { width, height };
+        nextImage = allocateImage(context, width, height, config.dpr);
+        if (!api.set_size(renderer, width, height)) return false;
+      } catch {
+        return false;
+      }
+      // Canvas dimension assignments clear pixels. Allocate and validate the layout first.
+      sizeCanvas(canvas, width, height, nextImage);
+      image = nextImage;
+      currentSize = nextSize;
+      resized = true;
+      return true;
     },
     setXRange(min, max) {
       if (!Number.isFinite(min) || !Number.isFinite(max)) return false;

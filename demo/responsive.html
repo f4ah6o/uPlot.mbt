@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Responsive uPlot.mbt chart</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 8px; font: 1rem system-ui, sans-serif; }
+  main { max-width: 720px; margin: 24px auto; }
+  h1 { font-size: 1.5rem; }
+  #host { position: relative; height: 240px; overflow: hidden; }
+  canvas { position: absolute; display: block; }
+  button { margin-top: 12px; min-height: 44px; padding: 0 12px; }
+</style>
+<main>
+  <h1>Responsive chart</h1>
+  <div id="host">
+    <canvas id="chart" role="img" aria-label="Example measurements"></canvas>
+  </div>
+  <button id="disconnect" type="button" disabled>Stop resizing</button>
+</main>
+<script type="module">
+  import { loadFont, loadRenderer } from './renderer.js';
+
+  const host = document.querySelector('#host');
+  const button = document.querySelector('#disconnect');
+  const renderer = await loadRenderer('js', await loadFont());
+  const axis = { title: '', size: 32, titleSize: 0, spacing: 50, fontSize: 12 };
+  renderer.prepare({
+    width: 280, height: 240, dpr: devicePixelRatio,
+    xAxis: axis, yAxis: axis,
+    series: [{ color: '#005adc', width: 2 }],
+    operations: [{ kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 3, 2, 5, 4]] }],
+  }, document.querySelector('#chart'));
+  renderer.create();
+  renderer.apply(0);
+  renderer.draw();
+
+  const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+    if (width > 0 && height > 0 && renderer.setSize(width, height)) renderer.draw();
+  });
+  observer.observe(host);
+  button.disabled = false;
+  button.addEventListener('click', () => {
+    observer.disconnect();
+    button.textContent = 'Resizing stopped';
+    button.disabled = true;
+  }, { once: true });
+</script>
+</html>

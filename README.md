@@ -19,7 +19,14 @@ moon run scripts/uplot.mbtx -- verify
 | `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。2 系列の値の確認、データ更新、X 表示範囲の指定とリセット、描画ターゲットの切り替えができます。 |
 | `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、静的バンドルの移設、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
 | `moon run scripts/uplot.mbtx -- record` | 固定 upstream を実行し、`fixtures/expected.json` とマニフェストの収録情報を更新します。 |
-| `moon run scripts/uplot.mbtx -- bench` | 1,000 点で生成・データ更新・表示範囲更新を計測します。DPR 1・2、ウォームアップ 5 回、測定 30 回です。Canvas の 1 画素を読み出せるまでを対象に、中央値と p95 をミリ秒で出力します。 |
+| `moon run scripts/uplot.mbtx -- bench` | JS・WasmGC と固定版 uPlot の公開 API で、1,000・10,000 点のデータ更新と X 表示範囲の更新を計測します。DPR 1・2 で各処理をウォームアップ 5 回、測定 30 回実行し、環境情報、中央値、p95 を JSON Lines で出力します。 |
+
+ベンチは 640×360 CSS px のチャートで、全域表示になる 2 組のデータと、同じデータ上の同じ幅を持つ 2 つの X 範囲を、別々の処理として交互に切り替えます。
+各処理について、同期処理が戻るまでの `apiCall` と、Canvas の画素を読み出せるまでの `frameReady` を記録します。
+JS・WasmGC の `apiCall` は公開 setter の検証・レイアウト再計算と、データ更新時のコピー・JSON・UTF-8・ブリッジ転送を含みます。描画はその後に `draw()` で 1 回行います。
+固定 upstream の `apiCall` は `setData(next, true)` または `setScale('x', range)` を `batch()` 内で呼ぶ時間で、同期描画 1 回も含みます。API 部分だけの数字としては直接比較できません。
+`frameReady` は処理開始から描画後に同じ CSS 座標で Canvas の 1×1 画素を 1 回読み出すまでの合計です。
+入力配列の生成、フォントの読み込み、レンダラー生成、サンプル値・軸範囲・表示点・描画の変化の検証は計測区間外です。値は同じハーネスと実行環境での計測結果であり、アプリの絶対的な描画性能や画面への表示完了時間を表すものではありません。
 
 ## ブラウザ向け静的バンドル
 

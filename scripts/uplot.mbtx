@@ -55,6 +55,7 @@ async fn main {
   }
   if command == "verify" {
     run("node", ["scripts/renderer.test.mjs"])
+    run("node", ["--test", "scripts/bench.test.mjs"])
   }
   run("node", ["scripts/uplot.mjs", command])
 }

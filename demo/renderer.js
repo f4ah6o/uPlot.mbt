@@ -1,4 +1,5 @@
 export const fontUrl = new URL('./assets/Cousine-Regular.ttf', import.meta.url).href;
+const MAX_CANVAS_AXIS_PIXELS = 32_768;
 
 export async function loadFont() {
   const response = await fetch(fontUrl);
@@ -14,6 +15,10 @@ function allocateImage(context, width, height, dpr) {
   // Match the chart's backing store limits before attempting an allocation.
   if (!(w >= 1 && h >= 1 && w * h <= 16_777_216 && pixelsWide * pixelsHigh <= 16_777_216)) {
     throw new RangeError('Invalid canvas size.');
+  }
+  // ImageData can allocate dimensions that the Canvas backing store cannot draw.
+  if (pixelsWide > MAX_CANVAS_AXIS_PIXELS || pixelsHigh > MAX_CANVAS_AXIS_PIXELS) {
+    throw new RangeError(`Canvas backing width and height must each be at most ${MAX_CANVAS_AXIS_PIXELS} pixels.`);
   }
   return context.createImageData(pixelsWide, pixelsHigh);
 }

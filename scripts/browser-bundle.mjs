@@ -189,6 +189,18 @@ async function checkEmbedResize(page, dpr) {
     }
 
     check(devicePixelRatio === dpr, 'unexpected browser DPR');
+    // Exercise the actual Canvas backing store at each inclusive axis limit.
+    for (const [width, height] of [[32_768, 50], [50, 32_768]]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const pixel = context.createImageData(1, 1);
+      pixel.data.set([23, 45, 67, 255]);
+      context.putImageData(pixel, width - 1, height - 1);
+      check(equal(Array.from(context.getImageData(width - 1, height - 1, 1, 1).data), [23, 45, 67, 255]) &&
+        canvas.toDataURL() !== 'data:,', `Canvas backing is unusable at ${width} × ${height}`);
+    }
     for (const [target, peer] of [targets, targets.toReversed()]) {
       const renderer = window.charts[target];
       const canvas = document.getElementById(target);
@@ -259,6 +271,21 @@ async function checkEmbedResize(page, dpr) {
         check(equal(capture(target), drawn) && equal(capture(peer), untouched),
           `${target}: redraw after rejection changed pixels or peer`);
       }
+      const drawn = capture(target);
+      const beforeAllocations = allocations;
+      const beforeDraws = draws;
+      const long = (dpr === 1 ? 65_536 : 32_768.5) / dpr;
+      // The chart is now 211 × 151 CSS px. Either long side fits the core's
+      // axes and area budget, including after rounding at DPR 2.
+      for (const [axis, width, height] of [['width', long, 151], ['height', 211, long]]) {
+        check(renderer.setSize(width, height) === false, `${target}: accepted oversized backing ${axis}`);
+        check(allocations === beforeAllocations && draws === beforeDraws &&
+          equal(capture(target), drawn) && equal(renderer.sampleAt(0), row),
+          `${target}: rejected backing ${axis} changed state, canvas, or allocations`);
+      }
+      renderer.draw();
+      check(equal(capture(target), drawn) && equal(capture(peer), untouched),
+        `${target}: redraw after backing limit rejection changed pixels or peer`);
       context.createImageData = createImageData;
       context.putImageData = putImageData;
     }

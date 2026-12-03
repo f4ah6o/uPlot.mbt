@@ -50,7 +50,7 @@ class Canvas {
   dimensions() { return [this.width, this.height, this.style.width, this.style.height]; }
 }
 
-async function setup(t, target) {
+async function setup(t, target, overrides = {}) {
   if (target === 'wasm-gc') {
     t.mock.method(globalThis, 'fetch', async url => {
       assert.equal(url.href, asset('/demo/assets/bridge.wasm').href);
@@ -64,6 +64,7 @@ async function setup(t, target) {
   const config = structuredClone({
     width, height, xAxis, yAxis, dpr: 1.25, series: cases[0].series,
     operations: [cases[0].operations[0], resize, { ...resize, width: 100 }],
+    ...overrides,
   });
   renderer.prepare(config, canvas);
   renderer.create();
@@ -166,6 +167,56 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.draw();
     assert.deepEqual(canvas.pixels, pixels);
   });
+
+  for (const dpr of [1, 1.25]) {
+    test(`${target}: Canvas backing limits preserve the drawn chart at DPR ${dpr}`, async t => {
+      const axis = { title: '', size: 0, titleSize: 0, spacing: 50, fontSize: 12 };
+      const short = 50 / dpr;
+      // At fractional DPR, the scaled side is only half a pixel over the
+      // limit. The at-limit case below scales above it but rounds down.
+      const long = (dpr === 1 ? 65_536 : 32_768.5) / dpr;
+      const oversized = [{ width: long, height: short }, { width: short, height: long }];
+      const { renderer, canvas, config } = await setup(t, target, {
+        dpr, xAxis: axis, yAxis: axis,
+        operations: [cases[0].operations[0], ...oversized.map(size => ({ kind: 'resize', ...size }))],
+      });
+      const layout = renderer.layout();
+      const row = renderer.sampleAt(0);
+      const dimensions = canvas.dimensions();
+      const pixels = canvas.pixels;
+      const allocations = canvas.allocations;
+      assert.ok(pixels[3] === 255 && pixels.some((value, i) => i % 4 === 0 && value < 255));
+
+      for (const [index, size] of oversized.entries()) {
+        const rejections = [
+          () => assert.equal(renderer.setSize(size.width, size.height), false),
+          () => assert.throws(() => renderer.apply(index + 1), RangeError),
+          () => assert.throws(() => renderer.prepare({ ...config, ...size }, canvas), RangeError),
+        ];
+        for (const reject of rejections) {
+          reject();
+          assert.equal(canvas.allocations, allocations);
+          assert.deepEqual(canvas.dimensions(), dimensions);
+          assert.deepEqual(renderer.layout(), layout);
+          assert.deepEqual(renderer.sampleAt(0), row);
+          assert.equal(canvas.pixels, pixels);
+        }
+      }
+      renderer.draw();
+      assert.deepEqual(canvas.pixels, pixels);
+
+      const limit = (32_768 + (dpr === 1 ? 0 : 0.25)) / dpr;
+      assert.equal(renderer.setSize(limit, short), true);
+      assert.deepEqual(canvas.dimensions(), [32_768, 50, `${limit}px`, `${short}px`]);
+      assert.equal(renderer.setSize(short, limit), true);
+      assert.deepEqual(canvas.dimensions(), [50, 32_768, `${short}px`, `${limit}px`]);
+      renderer.create();
+      renderer.apply(0);
+      renderer.draw();
+      assert.deepEqual(canvas.dimensions(), dimensions);
+      assert.deepEqual(canvas.pixels, pixels);
+    });
+  }
 
   test(`${target}: sampleAt reads owned raw rows from the current chart`, async t => {
     const { renderer, canvas, config } = await setup(t, target);

@@ -161,29 +161,83 @@ fn paint_text_outline(
 }
 
 ///|
+fn Chart::paint_sample_dot(
+  self : Chart,
+  ctx : @canvas.Context,
+  series_index : Int32,
+  center_x : Double,
+  center_y : Double,
+) -> Unit {
+  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
+  let radius = max_num(1.5, 3.0 * self.dpr)
+  let point = @canvas.Path2D::new()
+  point.arc(center_x, center_y, radius, 0, 2.0 * @math.PI)
+  ctx.set_fill_style(self.series[series_index].color)
+  ctx.fill_path(point)
+}
+
+///|
 fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
   let { plot, x_range, y_range, .. } = self.current
   let x = self.x[0]
   guard x >= x_range.min && x <= x_range.max else { return }
   let center_x = x_position(plot, x_range, x)
-  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
-  let radius = max_num(1.5, 3.0 * self.dpr)
   for index, samples in self.values {
     if self.series_visible[index] &&
       samples[0] is Value(y) &&
       y >= y_range.min &&
       y <= y_range.max {
-      let point = @canvas.Path2D::new()
-      point.arc(
-        center_x,
-        y_position(plot, y_range, y),
-        radius,
-        0,
-        2.0 * @math.PI,
-      )
-      ctx.set_fill_style(self.series[index].color)
-      ctx.fill_path(point)
+      self.paint_sample_dot(ctx, index, center_x, y_position(plot, y_range, y))
     }
+  }
+}
+
+///|
+fn Chart::draw_isolated_points(
+  self : Chart,
+  ctx : @canvas.Context,
+  series_index : Int32,
+) -> Unit {
+  let { plot, x_range, y_range, .. } = self.current
+  let samples = self.values[series_index]
+  fn paint(index : Int32) {
+    let x = self.x[index]
+    if samples[index] is Value(y) &&
+      x >= x_range.min &&
+      x <= x_range.max &&
+      y >= y_range.min &&
+      y <= y_range.max {
+      self.paint_sample_dot(
+        ctx,
+        series_index,
+        x_position(plot, x_range, x),
+        y_position(plot, y_range, y),
+      )
+    }
+  }
+  // Count values in the full series before applying either range. The data
+  // validator guarantees finite Values, and only explicit Null ends a run.
+  let mut value_count = 0
+  let mut last_value = 0
+  let mut saw_null = false
+  for index, sample in samples {
+    match sample {
+      Value(_) => {
+        value_count += 1
+        last_value = index
+      }
+      Undefined => ()
+      Null => {
+        if value_count == 1 {
+          paint(last_value)
+        }
+        value_count = 0
+        saw_null = true
+      }
+    }
+  }
+  if saw_null && value_count == 1 {
+    paint(last_value)
   }
 }
 
@@ -284,6 +338,13 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       }
       let style = self.series[series_index]
       stroke(ctx, path, style.color, style.width * dpr)
+      if self.x.length() >= 2 &&
+        !self.show_isolated_points.is_empty() &&
+        self.show_isolated_points[series_index] &&
+        self.series_visible[series_index] &&
+        (self.span_gaps.is_empty() || !self.span_gaps[series_index]) {
+        self.draw_isolated_points(ctx, series_index)
+      }
     }
   }
   ctx.restore()

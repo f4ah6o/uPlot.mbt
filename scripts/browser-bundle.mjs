@@ -697,6 +697,37 @@ async function checkResponsive(page) {
   assert.equal((await counts()).draws, disconnected.draws + 6);
 }
 
+async function checkEmbedIsolatedPoints(page) {
+  await page.waitForFunction(() => window.charts);
+  await page.evaluate(async () => {
+    const { loadFont, loadRenderer } = await import(new URL('../renderer.js', location.href).href);
+    const font = await loadFont();
+    const axis = { title: '', size: 28, titleSize: 0, spacing: 50, fontSize: 12 };
+    for (const target of ['js', 'wasm-gc']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      for (const showIsolatedPoints of [false, true]) {
+        renderer.prepare({
+          width: 320, height: 200, dpr: devicePixelRatio, xAxis: axis, yAxis: axis,
+          series: [{ color: '#ff0000', width: 2, showIsolatedPoints }],
+          operations: [
+            { kind: 'data', x: [0, 1], series: [[0, null]] },
+            { kind: 'view', x: [-1, 2], y: [-1, 1] },
+          ],
+        }, canvas);
+        renderer.create();
+        renderer.apply(0);
+        renderer.apply(1);
+        renderer.draw();
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        const marker = data.some((value, i) => i % 4 === 0 && value > data[i + 2]);
+        if (marker !== showIsolatedPoints) throw new Error(`${target}: static bundle isolated marker`);
+      }
+      renderer.destroy();
+    }
+  });
+}
+
 export async function checkStaticBundle(browser, checkIntegrity) {
   const fixture = await readFile(new URL('./browser-embed.html', import.meta.url), 'utf8');
   await mkdir('test-results', { recursive: true });
@@ -723,6 +754,8 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         demo.slice(1), checkDemo);
       await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
         checkEmbedPlotBox, { fixture, dpr: 1.25 });
+      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+        checkEmbedIsolatedPoints, { fixture });
       for (const dpr of [1, 2, 1.25]) {
         await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });

@@ -824,6 +824,30 @@ for (const target of ['js', 'wasm-gc']) {
     assert.equal(renderer.nearestXSample(0), null);
   });
 
+  test(`${target}: prepare requires a boolean showIsolatedPoints when present`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const candidate = new Canvas();
+    const dimensions = candidate.dimensions();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    for (const value of [null, undefined, 0, 1, 'true', [], {}, new Boolean(true)]) {
+      const series = config.series.map(style => ({ ...style, showIsolatedPoints: value }));
+      assert.throws(() => renderer.prepare({ ...config, series }, candidate), TypeError);
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(candidate.dimensions(), dimensions);
+      assert.deepEqual(renderer.layout(), before);
+      assert.equal(canvas.pixels, pixels);
+    }
+    for (const showIsolatedPoints of [false, true]) {
+      const series = config.series.map(style => ({ ...style, showIsolatedPoints }));
+      renderer.prepare({ ...config, series }, candidate);
+      renderer.create();
+      renderer.apply(0);
+      assert.deepEqual(renderer.layout(), before);
+    }
+    renderer.destroy();
+  });
+
   test(`${target}: renderer owns the prepared configuration`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     config.operations[1].width = 300;

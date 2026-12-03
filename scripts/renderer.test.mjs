@@ -5,9 +5,13 @@ import { after, test } from 'node:test';
 import { loadRenderer } from '../demo/renderer.js';
 
 const asset = path => new URL('..' + path, import.meta.url);
+const rendererUrl = asset('/demo/renderer.js').href;
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    return nextResolve(specifier.startsWith('/_build/') ? asset(specifier).href : specifier, context);
+    if (context.parentURL === rendererUrl && specifier === './assets/bridge.js') {
+      return nextResolve(asset('/_build/js/release/build/bridge/bridge.js').href, context);
+    }
+    return nextResolve(specifier, context);
   },
 });
 after(() => hooks.deregister());
@@ -46,9 +50,12 @@ class Canvas {
 
 async function setup(t, target) {
   if (target === 'wasm-gc') {
-    t.mock.method(globalThis, 'fetch', async path => new Response(readFileSync(asset(path)), {
-      headers: { 'Content-Type': 'application/wasm' },
-    }));
+    t.mock.method(globalThis, 'fetch', async url => {
+      assert.equal(url.href, asset('/demo/assets/bridge.wasm').href);
+      return new Response(readFileSync(asset('/_build/wasm-gc/release/build/bridge/bridge.wasm')), {
+        headers: { 'Content-Type': 'application/wasm' },
+      });
+    });
   }
   const renderer = await loadRenderer(target, font);
   const canvas = new Canvas();

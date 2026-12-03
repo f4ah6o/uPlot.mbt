@@ -17,9 +17,46 @@ moon run scripts/uplot.mbtx -- verify
 | コマンド | 操作 |
 | --- | --- |
 | `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。2 系列の値の確認、データ更新、X 表示範囲の指定とリセット、描画ターゲットの切り替えができます。 |
-| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
+| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、静的バンドルの移設、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
 | `moon run scripts/uplot.mbtx -- record` | 固定 upstream を実行し、`fixtures/expected.json` とマニフェストの収録情報を更新します。 |
 | `moon run scripts/uplot.mbtx -- bench` | 1,000 点で生成・データ更新・表示範囲更新を計測します。DPR 1・2、ウォームアップ 5 回、測定 30 回です。Canvas の 1 画素を読み出せるまでを対象に、中央値と p95 をミリ秒で出力します。 |
+
+## ブラウザ向け静的バンドル
+
+MoonBit と Node.js を使い、リポジトリ直下で実行します。初回は MoonBit の依存関係を `moon update` で準備してください。
+
+```sh
+moon run scripts/uplot.mbtx -- build-browser
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
+```
+
+`http://127.0.0.1:8000/` でデモを開けます。ビルドは `dist/browser/` を作り直します。
+別の場所で使うには、ディレクトリ内の構成を保って任意の URL プレフィックスに配置します。
+例えば `/examples/a/charts/` に配置すると、デモは `/examples/a/charts/index.html` で開けます。
+サーバーでは `.js` を `text/javascript`、`.css` を `text/css`、`.wasm` を `application/wasm` で配信してください。WasmGC を選ぶには対応ブラウザが必要です。
+ビルド済みファイルは静的ホストだけで動き、`licenses/` に Cousine の SIL Open Font License などの配布時の通知を同梱しています。
+
+例えば `/examples/a/view.html` から同じレンダラーを使えます。
+
+```html
+<canvas id="chart" aria-label="Measurements"></canvas>
+<script type="module">
+  import { loadFont, loadRenderer } from './charts/renderer.js';
+
+  const renderer = await loadRenderer('wasm-gc', await loadFont()); // or 'js'
+  const axis = { size: 36, titleSize: 0, spacing: 50, fontSize: 12 };
+  renderer.prepare({
+    width: 480, height: 240, dpr: 1,
+    xAxis: { ...axis, title: '' },
+    yAxis: { ...axis, title: '' },
+    series: [{ color: '#005adc', width: 2 }],
+    operations: [{ kind: 'data', x: [0, 1, 2], series: [[1, 3, 2]] }],
+  }, document.querySelector('#chart'));
+  renderer.create();
+  renderer.apply(0);
+  renderer.draw();
+</script>
+```
 
 ## MoonBit API
 

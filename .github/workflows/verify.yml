@@ -1,0 +1,69 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install MoonBit
+        run: |
+          version=1.0.0-rc1%2B3c0520448
+          distribution=https://cli.moonbitlang.com
+          export MOON_HOME="$RUNNER_TEMP/moonbit"
+          mkdir -p "$MOON_HOME"
+          cd "$MOON_HOME"
+          curl --fail --silent --show-error --location --retry 3 \
+            "$distribution/binaries/$version/moonbit-linux-x86_64.tar.gz" -o tools.tgz
+          curl --fail --silent --show-error --location --retry 3 \
+            "$distribution/cores/core-$version.tar.gz" -o core.tgz
+          sha256sum --check <<'SUMS'
+          113527a9037fe12e463e6ac1e7698116bf703730243096328e4ac7e2774307c0  tools.tgz
+          a3f7d82f1195e28ad9aad7b9b8b4cbca490cbf8146b306a376ea3beba4173751  core.tgz
+          SUMS
+          tar -xzf tools.tgz
+          tar -xzf core.tgz -C lib
+          chmod +x bin/* bin/internal/tcc
+          export PATH="$MOON_HOME/bin:$PATH"
+          moon -C lib/core bundle --warn-list -a --all
+          moon version
+          moonc -v
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
+          echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
+
+      - name: Install Node.js
+        run: |
+          cd "$RUNNER_TEMP"
+          distribution=node-v26.14.0-linux-x64
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://nodejs.org/dist/v26.14.0/$distribution.tar.xz" -o "$distribution.tar.xz"
+          # SHA-256 from the Node.js v26.14.0 release announcement.
+          echo "9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1  $distribution.tar.xz" | sha256sum --check
+          tar -xJf "$distribution.tar.xz"
+          echo "$RUNNER_TEMP/$distribution/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: |
+          moon update
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+          ./node_modules/.bin/playwright --version
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run exhaustive verification
+        run: moon run scripts/uplot.mbtx -- verify

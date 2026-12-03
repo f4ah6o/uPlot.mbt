@@ -4,9 +4,11 @@ MoonBit の直線・階段線チャートです。共通の描画コードが RG
 
 ## 実行
 
-MoonBit 0.1.20261126 と Node.js 26 で確認しています。リポジトリ直下で実行します。
+GitHub Actions の [Verify](.github/workflows/verify.yml) は、プルリクエストと `main` への push で、Ubuntu 24.04 x64、MoonBit 0.1.20261126、Node.js 26.14.0 を使って実行します。
+ローカルではリポジトリ直下で実行します。
 
 ```sh
+moon update
 npm ci
 npx playwright install chromium
 moon run scripts/uplot.mbtx -- verify

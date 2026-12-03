@@ -10,7 +10,7 @@ import {
 import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
-import { checkSampleControls } from './demo-samples.mjs';
+import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkNearestX, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -179,7 +179,8 @@ async function demoCheck(browser, url) {
       assert.equal(await sample.innerText(), prompt);
       await point(227, 'X 1 · Value 3');
       assert.notEqual(await image(), initial);
-      await page.getByRole('button', { name: 'Zoom in' }).evaluate(button => button.click());
+      await fillXRange(page, 0.5, 3.5);
+      await page.getByRole('button', { name: 'Apply X range' }).click();
       assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0.5 to 3.5/);
       const zoomed = await image();
@@ -189,7 +190,7 @@ async function demoCheck(browser, url) {
       assert.equal(await sample.innerText(), prompt);
       assert.equal(await image(), zoomed);
       await point(102, 'X 1 · Value 3');
-      await page.getByRole('button', { name: 'Reset zoom' }).evaluate(button => button.click());
+      await page.getByRole('button', { name: 'Reset X range' }).click();
       assert.equal(await sample.innerText(), prompt);
       assert.match(await status.innerText(), /X 0 to 4/);
       assert.notEqual(await image(), zoomed);

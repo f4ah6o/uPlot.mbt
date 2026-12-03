@@ -48,6 +48,33 @@ pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
 }
 
 ///|
+fn Renderer::set_x_view(self : Renderer, domain : @uplot.Domain) -> Bool {
+  guard self.current is Some(chart) else { return false }
+  try {
+    chart.set_view(domain, @uplot.Auto)
+    true
+  } catch {
+    _ => false
+  }
+}
+
+///|
+#export_name("set_x_range")
+pub fn Renderer::set_x_range(
+  self : Renderer,
+  min : Double,
+  max : Double,
+) -> Bool {
+  self.set_x_view(@uplot.Explicit({ min, max, }))
+}
+
+///|
+#export_name("reset_x_range")
+pub fn Renderer::reset_x_range(self : Renderer) -> Bool {
+  self.set_x_view(@uplot.Auto)
+}
+
+///|
 #export_name("render")
 pub fn Renderer::render(self : Renderer) -> FixedArray[Byte] {
   self.current.unwrap().draw().pixels

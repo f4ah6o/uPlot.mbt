@@ -71,6 +71,41 @@ function checkResize(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: runtime X is atomic and requires an explicit draw`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const auto = renderer.layout();
+    const originalPixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const { x } = config.operations[0];
+    const min = x[0] + 0.375;
+    const max = x.at(-1) - 0.25;
+    assert.equal(renderer.setXRange(min, max), true);
+    const explicit = renderer.layout();
+    assert.deepEqual(explicit.x_range, { min, max });
+    assert.equal(canvas.pixels, originalPixels);
+    renderer.draw();
+    const drawn = canvas.pixels;
+    assert.notDeepEqual(drawn, originalPixels);
+    const nearest = renderer.nearestXSample(0);
+    assert.ok(nearest[1] >= min && nearest[1] <= max);
+
+    for (const [badMin, badMax] of [
+      ['', max], [undefined, max], [NaN, max], [min, Infinity], [-Infinity, max],
+      [min, min], [max, min], [-Number.MAX_VALUE, Number.MAX_VALUE],
+    ]) {
+      assert.equal(renderer.setXRange(badMin, badMax), false);
+      assert.deepEqual(renderer.layout(), explicit);
+      assert.deepEqual(renderer.nearestXSample(0), nearest);
+      assert.deepEqual(canvas.dimensions(), dimensions);
+      assert.equal(canvas.pixels, drawn);
+    }
+    assert.equal(renderer.resetXRange(), true);
+    assert.deepEqual(renderer.layout(), auto);
+    assert.equal(canvas.pixels, drawn);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, originalPixels);
+  });
+
   test(`${target}: nearest X follows the chart without drawing or changing its canvas`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const x = config.operations[0].x;

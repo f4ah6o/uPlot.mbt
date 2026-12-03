@@ -2,8 +2,16 @@
   "viewport": { "width": 800, "height": 600 },
   "steps": [
     {
-      "do": { "action": "click", "selector": "#view" },
-      "expect": [{ "assert": "text", "selector": "#view", "contains": "Reset zoom" }]
+      "do": { "action": "fill", "selector": "#x-min", "value": "0.5" },
+      "expect": []
+    },
+    {
+      "do": { "action": "fill", "selector": "#x-max", "value": "3.5" },
+      "expect": []
+    },
+    {
+      "do": { "action": "click", "selector": "#apply-x" },
+      "expect": [{ "assert": "text", "selector": "#chart-status", "contains": "X 0.5 to 3.5" }]
     },
     {
       "do": { "action": "click", "selector": "#next-sample" },
@@ -18,8 +26,8 @@
       "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
     },
     {
-      "do": { "action": "click", "selector": "#view" },
-      "expect": [{ "assert": "text", "selector": "#view", "contains": "Zoom in" }]
+      "do": { "action": "click", "selector": "#reset-x" },
+      "expect": [{ "assert": "text", "selector": "#chart-status", "contains": "X 0 to 4" }]
     },
     {
       "do": { "action": "click", "selector": "#next-sample" },

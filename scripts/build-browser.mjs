@@ -9,6 +9,7 @@ const files = [
   ['demo/index.html', 'index.html'],
   ['demo/demo.css', 'demo.css'],
   ['demo/app.js', 'app.js'],
+  ['demo/responsive.html', 'responsive.html'],
   ['demo/renderer.js', 'renderer.js'],
   ['_build/js/release/build/bridge/bridge.js', 'assets/bridge.js'],
   ['_build/wasm-gc/release/build/bridge/bridge.wasm', 'assets/bridge.wasm'],

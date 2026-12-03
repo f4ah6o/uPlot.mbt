@@ -27,8 +27,10 @@ class Canvas {
   style = {};
   pixels;
   failAllocation = false;
+  allocations = 0;
   context = {
     createImageData: (width, height) => {
+      this.allocations++;
       if (this.failAllocation) throw allocationError;
       return { width, height, data: new Uint8ClampedArray(width * height * 4) };
     },
@@ -48,7 +50,7 @@ class Canvas {
   dimensions() { return [this.width, this.height, this.style.width, this.style.height]; }
 }
 
-async function setup(t, target) {
+async function setup(t, target, overrides = {}) {
   if (target === 'wasm-gc') {
     t.mock.method(globalThis, 'fetch', async url => {
       assert.equal(url.href, asset('/demo/assets/bridge.wasm').href);
@@ -62,6 +64,7 @@ async function setup(t, target) {
   const config = structuredClone({
     width, height, xAxis, yAxis, dpr: 1.25, series: cases[0].series,
     operations: [cases[0].operations[0], resize, { ...resize, width: 100 }],
+    ...overrides,
   });
   renderer.prepare(config, canvas);
   renderer.create();
@@ -78,6 +81,143 @@ function checkResize(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: public size commits only after allocation and core validation`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const { x } = config.operations[0];
+    const min = x[0] + 0.375;
+    const max = x.at(-1) - 0.25;
+    assert.equal(renderer.setXRange(min, max), true);
+    renderer.draw();
+    const layout = renderer.layout();
+    const dimensions = canvas.dimensions();
+    const pixels = canvas.pixels;
+    const allocations = canvas.allocations;
+    function unchanged() {
+      assert.deepEqual(renderer.layout(), layout);
+      assert.deepEqual(canvas.dimensions(), dimensions);
+      assert.equal(canvas.pixels, pixels);
+    }
+
+    assert.equal(renderer.setSize(width, height), false);
+    for (const invalid of [0, -1, NaN, Infinity, '416', null, 416n, 2 ** 32 + 416]) {
+      assert.equal(renderer.setSize(invalid, height), false);
+      assert.equal(renderer.setSize(width, invalid), false);
+    }
+    assert.equal(canvas.allocations, allocations);
+    unchanged();
+
+    canvas.failAllocation = true;
+    assert.equal(renderer.setSize(416, 256), false);
+    assert.equal(canvas.allocations, allocations + 1);
+    unchanged();
+    canvas.failAllocation = false;
+    // These dimensions fit ImageData but cannot fit the configured axes.
+    assert.equal(renderer.setSize(100, 256), false);
+    assert.equal(canvas.allocations, allocations + 2);
+    unchanged();
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+
+    const row = renderer.sampleAt(0);
+    assert.equal(renderer.setSize(416.25, 256.5), true);
+    assert.deepEqual(canvas.dimensions(), [520, 321, '416.25px', '256.5px']);
+    assert.equal(canvas.pixels, undefined);
+    assert.deepEqual(renderer.layout().x_range, { min, max });
+    assert.deepEqual(renderer.sampleAt(0), row);
+    // CSS dimensions still change when their backing dimensions round to the same pixels.
+    assert.equal(renderer.setSize(416.375, 256.5), true);
+    assert.deepEqual(canvas.dimensions(), [520, 321, '416.375px', '256.5px']);
+    renderer.draw();
+    assert.ok(canvas.pixels.some(value => value !== 255));
+
+    // Scripted resize also updates the current size, and create restores preparation.
+    checkResize(renderer, canvas);
+    assert.equal(renderer.setSize(416, 256), false);
+    renderer.create();
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(renderer.sampleAt(0), null);
+    assert.equal(renderer.setSize(width, height), false);
+    assert.equal(renderer.setSize(416, 256), true);
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.setSize(416, 256), false);
+    renderer.create();
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(renderer.setSize(width, height), false);
+  });
+
+  test(`${target}: public size rejects a valid backing size with excessive tick density`, async t => {
+    const { renderer, canvas } = await setup(t, target);
+    const axis = { title: '', size: 0, titleSize: 0, spacing: 50, fontSize: 12 };
+    renderer.prepare({
+      width: 1024, height: 2000, dpr: 0.001, yAutoRange: 'tickAware',
+      xAxis: axis, yAxis: axis, series: [{ color: '#005adc', width: 2 }],
+      operations: [{ kind: 'data', x: [0, 1], series: [[0, 2]] }],
+    }, canvas);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    const layout = renderer.layout();
+    const pixels = canvas.pixels;
+    const allocations = canvas.allocations;
+    assert.equal(renderer.setSize(1024, 10_000_100), false);
+    assert.equal(canvas.allocations, allocations + 1);
+    assert.deepEqual(canvas.dimensions(), [1, 2, '1024px', '2000px']);
+    assert.deepEqual(renderer.layout(), layout);
+    assert.equal(canvas.pixels, pixels);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+  });
+
+  for (const dpr of [1, 1.25]) {
+    test(`${target}: Canvas backing limits preserve the drawn chart at DPR ${dpr}`, async t => {
+      const axis = { title: '', size: 0, titleSize: 0, spacing: 50, fontSize: 12 };
+      const short = 50 / dpr;
+      // At fractional DPR, the scaled side is only half a pixel over the
+      // limit. The at-limit case below scales above it but rounds down.
+      const long = (dpr === 1 ? 65_536 : 32_768.5) / dpr;
+      const oversized = [{ width: long, height: short }, { width: short, height: long }];
+      const { renderer, canvas, config } = await setup(t, target, {
+        dpr, xAxis: axis, yAxis: axis,
+        operations: [cases[0].operations[0], ...oversized.map(size => ({ kind: 'resize', ...size }))],
+      });
+      const layout = renderer.layout();
+      const row = renderer.sampleAt(0);
+      const dimensions = canvas.dimensions();
+      const pixels = canvas.pixels;
+      const allocations = canvas.allocations;
+      assert.ok(pixels[3] === 255 && pixels.some((value, i) => i % 4 === 0 && value < 255));
+
+      for (const [index, size] of oversized.entries()) {
+        const rejections = [
+          () => assert.equal(renderer.setSize(size.width, size.height), false),
+          () => assert.throws(() => renderer.apply(index + 1), RangeError),
+          () => assert.throws(() => renderer.prepare({ ...config, ...size }, canvas), RangeError),
+        ];
+        for (const reject of rejections) {
+          reject();
+          assert.equal(canvas.allocations, allocations);
+          assert.deepEqual(canvas.dimensions(), dimensions);
+          assert.deepEqual(renderer.layout(), layout);
+          assert.deepEqual(renderer.sampleAt(0), row);
+          assert.equal(canvas.pixels, pixels);
+        }
+      }
+      renderer.draw();
+      assert.deepEqual(canvas.pixels, pixels);
+
+      const limit = (32_768 + (dpr === 1 ? 0 : 0.25)) / dpr;
+      assert.equal(renderer.setSize(limit, short), true);
+      assert.deepEqual(canvas.dimensions(), [32_768, 50, `${limit}px`, `${short}px`]);
+      assert.equal(renderer.setSize(short, limit), true);
+      assert.deepEqual(canvas.dimensions(), [50, 32_768, `${short}px`, `${limit}px`]);
+      renderer.create();
+      renderer.apply(0);
+      renderer.draw();
+      assert.deepEqual(canvas.dimensions(), dimensions);
+      assert.deepEqual(canvas.pixels, pixels);
+    });
+  }
+
   test(`${target}: sampleAt reads owned raw rows from the current chart`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const other = await loadRenderer(target, font);

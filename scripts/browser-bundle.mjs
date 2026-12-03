@@ -8,6 +8,7 @@ const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
 const runtime = ['renderer.js', 'assets/bridge.js', 'assets/bridge.wasm', 'assets/Cousine-Regular.ttf'];
 const demo = ['index.html', 'app.js', 'demo.css', ...runtime];
+const responsive = 'responsive.html';
 const notices = [
   'licenses/Cousine-OFL.txt', 'licenses/MoonBit-LICENSE.txt',
   'licenses/MoonBit-NOTICE.txt', 'licenses/NOTICE.txt',
@@ -21,7 +22,7 @@ export async function checkBundleFiles() {
   const entries = await readdir(bundle, { recursive: true, withFileTypes: true });
   assert.ok(entries.every(entry => entry.isFile() || entry.isDirectory()));
   assert.deepEqual(entries.map(entry => relative(bundle, join(entry.parentPath, entry.name))).sort(),
-    [...demo, ...notices, 'assets', 'licenses'].sort());
+    [...demo, responsive, ...notices, 'assets', 'licenses'].sort());
   for (const [name, source] of [
     ['assets/bridge.js', '_build/js/release/build/bridge/bridge.js'],
     ['assets/bridge.wasm', '_build/wasm-gc/release/build/bridge/bridge.wasm'],
@@ -55,9 +56,11 @@ async function startStaticServer(root) {
   };
 }
 
-async function checkPage(browser, origin, prefix, entry, assets, check, fixture) {
+async function checkPage(browser, origin, prefix, entry, assets, check, {
+  fixture, dpr = 1, width = 1000, setup,
+} = {}) {
   const page = await browser.newPage({
-    viewport: { width: 1000, height: 720 }, deviceScaleFactor: 1, serviceWorkers: 'block',
+    viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block',
   });
   page.setDefaultTimeout(10_000);
   const urls = new Set([entry, ...assets].map(name => origin + prefix + name));
@@ -87,6 +90,7 @@ async function checkPage(browser, origin, prefix, entry, assets, check, fixture)
     }
   });
   try {
+    if (setup) await setup(page);
     await page.goto(entryUrl);
     await check(page);
     assert.deepEqual(seen, urls);
@@ -158,7 +162,8 @@ async function checkEmbed(page) {
       const renderer = window.charts[target];
       const { left, top, height } = renderer.layout().plot;
       const rect = document.getElementById(target).getBoundingClientRect();
-      return [rect.x + left + renderer.xValToPos(value), rect.y + top + height / 2];
+      return [rect.x + left / devicePixelRatio + renderer.xValToPos(value),
+        rect.y + (top + height / 2) / devicePixelRatio];
     }, { target, value });
     await page.mouse.move(...point);
     await page.waitForFunction(text => document.querySelector('#sample').textContent === text,
@@ -166,7 +171,203 @@ async function checkEmbed(page) {
   }
 }
 
-export async function checkStaticBundle(browser) {
+async function checkEmbedResize(page, dpr) {
+  await page.waitForFunction(() => window.charts);
+  await page.evaluate(dpr => {
+    function check(condition, message) {
+      if (!condition) throw new Error(`DPR ${dpr}: ${message}`);
+    }
+    const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const targets = Object.keys(window.charts);
+    function capture(target) {
+      const canvas = document.getElementById(target);
+      return {
+        size: [canvas.width, canvas.height, canvas.style.width, canvas.style.height],
+        layout: window.charts[target].layout(),
+        image: canvas.toDataURL(),
+      };
+    }
+
+    check(devicePixelRatio === dpr, 'unexpected browser DPR');
+    // Exercise the actual Canvas backing store at each inclusive axis limit.
+    for (const [width, height] of [[32_768, 50], [50, 32_768]]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const pixel = context.createImageData(1, 1);
+      pixel.data.set([23, 45, 67, 255]);
+      context.putImageData(pixel, width - 1, height - 1);
+      check(equal(Array.from(context.getImageData(width - 1, height - 1, 1, 1).data), [23, 45, 67, 255]) &&
+        canvas.toDataURL() !== 'data:,', `Canvas backing is unusable at ${width} × ${height}`);
+    }
+    for (const [target, peer] of [targets, targets.toReversed()]) {
+      const renderer = window.charts[target];
+      const canvas = document.getElementById(target);
+      const context = canvas.getContext('2d');
+      const createImageData = context.createImageData.bind(context);
+      const putImageData = context.putImageData.bind(context);
+      let allocations = 0;
+      let draws = 0;
+      let failAllocation = false;
+      context.createImageData = (...args) => {
+        allocations++;
+        if (failAllocation) throw new Error('Injected ImageData allocation failure');
+        return createImageData(...args);
+      };
+      context.putImageData = (...args) => {
+        draws++;
+        putImageData(...args);
+      };
+      const offset = target === 'js' ? 0 : 10;
+      const range = { min: offset + 1, max: offset + 3 };
+      check(renderer.setXRange(range.min, range.max), `${target}: zoom was rejected`);
+      renderer.draw();
+      const original = capture(target);
+      const untouched = capture(peer);
+      const row = renderer.sampleAt(0);
+      for (const [width, height] of [[643, 323], [211, 151]]) {
+        const beforeDraws = draws;
+        const beforeAllocations = allocations;
+        check(renderer.setSize(width, height) === true, `${target}: resize was rejected`);
+        const { size, layout } = capture(target);
+        check(equal(size, [Math.round(width * dpr), Math.round(height * dpr), width + 'px', height + 'px']),
+          `${target}: wrong backing or CSS size ${size}`);
+        const rect = canvas.getBoundingClientRect();
+        check(rect.width === width && rect.height === height, `${target}: wrong rendered CSS size`);
+        check(equal(layout.x_range, range) && equal(layout.y_range, original.layout.y_range),
+          `${target}: resize changed accepted range`);
+        const gap = renderer.sampleAt(2);
+        check(equal(renderer.sampleAt(0), row) && gap[0] === offset + 2 && gap[1][0] === null &&
+          gap[1][1] === undefined, `${target}: resize changed data`);
+        check(layout.plot.width === (width - 104) * dpr && layout.plot.height === (height - 76) * dpr &&
+          renderer.xValToPos(range.max) === width - 104 && renderer.nearestXSample(width - 104)[1] === range.max,
+          `${target}: plot and coordinate mapping did not resize`);
+        check((layout.x_ticks.length - original.layout.x_ticks.length) * (width - 320) > 0 &&
+          !equal(layout.y_ticks, original.layout.y_ticks), `${target}: ticks did not resize`);
+        const readPixels = () => context.getImageData(0, 0, canvas.width, canvas.height).data;
+        check(allocations === beforeAllocations + 1 && draws === beforeDraws && readPixels().every(byte => byte === 0),
+          `${target}: resize implicitly drew or misallocated`);
+        renderer.draw();
+        const pixels = readPixels();
+        check(pixels[3] === 255 && pixels.some((byte, i) => i % 4 === 0 && byte < 255),
+          `${target}: explicit draw left a blank canvas`);
+
+        const drawn = capture(target);
+        for (const [badWidth, badHeight] of [
+          [width, height], [0, height], [width, NaN], ['211', height], [2 ** 32 + 211, height],
+          [4096.5, 4095.5], [100, height],
+        ]) {
+          check(renderer.setSize(badWidth, badHeight) === false, `${target}: accepted same/invalid size`);
+          check(equal(capture(target), drawn), `${target}: same/invalid size mutated state`);
+        }
+        check(allocations === beforeAllocations + 2, `${target}: only the core rejection should attempt allocation`);
+        failAllocation = true;
+        check(renderer.setSize(width + 1, height) === false, `${target}: accepted failed allocation`);
+        failAllocation = false;
+        check(allocations === beforeAllocations + 3 && draws === beforeDraws + 1 && equal(capture(target), drawn),
+          `${target}: allocation failure mutated state`);
+        renderer.draw();
+        check(equal(capture(target), drawn) && equal(capture(peer), untouched),
+          `${target}: redraw after rejection changed pixels or peer`);
+      }
+      const drawn = capture(target);
+      const beforeAllocations = allocations;
+      const beforeDraws = draws;
+      const long = (dpr === 1 ? 65_536 : 32_768.5) / dpr;
+      // The chart is now 211 × 151 CSS px. Either long side fits the core's
+      // axes and area budget, including after rounding at DPR 2.
+      for (const [axis, width, height] of [['width', long, 151], ['height', 211, long]]) {
+        check(renderer.setSize(width, height) === false, `${target}: accepted oversized backing ${axis}`);
+        check(allocations === beforeAllocations && draws === beforeDraws &&
+          equal(capture(target), drawn) && equal(renderer.sampleAt(0), row),
+          `${target}: rejected backing ${axis} changed state, canvas, or allocations`);
+      }
+      renderer.draw();
+      check(equal(capture(target), drawn) && equal(capture(peer), untouched),
+        `${target}: redraw after backing limit rejection changed pixels or peer`);
+      context.createImageData = createImageData;
+      context.putImageData = putImageData;
+    }
+  }, dpr);
+}
+
+async function trackResponsive(page) {
+  await page.addInitScript(() => {
+    const counts = window.responsiveCounts = { observers: 0, deliveries: 0, disconnects: 0, draws: 0 };
+    const Observer = window.ResizeObserver;
+    window.ResizeObserver = class extends Observer {
+      constructor(callback) {
+        super((entries, observer) => {
+          counts.deliveries++;
+          callback(entries, observer);
+        });
+        counts.observers++;
+      }
+      disconnect() {
+        counts.disconnects++;
+        super.disconnect();
+      }
+    };
+    const put = CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData = function (...args) {
+      if (this.canvas.id === 'chart') counts.draws++;
+      return put.apply(this, args);
+    };
+  });
+}
+
+async function checkResponsive(page) {
+  const host = page.locator('#host');
+  // Pixels must still be inspectable while the whole sizing host is hidden.
+  const canvas = page.locator('#chart');
+  const stop = page.getByRole('button', { name: 'Stop resizing' });
+  const counts = () => page.evaluate(() => window.responsiveCounts);
+  const image = () => canvas.evaluate(node => node.toDataURL());
+  async function checkWidth(width, draws) {
+    await page.waitForFunction(width => document.querySelector('#chart').style.width === width + 'px', width);
+    assert.deepEqual(await canvas.evaluate(node => [node.width, node.height]), [width, 240]);
+    assert.equal((await host.boundingBox()).width, width);
+    assert.equal((await counts()).draws, draws);
+  }
+  await page.waitForFunction(() => window.responsiveCounts.deliveries > 0);
+  await checkWidth(280, 1); // Initial observer delivery matches the prepared size.
+  await page.setViewportSize({ width: 601, height: 720 });
+  await checkWidth(585, 2);
+  await page.setViewportSize({ width: 362, height: 720 });
+  await checkWidth(346, 3);
+  const drawn = await image();
+  for (const property of ['display', 'width']) {
+    const before = await counts();
+    await host.evaluate((node, property) => {
+      node.style[property] = property === 'display' ? 'none' : '0px';
+    }, property);
+    await page.waitForFunction(previous => window.responsiveCounts.deliveries > previous, before.deliveries);
+    assert.equal(await image(), drawn);
+    assert.deepEqual(await canvas.evaluate(node => [node.width, node.height]), [346, 240]);
+    assert.equal((await counts()).draws, 3);
+    const hidden = await counts();
+    await host.evaluate((node, property) => node.style.removeProperty(property), property);
+    await page.waitForFunction(previous => window.responsiveCounts.deliveries > previous, hidden.deliveries);
+    await checkWidth(346, 3);
+  }
+
+  await stop.click();
+  assert.equal(await page.getByRole('button', { name: 'Resizing stopped' }).isDisabled(), true);
+  const disconnected = await counts();
+  assert.equal(disconnected.observers, 1);
+  assert.equal(disconnected.disconnects, 1);
+  await page.setViewportSize({ width: 500, height: 720 });
+  await page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  });
+  assert.equal((await host.boundingBox()).width, 484);
+  assert.equal(await canvas.evaluate(node => node.style.width), '346px');
+  assert.equal(await image(), drawn);
+  assert.deepEqual(await counts(), disconnected);
+}
+
+export async function checkStaticBundle(browser, checkIntegrity) {
   const fixture = await readFile(new URL('./browser-embed.html', import.meta.url), 'utf8');
   await mkdir('test-results', { recursive: true });
   const root = await mkdtemp('test-results/browser-static-');
@@ -190,9 +391,16 @@ export async function checkStaticBundle(browser) {
       }
       await checkPage(browser, server.origin, prefix, index === 0 ? '' : 'index.html',
         demo.slice(1), checkDemo);
-      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime, checkEmbed, fixture);
-      console.log(`PASS detached browser bundle at ${prefix}: demo and independent JS/WasmGC canvases`);
+      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime, checkEmbed, { fixture });
+      for (const dpr of [1, 2, 1.25]) {
+        await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+          page => checkEmbedResize(page, dpr), { fixture, dpr });
+      }
+      await checkPage(browser, server.origin, prefix, responsive,
+        runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
+      console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing (DPR 1, 2, 1.25), and observer disconnect`);
     }
+    await checkIntegrity(server.origin + prefixes.at(-1) + responsive);
   } finally {
     if (server) await server.close();
     await rm(root, { recursive: true, force: true });

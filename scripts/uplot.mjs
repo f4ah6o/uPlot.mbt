@@ -42,6 +42,14 @@ function run(command, args, options = {}) {
   assert.equal(result.status, 0, `${command} ${args.join(' ')} failed`);
 }
 
+function runVlmkitGate(group, gate, url, options) {
+  return new Promise((ok, fail) => {
+    const child = spawn(vlmkit, [group, gate, url, ...options, '--no-ledger'], { stdio: 'inherit' });
+    child.once('error', fail);
+    child.once('exit', status => status === 0 ? ok() : fail(new Error(`${gate} gate failed for ${url}`)));
+  });
+}
+
 function writeJson(path, value) {
   const temporary = path + '.tmp';
   writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n');
@@ -134,8 +142,12 @@ async function moonFrames(page, target, config, ranges) {
     renderer.create();
     return {
       ranges: ranges.map(row => renderer.range(row)),
-      stages: config.operations.map((_, i) => {
-        renderer.apply(i);
+      stages: config.operations.map((op, i) => {
+        if (op.kind === 'resize') {
+          if (!renderer.setSize(op.width, op.height)) throw new Error('Public resize was rejected');
+        } else {
+          renderer.apply(i);
+        }
         renderer.draw();
         return { layout: renderer.layout(), png: canvas.toDataURL('image/png').split(',')[1] };
       }),
@@ -531,7 +543,7 @@ if (command === 'demo') {
       const record = command === 'record';
       const expected = record ? null : readJson(expectedPath);
       if (!record) {
-        await checkStaticBundle(browser);
+        await checkStaticBundle(browser, url => runVlmkitGate('check', 'integrity', url, ['--viewports', '800,375']));
         assert.deepEqual(metadata.fixtureHashes, Object.fromEntries([chartInput, rangeInput, expectedPath]
           .map(path => [path, hash(path)])));
         assert.equal(expected.upstream, upstreamSha);
@@ -566,11 +578,7 @@ if (command === 'demo') {
             ['check', 'integrity', ['--viewports', '800,375']],
             ['verify', 'flow', ['--flow', 'scripts/demo-flow.json']],
           ]) {
-            await new Promise((ok, fail) => {
-              const child = spawn(vlmkit, [group, gate, url, ...options, '--no-ledger'], { stdio: 'inherit' });
-              child.once('error', fail);
-              child.once('exit', status => status === 0 ? ok() : fail(new Error(`Demo ${gate} gate failed`)));
-            });
+            await runVlmkitGate(group, gate, url, options);
           }
         } finally {
           await demo.close();

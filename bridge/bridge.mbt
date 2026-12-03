@@ -48,6 +48,22 @@ pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
 }
 
 ///|
+#export_name("set_size")
+pub fn Renderer::set_size(
+  self : Renderer,
+  width : Double,
+  height : Double,
+) -> Bool {
+  guard self.current is Some(chart) else { return false }
+  try {
+    chart.set_size(width, height)
+    true
+  } catch {
+    _ => false
+  }
+}
+
+///|
 fn Renderer::set_x_view(self : Renderer, domain : @uplot.Domain) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {

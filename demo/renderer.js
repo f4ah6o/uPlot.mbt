@@ -7,6 +7,25 @@ export async function loadFont() {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+function allocateImage(context, width, height, dpr) {
+  const w = width * dpr;
+  const h = height * dpr;
+  const pixelsWide = Math.round(w);
+  const pixelsHigh = Math.round(h);
+  // Match the chart's backing store limits before attempting an allocation.
+  if (!(w >= 1 && h >= 1 && w * h <= 16_777_216 && pixelsWide * pixelsHigh <= 16_777_216)) {
+    throw new RangeError('Invalid canvas size.');
+  }
+  return context.createImageData(pixelsWide, pixelsHigh);
+}
+
+function sizeCanvas(canvas, width, height, image) {
+  canvas.width = image.width;
+  canvas.height = image.height;
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+}
+
 export async function loadRenderer(target, font) {
   if (!['js', 'wasm-gc'].includes(target)) throw new Error('Unknown render target.');
   const path = bridgePath(target);
@@ -28,38 +47,44 @@ export async function loadRenderer(target, font) {
   let context;
   let config;
   let canvas;
-  function sizeCanvas(width, height) {
-    canvas.width = Math.round(width * config.dpr);
-    canvas.height = Math.round(height * config.dpr);
-    canvas.style.width = width + 'px';
-    canvas.style.height = height + 'px';
-    image = context.createImageData(canvas.width, canvas.height);
-  }
   let resized = false;
   return {
     prepare(nextConfig, nextCanvas) {
-      config = nextConfig;
-      canvas = nextCanvas;
-      transfer(new TextEncoder().encode(JSON.stringify(config)));
+      const accepted = structuredClone(nextConfig);
+      const { width, height, dpr } = accepted;
+      const nextContext = nextCanvas.getContext('2d', { willReadFrequently: true });
+      const nextImage = allocateImage(nextContext, width, height, dpr);
+      transfer(new TextEncoder().encode(JSON.stringify(accepted)));
       api.prepare();
-      context = canvas.getContext('2d', { willReadFrequently: true });
-      sizeCanvas(config.width, config.height);
+      sizeCanvas(nextCanvas, width, height, nextImage);
+      config = accepted;
+      canvas = nextCanvas;
+      context = nextContext;
+      image = nextImage;
       resized = false;
     },
     create() {
+      const { width, height, dpr } = config;
+      const nextImage = resized ? allocateImage(context, width, height, dpr) : image;
       api.create();
       if (resized) {
-        sizeCanvas(config.width, config.height);
+        sizeCanvas(canvas, width, height, nextImage);
+        image = nextImage;
         resized = false;
       }
     },
     apply(index) {
-      api.apply(index);
       const op = config.operations[index];
-      if (op.kind === 'resize') {
-        sizeCanvas(op.width, op.height);
-        resized = true;
+      if (op?.kind !== 'resize') {
+        api.apply(index);
+        return;
       }
+      const { width, height } = op;
+      const nextImage = allocateImage(context, width, height, config.dpr);
+      api.apply(index);
+      sizeCanvas(canvas, width, height, nextImage);
+      image = nextImage;
+      resized = true;
     },
     draw() {
       api.render();

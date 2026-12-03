@@ -121,3 +121,69 @@ test "size validation and layout failures preserve the raster and geometry" {
   assert_eq((after.width, after.height), (raster.width, raster.height))
   assert_true(after.pixels == raster.pixels)
 }
+
+///|
+test "identical CSS dimensions preserve ticks and raster at fractional DPR" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let chart = Chart::new(
+    354,
+    180,
+    1.1,
+    Axis::new("X", 28, 50),
+    Axis::new("Y", 56, 30),
+    [],
+    font,
+  )
+  let before = @json.ToJson::to_json(chart.layout())
+  let raster = chart.draw()
+  chart.set_size(354, 180)
+  assert_true(@json.ToJson::to_json(chart.layout()) == before)
+  let after = chart.draw()
+  assert_eq((after.width, after.height), (raster.width, raster.height))
+  assert_true(after.pixels == raster.pixels)
+}
+
+///|
+test "identical CSS dimensions remain valid at the maximum tick density" {
+  let chart = Chart::new(
+    225,
+    180,
+    1.1,
+    Axis::new("X", 28, 0.00121),
+    Axis::new("Y", 56, 30),
+    [],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+  )
+  let tick_count = chart.current.x_ticks.length()
+  chart.set_size(225, 180)
+  assert_eq(chart.current.x_ticks.length(), tick_count)
+}
+
+///|
+test "the rounded backing store must fit the pixel budget" {
+  let x_axis = Axis::new("X", 28, 50)
+  let y_axis = Axis::new("Y", 56, 30)
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let failed = try {
+    ignore(Chart::new(4096.5, 4095.5, 1, x_axis, y_axis, [], font))
+    false
+  } catch {
+    InvalidSize => true
+    _ => false
+  }
+  assert_true(failed)
+
+  let chart = Chart::new(640, 360, 1, x_axis, y_axis, [], font)
+  let before = @json.ToJson::to_json(chart.layout())
+  let failed = try {
+    chart.set_size(4096.5, 4095.5)
+    false
+  } catch {
+    InvalidSize => true
+    _ => false
+  }
+  assert_true(failed)
+  assert_true(@json.ToJson::to_json(chart.layout()) == before)
+  chart.set_size(4096, 4096)
+  assert_eq((chart.size.pixel_width, chart.size.pixel_height), (4096, 4096))
+}

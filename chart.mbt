@@ -154,6 +154,8 @@ fn ChartSize::new(
   let plot_height = height - OUTER_PADDING * 2.0 - x_axis.extent()
   let w = width * dpr
   let h = height * dpr
+  let pixel_width = (w + 0.5).floor()
+  let pixel_height = (h + 0.5).floor()
   guard width.is_finite() &&
     height.is_finite() &&
     dpr.is_finite() &&
@@ -161,13 +163,14 @@ fn ChartSize::new(
     w >= 1 &&
     h >= 1 &&
     w * h <= 16_777_216.0 &&
+    pixel_width * pixel_height <= 16_777_216.0 &&
     plot_width > 0 &&
     plot_height > 0 else {
     raise InvalidSize
   }
   {
-    pixel_width: (w + 0.5).floor().to_int(),
-    pixel_height: (h + 0.5).floor().to_int(),
+    pixel_width: pixel_width.to_int(),
+    pixel_height: pixel_height.to_int(),
     plot: {
       left: left * dpr,
       top: OUTER_PADDING * dpr,
@@ -332,14 +335,10 @@ fn Chart::make_layout(
   x_view : Domain,
   y_view : Domain,
 ) -> Layout raise ChartError {
-  let height = match self.y_auto_range {
-    Padded => size.plot.height / self.dpr
-    TickAware => size.plot_css_height
-  }
   build_layout(
     size.plot,
-    size.plot.width / self.dpr,
-    height,
+    size.plot_css_width,
+    size.plot_css_height,
     self.x_axis,
     self.y_axis,
     x,

@@ -200,10 +200,14 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
     });
   }
   for (const recorded of configList) {
-    // Exercise setSize on the live oracle after the mixed case's explicit XY zoom.
-    const config = !record && recorded.id === 'mixed' ? {
+    // Keep resize stages live-only: explicit XY zoom in mixed, automatic Y in tick-aware-gaps.
+    const resize = {
+      mixed: { kind: 'resize', width: 416, height: 256 },
+      'tick-aware-gaps': { kind: 'resize', width: recorded.width, height: 201 },
+    }[recorded.id];
+    const config = !record && resize ? {
       ...recorded,
-      operations: [...recorded.operations, { kind: 'resize', width: 416, height: 256 }],
+      operations: [...recorded.operations, resize],
     } : recorded;
     const key = caseKey(config);
     const dir = join(output, key);
@@ -215,6 +219,9 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
       assert.equal(stages.length, config.operations.length);
       rows[key] = stages.map(({ layout, segments }) => ({ layout, segments }));
       if (record) continue;
+      if (config.id === 'tick-aware-gaps') {
+        compareRange(stages.at(-1).layout.y_range, { min: -2.5, max: 5 }, `upstream ${key} automatic Y resize`);
+      }
       assert.equal(expected.cases[key].length, recorded.operations.length);
       for (const [index, stage] of stages.entries()) {
         if (index < recorded.operations.length) {

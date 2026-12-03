@@ -44,5 +44,8 @@ async fn main {
       run("moon", ["build", "--release", "--target", target, "bridge"])
     }
   }
+  if command == "verify" {
+    run("node", ["scripts/renderer.test.mjs"])
+  }
   run("node", ["scripts/uplot.mjs", command])
 }

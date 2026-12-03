@@ -97,3 +97,83 @@ test "singleton raster uses current domains, clip, series color and DPR" {
     assert_true(singleton_ink(chart, red=false).is_empty())
   }
 }
+
+///|
+fn check_fractional_singleton(chart : Chart, label : String) -> Unit raise {
+  let ink = singleton_ink(chart, red=true)
+  let x = chart.val_to_pos(0, X, canvas=true)
+  let y = chart.val_to_pos(0, Y, canvas=true)
+  let { left, top, width, height, } = chart.plot_box()
+  assert_true(
+    ink.any(p => (p.x - x).abs() <= 1 && (p.y - y).abs() <= 1),
+    msg=label,
+  )
+  // A backing pixel may straddle the fractional plot boundary.
+  assert_true(
+    ink.all(p => {
+      p.x + 0.5 > left &&
+      p.x - 0.5 < left + width &&
+      p.y + 0.5 > top &&
+      p.y - 0.5 < top + height
+    }),
+    msg=label,
+  )
+}
+
+///|
+fn check_low_dpr_singleton(
+  dpr : Double,
+  height : Double,
+  y_min : Double,
+) -> Unit raise {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  // Same axes as fixtures/charts.json.
+  let chart = Chart::new(
+    640,
+    360,
+    dpr,
+    Axis::new("Time", 28, 50),
+    Axis::new("Value", 56, 30),
+    [{ color: @canvas.Color::rgb(255, 0, 0), width: 2, }],
+    font,
+  )
+  let centered = Explicit({ min: -1, max: 1, })
+  chart.set_data([0], [[Value(0)]])
+  chart.set_view(centered, Explicit({ min: y_min, max: 1, }))
+  check_fractional_singleton(chart, "640 x 360")
+  chart.set_size(640, height)
+  check_fractional_singleton(chart, "640 x \{height} after resize")
+  assert_true(chart.set_series_visible(0, false))
+  assert_true(singleton_ink(chart, red=true).is_empty())
+  assert_true(chart.set_series_visible(0, true))
+
+  chart.set_size(637.5, 361.25)
+  let starts_at_zero = Explicit({ min: 0, max: 1, })
+  let ends_at_zero = Explicit({ min: -1, max: 0, })
+  chart.set_view(starts_at_zero, ends_at_zero)
+  check_fractional_singleton(chart, "top-left corner after fractional resize")
+  chart.set_view(ends_at_zero, starts_at_zero)
+  check_fractional_singleton(
+    chart, "bottom-right corner after fractional resize",
+  )
+  for
+    outside in [
+      Explicit({ min: 0.001, max: 1, }),
+      Explicit({ min: -1, max: -0.001, }),
+    ] {
+    chart.set_view(outside, centered)
+    assert_true(singleton_ink(chart, red=true).is_empty())
+    chart.set_view(centered, outside)
+    assert_true(singleton_ink(chart, red=true).is_empty())
+  }
+}
+
+///|
+test "DPR 0.25 singleton stays visible at the bottom after resize" {
+  check_low_dpr_singleton(0.25, 362, 0)
+}
+
+///|
+test "DPR 0.125 singleton stays visible at the center after resize" {
+  check_low_dpr_singleton(0.125, 356, -1)
+}

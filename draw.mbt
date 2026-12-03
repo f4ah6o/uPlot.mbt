@@ -166,6 +166,8 @@ fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
   let x = self.x[0]
   guard x >= x_range.min && x <= x_range.max else { return }
   let center_x = x_position(plot, x_range, x)
+  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
+  let radius = max_num(1.5, 3.0 * self.dpr)
   for index, samples in self.values {
     if self.series_visible[index] &&
       samples[0] is Value(y) &&
@@ -175,7 +177,7 @@ fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
       point.arc(
         center_x,
         y_position(plot, y_range, y),
-        3.0 * self.dpr,
+        radius,
         0,
         2.0 * @math.PI,
       )

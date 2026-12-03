@@ -141,4 +141,94 @@ export async function checkSingletons(browser, url, { width, height, xAxis, yAxi
       await page.close();
     }
   }
+  await checkLowDprSingletons(browser, url, { width, height, xAxis, yAxis });
+}
+
+async function checkLowDprSingletons(browser, url, { width, height, xAxis, yAxis }) {
+  for (const [dpr, regressionHeight, yMin] of [[0.25, 362, 0], [0.125, 356, -1]]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      await page.evaluate(async ({ width, height, xAxis, yAxis, dpr, regressionHeight, yMin }) => {
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const font = await loadFont();
+        if (devicePixelRatio !== dpr) throw new Error(`Expected browser DPR ${dpr}, got ${devicePixelRatio}`);
+        const centered = [-1, 1];
+        const views = [
+          [centered, [yMin, 1]],
+          [[0, 1], [-1, 0]], // top left
+          [[-1, 0], [0, 1]], // bottom right
+          [[0.001, 1], centered],
+          [[-1, -0.001], centered],
+          [centered, [0.001, 1]],
+          [centered, [-1, -0.001]],
+        ];
+        for (const target of ['js', 'wasm-gc']) {
+          const check = (ok, label) => {
+            if (!ok) throw new Error(`${target} singleton DPR ${dpr}: ${label}`);
+          };
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          renderer.prepare({
+            width, height, dpr, xAxis, yAxis,
+            series: [{ color: '#ff0000', width: 2 }],
+            operations: views.map(([x, y]) => ({ kind: 'view', x, y })),
+          }, canvas);
+          renderer.create();
+          check(renderer.setData([0], [[0]]), 'setData');
+          const ink = () => {
+            renderer.draw();
+            const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            const points = [];
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i + 3] && data[i] > data[i + 2]) {
+                const pixel = i / 4;
+                points.push([pixel % canvas.width + 0.5, Math.floor(pixel / canvas.width) + 0.5]);
+              }
+            }
+            return points;
+          };
+          const point = (x, y, label) => {
+            const { plot } = renderer.layout();
+            const px = plot.left + x * plot.width;
+            const py = plot.top + y * plot.height;
+            const points = ink();
+            check(points.some(([x, y]) => Math.abs(x - px) <= 1 && Math.abs(y - py) <= 1),
+              `${label}: no series ink near projection`);
+            // Allow pixels that straddle a fractional clip edge.
+            check(points.every(([x, y]) => x + 0.5 > plot.left && x - 0.5 < plot.left + plot.width &&
+              y + 0.5 > plot.top && y - 0.5 < plot.top + plot.height), `${label}: series ink outside plot`);
+          };
+          const resize = (w, h) => {
+            check(renderer.setSize(w, h) && canvas.width === Math.round(w * dpr) &&
+              canvas.height === Math.round(h * dpr), `resize to ${w} x ${h}`);
+          };
+
+          renderer.apply(0);
+          const y = 1 / (1 - yMin);
+          point(0.5, y, `${width} x ${height}`);
+          const original = renderer.layout().plot;
+          resize(width, regressionHeight);
+          check(renderer.layout().plot.height === original.height + (regressionHeight - height) * dpr,
+            'plot height after resize');
+          point(0.5, y, `${width} x ${regressionHeight}`);
+          check(renderer.setSeriesVisible(0, false) && ink().length === 0, 'hidden singleton has ink');
+          check(renderer.setSeriesVisible(0, true), 'show rejected');
+          resize(637.5, 361.25);
+          renderer.apply(1);
+          point(0, 0, 'top-left corner after fractional resize');
+          renderer.apply(2);
+          point(1, 1, 'bottom-right corner after fractional resize');
+          for (let i = 3; i < views.length; i++) {
+            renderer.apply(i);
+            check(ink().length === 0, `center outside the plot in view ${i} has ink`);
+          }
+          renderer.destroy();
+        }
+      }, { width, height, xAxis, yAxis, dpr, regressionHeight, yMin });
+      console.log(`PASS JS and WasmGC DPR ${dpr}: singleton raster after resize, projection and clip`);
+    } finally {
+      await page.close();
+    }
+  }
 }

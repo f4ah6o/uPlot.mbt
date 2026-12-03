@@ -165,14 +165,14 @@ fn paint_text_outline(
 pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let { pixel_width, pixel_height, .. } = self.size
   let target = @canvas.Canvas::new(pixel_width, pixel_height)
+  // A full opaque white fill on a fresh canvas writes 0xff to every RGBA8 byte.
+  target.pixels.fill(b'\xff')
   let ctx = target.context()
   let layout = self.current
   let { left, top, width, height, } = layout.plot
   let right = left + width
   let bottom = top + height
   let dpr = self.dpr
-  ctx.set_fill_style(@canvas.Color::white())
-  ctx.fill_rect(0, 0, pixel_width.to_double(), pixel_height.to_double())
   let grid = @canvas.Path2D::new()
   let marks = @canvas.Path2D::new()
   let mark_size = pixel(TICK_SIZE * dpr)

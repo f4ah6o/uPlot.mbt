@@ -50,8 +50,8 @@ fn Chart::axis_geometry(
 ) -> (Range, Double, Double) {
   let { plot, x_range, y_range, .. } = self.current
   match (axis, canvas) {
-    (X, false) => (x_range, 0, self.plot_css_width)
-    (Y, false) => (y_range, 0, self.plot_css_height)
+    (X, false) => (x_range, 0, self.size.plot_css_width)
+    (Y, false) => (y_range, 0, self.size.plot_css_height)
     (X, true) => (x_range, plot.left, plot.width)
     (Y, true) => (y_range, plot.top, plot.height)
   }

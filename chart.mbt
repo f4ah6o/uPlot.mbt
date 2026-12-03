@@ -86,9 +86,17 @@ pub(all) struct Layout {
 }
 
 ///|
+priv struct ChartSize {
+  pixel_width : Int32
+  pixel_height : Int32
+  plot : PlotBox
+  plot_css_width : Double
+  plot_css_height : Double
+}
+
+///|
 pub struct Chart {
-  priv pixel_width : Int32
-  priv pixel_height : Int32
+  priv mut size : ChartSize
   priv dpr : Double
   priv x_axis : Axis
   priv y_axis : Axis
@@ -97,11 +105,10 @@ pub struct Chart {
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv font : @font.TTFont
-  priv plot : PlotBox
-  priv plot_css_width : Double
-  priv plot_css_height : Double
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
+  priv mut x_view : Domain
+  priv mut y_view : Domain
   priv mut current : Layout
 }
 
@@ -132,6 +139,44 @@ fn Axis::valid(self : Axis) -> Bool {
 ///|
 fn Axis::extent(self : Axis) -> Double {
   self.size + (if self.title.is_empty() { 0.0 } else { self.title_size })
+}
+
+///|
+fn ChartSize::new(
+  width : Double,
+  height : Double,
+  dpr : Double,
+  x_axis : Axis,
+  y_axis : Axis,
+) -> ChartSize raise ChartError {
+  let left = OUTER_PADDING + y_axis.extent()
+  let plot_width = width - left - OUTER_PADDING
+  let plot_height = height - OUTER_PADDING * 2.0 - x_axis.extent()
+  let w = width * dpr
+  let h = height * dpr
+  guard width.is_finite() &&
+    height.is_finite() &&
+    dpr.is_finite() &&
+    dpr > 0 &&
+    w >= 1 &&
+    h >= 1 &&
+    w * h <= 16_777_216.0 &&
+    plot_width > 0 &&
+    plot_height > 0 else {
+    raise InvalidSize
+  }
+  {
+    pixel_width: (w + 0.5).floor().to_int(),
+    pixel_height: (h + 0.5).floor().to_int(),
+    plot: {
+      left: left * dpr,
+      top: OUTER_PADDING * dpr,
+      width: plot_width * dpr,
+      height: plot_height * dpr,
+    },
+    plot_css_width: plot_width,
+    plot_css_height: plot_height,
+  }
 }
 
 ///|
@@ -166,22 +211,7 @@ pub fn Chart::new_with_options(
   path_styles~ : Array[PathStyle] = [],
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
-  let left = OUTER_PADDING + y_axis.extent()
-  let plot_width = width - left - OUTER_PADDING
-  let plot_height = height - OUTER_PADDING * 2.0 - x_axis.extent()
-  let w = width * dpr
-  let h = height * dpr
-  guard width.is_finite() &&
-    height.is_finite() &&
-    dpr.is_finite() &&
-    dpr > 0 &&
-    w >= 1 &&
-    h >= 1 &&
-    w * h <= 16_777_216.0 &&
-    plot_width > 0 &&
-    plot_height > 0 else {
-    raise InvalidSize
-  }
+  let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
   guard x_axis.font_size * dpr <= 256 && y_axis.font_size * dpr <= 256 else {
     raise InvalidAxis
   }
@@ -197,17 +227,11 @@ pub fn Chart::new_with_options(
     }
   }
   guard @font.parse_font(font_bytes) is Some(font) else { raise InvalidFont }
-  let plot = {
-    left: left * dpr,
-    top: OUTER_PADDING * dpr,
-    width: plot_width * dpr,
-    height: plot_height * dpr,
-  }
   let values = series.map(_ => [])
   let current = build_layout(
-    plot,
-    plot_width,
-    plot_height,
+    size.plot,
+    size.plot_css_width,
+    size.plot_css_height,
     x_axis,
     y_axis,
     [],
@@ -219,8 +243,7 @@ pub fn Chart::new_with_options(
     path_styles,
   )
   {
-    pixel_width: (w + 0.5).floor().to_int(),
-    pixel_height: (h + 0.5).floor().to_int(),
+    size,
     dpr,
     x_axis,
     y_axis,
@@ -229,11 +252,10 @@ pub fn Chart::new_with_options(
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     font,
-    plot,
-    plot_css_width: plot_width,
-    plot_css_height: plot_height,
     x: [],
     values,
+    x_view: Auto,
+    y_view: Auto,
     current,
   }
 }
@@ -260,9 +282,11 @@ pub fn Chart::set_data(
       }
     }
   }
-  let next = self.make_layout(x, values, Auto, Auto)
+  let next = self.make_layout(self.size, x, values, Auto, Auto)
   self.x = x.copy()
   self.values = values.map(samples => samples.copy())
+  self.x_view = Auto
+  self.y_view = Auto
   self.current = next
 }
 
@@ -273,24 +297,48 @@ pub fn Chart::set_view(
   x : Domain,
   y : Domain,
 ) -> Unit raise ChartError {
-  self.current = self.make_layout(self.x, self.values, x, y)
+  let next = self.make_layout(self.size, self.x, self.values, x, y)
+  self.x_view = x
+  self.y_view = y
+  self.current = next
+}
+
+///|
+/// Resize in CSS pixels using the current DPR, data, and requested domains.
+/// A size or layout error leaves the chart unchanged.
+pub fn Chart::set_size(
+  self : Chart,
+  width : Double,
+  height : Double,
+) -> Unit raise ChartError {
+  let size = ChartSize::new(width, height, self.dpr, self.x_axis, self.y_axis)
+  let next = self.make_layout(
+    size,
+    self.x,
+    self.values,
+    self.x_view,
+    self.y_view,
+  )
+  self.size = size
+  self.current = next
 }
 
 ///|
 fn Chart::make_layout(
   self : Chart,
+  size : ChartSize,
   x : Array[Double],
   values : Array[Array[Sample]],
   x_view : Domain,
   y_view : Domain,
 ) -> Layout raise ChartError {
   let height = match self.y_auto_range {
-    Padded => self.plot.height / self.dpr
-    TickAware => self.plot_css_height
+    Padded => size.plot.height / self.dpr
+    TickAware => size.plot_css_height
   }
   build_layout(
-    self.plot,
-    self.plot.width / self.dpr,
+    size.plot,
+    size.plot.width / self.dpr,
     height,
     self.x_axis,
     self.y_axis,

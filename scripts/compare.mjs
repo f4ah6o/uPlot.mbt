@@ -138,11 +138,7 @@ function hasSeriesColor(pixel, color) {
 export function verifyInk(image, baseline, record, config, name) {
   const { dpr } = config;
   const plot = record.layout.plot;
-  const stage = config.operations[record.index];
-  let source = stage;
-  if (stage.kind === 'view') {
-    source = config.operations.slice(0, record.index).findLast(op => op.kind === 'data');
-  }
+  const source = config.operations.slice(0, record.index + 1).findLast(op => op.kind === 'data');
   const xPos = value => plot.left + plot.width *
     (value - record.layout.x_range.min) / (record.layout.x_range.max - record.layout.x_range.min);
   for (const [index, style] of config.series.entries()) {

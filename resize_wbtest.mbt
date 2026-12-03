@@ -1,0 +1,123 @@
+///|
+test "resize recomputes tick-aware Y while retaining the requested domains" {
+  let chart = Chart::new_with_options(
+    640,
+    360,
+    1.3,
+    Axis::new("X", 28, 50),
+    Axis::new("Y", 56, 30),
+    [{ color: @canvas.Color::black(), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    y_auto_range=TickAware,
+  )
+  let x = [0.0, 1.0, 2.0, 3.0, 4.0]
+  let values = [Value(100.0), Value(0.0), Value(5.0), Value(10.0), Value(100.0)]
+  chart.set_data(x, [values])
+  chart.set_view(Explicit({ min: 1, max: 3, }), Auto)
+  let original = chart.layout()
+  assert_true(original.y_range == { min: 0, max: 12, })
+  let failed = try {
+    chart.set_view(Auto, Explicit({ min: 1, max: 0, }))
+    false
+  } catch {
+    InvalidRange => true
+    _ => false
+  }
+  assert_true(failed)
+  x[1] = 50
+  values[3] = Value(90)
+
+  chart.set_size(301.25, 200.75)
+  let resized = chart.layout()
+  assert_true(resized.x_range == original.x_range)
+  assert_true(resized.y_range == { min: 0, max: 15, })
+  assert_eq(resized.y_ticks.map(tick => tick.value), [0, 5, 10, 15])
+  assert_true(resized.x_ticks.length() < original.x_ticks.length())
+  assert_eq(chart.val_to_pos(3, X), 197.25)
+  assert_eq(chart.val_to_pos(0, Y), 124.75)
+  assert_eq(chart.pos_to_val(197.25, X), 3)
+  assert_eq(chart.pos_to_val(124.75, Y), 0)
+  let { left, top, width, height, } = resized.plot
+  assert_eq(width, 197.25 * 1.3)
+  assert_eq(height, 124.75 * 1.3)
+  assert_eq(chart.val_to_pos(3, X, canvas=true), left + width)
+  assert_eq(chart.val_to_pos(0, Y, canvas=true), top + height)
+  assert_eq(chart.pos_to_val(left + width, X, canvas=true), 3)
+  assert_eq(chart.pos_to_val(top + height, Y, canvas=true), 0)
+  assert_eq(resized.paths[0][0][1].x, chart.val_to_pos(2, X, canvas=true))
+  assert_eq(resized.paths[0][0][1].y, chart.val_to_pos(5, Y, canvas=true))
+  let raster = chart.draw()
+  assert_eq((raster.width, raster.height), (392, 261))
+
+  chart.set_view(Explicit(resized.x_range), Explicit(resized.y_range))
+  chart.set_size(640, 360)
+  assert_true(chart.layout().y_range == resized.y_range)
+  chart.set_data([10, 20], [[Value(0), Value(10)]])
+  chart.set_size(301.25, 200.75)
+  assert_true(chart.layout().x_range == { min: 10, max: 20, })
+  assert_true(chart.layout().y_range == resized.y_range)
+}
+
+///|
+test "size validation and layout failures preserve the raster and geometry" {
+  let chart = coordinate_test_chart(1.1)
+  chart.set_data([0, 1], [[Value(1), Value(2)]])
+  let before = @json.ToJson::to_json(chart.layout())
+  let raster = chart.draw()
+  for
+    (width, height) in [
+      (104.0, 200.0),
+      (300.0, 76.0),
+      (5000.0, 5000.0),
+      (0.0 / 0.0, 200.0),
+      (300.0, 1.0 / 0.0),
+    ] {
+    let failed = try {
+      chart.set_size(width, height)
+      false
+    } catch {
+      InvalidSize => true
+      _ => false
+    }
+    assert_true(failed)
+    assert_true(@json.ToJson::to_json(chart.layout()) == before)
+  }
+  let after = chart.draw()
+  assert_eq((after.width, after.height), (raster.width, raster.height))
+  assert_true(after.pixels == raster.pixels)
+
+  let axis = Axis::new("", 0, 50)
+  let tall = Chart::new_with_options(
+    1024,
+    2000,
+    0.001,
+    axis,
+    axis,
+    [{ color: @canvas.Color::black(), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    y_auto_range=TickAware,
+  )
+  let failed = try {
+    tall.set_size(900, 2000)
+    false
+  } catch {
+    InvalidSize => true
+    _ => false
+  }
+  assert_true(failed)
+  tall.set_data([0, 1], [[Value(0), Value(2)]])
+  let before = @json.ToJson::to_json(tall.layout())
+  let raster = tall.draw()
+  let failed = try {
+    tall.set_size(1024, 10_000_100)
+    false
+  } catch {
+    InvalidAxis => true
+    _ => false
+  }
+  assert_true(failed)
+  assert_true(@json.ToJson::to_json(tall.layout()) == before)
+  let after = tall.draw()
+  assert_eq((after.width, after.height), (raster.width, raster.height))
+  assert_true(after.pixels == raster.pixels)
+}

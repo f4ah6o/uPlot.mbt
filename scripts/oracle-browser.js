@@ -118,6 +118,7 @@ export function prepareUpstream(config) {
       const op = config.operations[index];
       chart.batch(() => {
         if (op.kind === 'data') chart.setData(data[index], true);
+        else if (op.kind === 'resize') chart.setSize({ width: op.width, height: op.height });
         else {
           const domain = bounds => ({ min: bounds?.[0] ?? null, max: bounds?.[1] ?? null });
           chart.setScale('x', domain(op.x));

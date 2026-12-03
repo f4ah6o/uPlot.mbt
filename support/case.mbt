@@ -16,6 +16,7 @@ pub struct Case {
 pub enum Operation {
   Data(Array[Double], Array[Array[@uplot.Sample]])
   View(@uplot.Domain, @uplot.Domain)
+  Resize(Double, Double)
 }
 
 ///|
@@ -101,6 +102,8 @@ fn operation(json : Json) -> Operation raise InvalidFixture {
       Data(x, y)
     }
     "view" => View(domain(field(json, "x")), domain(field(json, "y")))
+    "resize" =>
+      Resize(number(field(json, "width")), number(field(json, "height")))
     _ => raise InvalidFixture("unknown operation")
   }
 }
@@ -171,5 +174,6 @@ pub fn Case::apply(
   match self.operations[index] {
     Data(x, y) => chart.set_data(x, y)
     View(x, y) => chart.set_view(x, y)
+    Resize(width, height) => chart.set_size(width, height)
   }
 }

@@ -26,19 +26,41 @@ export async function loadRenderer(target, font) {
   api.load_font();
   let image;
   let context;
+  let config;
+  let canvas;
+  function sizeCanvas(width, height) {
+    canvas.width = Math.round(width * config.dpr);
+    canvas.height = Math.round(height * config.dpr);
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    image = context.createImageData(canvas.width, canvas.height);
+  }
+  let resized = false;
   return {
-    prepare(config, canvas) {
+    prepare(nextConfig, nextCanvas) {
+      config = nextConfig;
+      canvas = nextCanvas;
       transfer(new TextEncoder().encode(JSON.stringify(config)));
       api.prepare();
-      canvas.width = Math.round(config.width * config.dpr);
-      canvas.height = Math.round(config.height * config.dpr);
-      canvas.style.width = config.width + 'px';
-      canvas.style.height = config.height + 'px';
       context = canvas.getContext('2d', { willReadFrequently: true });
-      image = context.createImageData(canvas.width, canvas.height);
+      sizeCanvas(config.width, config.height);
+      resized = false;
     },
-    create: api.create,
-    apply: api.apply,
+    create() {
+      api.create();
+      if (resized) {
+        sizeCanvas(config.width, config.height);
+        resized = false;
+      }
+    },
+    apply(index) {
+      api.apply(index);
+      const op = config.operations[index];
+      if (op.kind === 'resize') {
+        sizeCanvas(op.width, op.height);
+        resized = true;
+      }
+    },
     draw() {
       api.render();
       if (target === 'js') {

@@ -50,7 +50,7 @@ class Canvas {
   dimensions() { return [this.width, this.height, this.style.width, this.style.height]; }
 }
 
-async function setup(t, target, overrides = {}) {
+function mockBridgeFetch(t, target) {
   if (target === 'wasm-gc') {
     t.mock.method(globalThis, 'fetch', async url => {
       assert.equal(url.href, asset('/demo/assets/bridge.wasm').href);
@@ -59,13 +59,21 @@ async function setup(t, target, overrides = {}) {
       });
     });
   }
-  const renderer = await loadRenderer(target, font);
-  const canvas = new Canvas();
-  const config = structuredClone({
+}
+
+function chartConfig(overrides = {}) {
+  return structuredClone({
     width, height, xAxis, yAxis, dpr: 1.25, series: cases[0].series,
     operations: [cases[0].operations[0], resize, { ...resize, width: 100 }],
     ...overrides,
   });
+}
+
+async function setup(t, target, overrides) {
+  mockBridgeFetch(t, target);
+  const renderer = await loadRenderer(target, font);
+  const canvas = new Canvas();
+  const config = chartConfig(overrides);
   renderer.prepare(config, canvas);
   renderer.create();
   renderer.apply(0);
@@ -80,7 +88,173 @@ function checkResize(renderer, canvas) {
   assert.equal(renderer.layout().plot.width, (416 - 104) * 1.25);
 }
 
+function checkDestroyed(renderer, config, canvas) {
+  const unread = new Proxy({}, { get() { assert.fail('destroyed renderer read input'); } });
+  const index = { [Symbol.toPrimitive]() { assert.fail('destroyed renderer coerced input'); } };
+  assert.equal(renderer.destroy(), undefined);
+  assert.equal(renderer.prepare(unread, unread), undefined);
+  assert.equal(renderer.prepare(config, canvas), undefined);
+  assert.equal(renderer.create(), undefined);
+  assert.equal(renderer.apply(index), undefined);
+  assert.equal(renderer.apply(0), undefined);
+  assert.equal(renderer.draw(), undefined);
+  assert.equal(renderer.setSize(416, 256), false);
+  assert.equal(renderer.setData([1, 2], [[3, 4]], unread), false);
+  assert.equal(renderer.setXRange(1, 2), false);
+  assert.equal(renderer.resetXRange(), false);
+  assert.equal(renderer.setSeriesVisible(0, false), false);
+  assert.equal(renderer.layout(), null);
+  assert.equal(renderer.xValToPos(index), null);
+  assert.equal(renderer.nearestXSample(index), null);
+  assert.equal(renderer.sampleAt(0), null);
+  assert.equal(renderer.range(unread), null);
+}
+
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: destroy is terminal before prepare, before create and after prepare fails`, async t => {
+    mockBridgeFetch(t, target);
+    const config = chartConfig();
+    for (const phase of ['unprepared', 'prepared', 'failed prepare']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      if (phase === 'prepared') renderer.prepare(config, canvas);
+      if (phase === 'failed prepare') {
+        // Allocation succeeds, but the bridge rejects the serialized config.
+        assert.throws(() => renderer.prepare({ ...config, series: null }, canvas));
+        assert.equal(canvas.allocations, 1);
+      }
+      const dimensions = canvas.dimensions();
+      const allocations = canvas.allocations;
+      assert.equal(renderer.destroy(), undefined, phase);
+      checkDestroyed(renderer, config, canvas);
+      assert.deepEqual(canvas.dimensions(), dimensions, phase);
+      assert.equal(canvas.allocations, allocations, phase);
+    }
+  });
+
+  test(`${target}: destroy after failed updates preserves canvas and cuts off stale calls`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const dimensions = canvas.dimensions();
+    const pixels = canvas.pixels;
+    canvas.failAllocation = true;
+    assert.equal(renderer.setSize(416, 256), false);
+    assert.throws(() => renderer.apply(1), error => error === allocationError);
+    canvas.failAllocation = false;
+    assert.throws(() => renderer.prepare({ ...config, series: null }, canvas));
+    assert.equal(renderer.destroy(), undefined);
+    assert.equal(canvas.pixels, pixels);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    const fresh = await loadRenderer(target, font);
+    fresh.prepare({ ...config, ...resize }, canvas);
+    fresh.create();
+    fresh.apply(0);
+    fresh.draw();
+    const reused = [canvas.dimensions(), canvas.pixels, canvas.allocations, fresh.layout()];
+    checkDestroyed(renderer, config, canvas);
+    assert.deepEqual([canvas.dimensions(), canvas.pixels, canvas.allocations, fresh.layout()], reused);
+    assert.equal(canvas.pixels, reused[1]);
+  });
+
+  test(`${target}: reentrant destroy cuts off prepare, resize, input and draw`, async t => {
+    mockBridgeFetch(t, target);
+    const config = chartConfig();
+    function destroyOnAllocation(renderer, canvas) {
+      const allocate = canvas.context.createImageData;
+      canvas.context.createImageData = (...args) => {
+        const image = allocate(...args);
+        renderer.destroy();
+        return image;
+      };
+    }
+    const cases = {
+      clone(renderer, canvas) {
+        renderer.prepare({ ...config, get width() { renderer.destroy(); return width; } }, canvas);
+        assert.equal(canvas.allocations, 0);
+      },
+      context(renderer, canvas) {
+        canvas.getContext = () => { renderer.destroy(); return canvas.context; };
+        renderer.prepare(config, canvas);
+        assert.equal(canvas.allocations, 0);
+      },
+      prepareTransfer(renderer, canvas) {
+        // Destroy while bytes are handed to the real bridge's input allocation.
+        const bytes = new TextEncoder().encode(JSON.stringify(config));
+        const replacement = new Proxy(bytes, { get(data, key) {
+          if (key === '0') renderer.destroy();
+          return data[key];
+        } });
+        const hook = t.mock.method(TextEncoder.prototype, 'encode', () => replacement);
+        try { renderer.prepare(config, canvas); } finally { hook.mock.restore(); }
+      },
+      allocate(renderer, canvas) {
+        destroyOnAllocation(renderer, canvas);
+        assert.equal(renderer.setSize(416, 256), false);
+      },
+      resizeApply(renderer, canvas) {
+        destroyOnAllocation(renderer, canvas);
+        assert.equal(renderer.apply(1), undefined);
+      },
+      recreate(renderer, canvas) {
+        destroyOnAllocation(renderer, canvas);
+        assert.equal(renderer.create(), undefined);
+      },
+      canvasSetter(renderer, canvas) {
+        const width = canvas.width;
+        let called = false;
+        Object.defineProperty(canvas, 'width', {
+          get: () => width,
+          set() { called = true; renderer.destroy(); },
+        });
+        assert.equal(renderer.setSize(416, 256), false);
+        assert.equal(called, true);
+      },
+      index(renderer) {
+        let calls = 0;
+        assert.equal(renderer.apply({ [Symbol.toPrimitive](hint) {
+          calls++;
+          if (target === 'js' || hint === 'number') renderer.destroy();
+          return 1;
+        } }), undefined);
+        assert.equal(calls, target === 'js' ? 1 : 2);
+      },
+      position(renderer) {
+        assert.equal(renderer.xValToPos({ valueOf() { renderer.destroy(); return 0.5; } }), null);
+      },
+      input(renderer) {
+        const x = new Proxy([1, 2], { getOwnPropertyDescriptor(array, key) {
+          if (key === '0') renderer.destroy();
+          return Reflect.getOwnPropertyDescriptor(array, key);
+        } });
+        assert.equal(renderer.setData(x, [[3, 4]]), false);
+      },
+      draw(renderer, canvas) {
+        Object.defineProperty(canvas.context, 'putImageData', { get() {
+          renderer.destroy();
+          return () => assert.fail('draw continued after destroy');
+        } });
+        assert.equal(renderer.draw(), undefined);
+      },
+    };
+    for (const [name, run] of Object.entries(cases)) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      if (!['clone', 'context', 'prepareTransfer'].includes(name)) {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        if (name === 'recreate') assert.equal(renderer.setSize(416, 256), true);
+        renderer.draw();
+      }
+      const dimensions = canvas.dimensions();
+      const pixels = canvas.pixels;
+      run(renderer, canvas);
+      assert.equal(renderer.layout(), null, name);
+      checkDestroyed(renderer, config, canvas);
+      assert.deepEqual(canvas.dimensions(), dimensions, name);
+      assert.equal(canvas.pixels, pixels, name);
+    }
+  });
+
   test(`${target}: runtime data is atomic, owned and drawn explicitly`, async t => {
     const { series: styles, operations } = cases[1];
     const { renderer, canvas, config } = await setup(t, target, { series: styles, operations });

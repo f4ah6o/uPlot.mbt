@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
+import { checkDragZoom } from './demo-drag.mjs';
 import { checkNearestX, checkRawRows, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -195,10 +196,13 @@ async function demoCheck(browser, url) {
       assert.match(await status.innerText(), /X 0 to 4/);
       assert.notEqual(await image(), zoomed);
       if (viewport.width === 375) {
-        assert.ok(await canvas.evaluate(node => node.parentNode.scrollWidth > node.parentNode.clientWidth));
+        assert.ok(await canvas.evaluate(node => {
+          const scrollport = node.closest('.chart');
+          return scrollport.scrollWidth > scrollport.clientWidth;
+        }));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
         await point(226, 'X 1 · Measured 3 · Reference 4');
-        await canvas.evaluate(node => { node.parentNode.scrollLeft = 200; });
+        await canvas.evaluate(node => { node.closest('.chart').scrollLeft = 200; });
         await page.waitForFunction(text => document.querySelector('#sample').textContent === text, prompt);
       }
       const updated = await image();
@@ -546,6 +550,7 @@ if (command === 'demo') {
           console.log('PASS standalone demo: renderers, nearest X, data updates, zoom, desktop and mobile');
           await demoFractionalEdges(browser, demo.url);
           await checkSampleControls(browser, demo.url, browsers, samplePrompt);
+          await checkDragZoom(browser, demo.url, server.url, browsers, samplePrompt);
           const url = demo.url + '/demo/index.html';
           for (const [group, gate, options] of [
             ['check', 'integrity', ['--viewports', '800,375']],

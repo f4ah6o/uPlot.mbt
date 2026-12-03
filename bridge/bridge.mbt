@@ -1,92 +1,92 @@
 ///|
-let font : Ref[Bytes] = Ref(b"")
-
-///|
-let input : Ref[FixedArray[Byte]] = Ref([])
-
-///|
-let prepared : Ref[@support.Case?] = Ref(None)
-
-///|
-let current : Ref[@uplot.Chart?] = Ref(None)
-
-///|
-let pixels : Ref[FixedArray[Byte]] = Ref([])
-
-///|
-let snapshot : Ref[Bytes] = Ref(b"")
-
-///|
-#export_name("input_size")
-pub fn input_size(size : Int32) -> Unit {
-  input.val = FixedArray::make(size, b'\x00')
+/// Opaque state owned by a single browser renderer on either backend.
+pub struct Renderer {
+  priv font : Bytes
+  priv mut prepared : @support.Case?
+  priv mut current : @uplot.Chart?
 }
 
 ///|
-#export_name("input_byte")
-pub fn input_byte(index : Int32, value : Int32) -> Unit {
-  input.val[index] = value.to_byte()
+#export_name("new_input")
+pub fn new_input(size : Int32) -> FixedArray[Byte] {
+  FixedArray::make(size, b'\x00')
 }
 
 ///|
-#export_name("load_font")
-pub fn load_font() -> Unit {
-  font.val = Bytes::from_array(input.val)
+#export_name("set_input_byte")
+pub fn set_input_byte(
+  input : FixedArray[Byte],
+  index : Int32,
+  value : Int32,
+) -> Unit {
+  input[index] = value.to_byte()
+}
+
+///|
+#export_name("new_renderer")
+pub fn Renderer::new(font : FixedArray[Byte]) -> Renderer {
+  { font: Bytes::from_array(font), prepared: None, current: None, }
 }
 
 ///|
 #export_name("prepare")
-pub fn prepare() -> Unit {
-  let bytes = Bytes::from_array(input.val)
-  prepared.val = Some(try! @support.Case::parse(@utf8.decode(bytes[:])))
+pub fn Renderer::prepare(self : Renderer, input : FixedArray[Byte]) -> Unit {
+  let bytes = Bytes::from_array(input)
+  self.prepared = Some(try! @support.Case::parse(@utf8.decode(bytes[:])))
 }
 
 ///|
 #export_name("create")
-pub fn create() -> Unit {
-  current.val = Some(try! prepared.val.unwrap().new_chart(font.val))
+pub fn Renderer::create(self : Renderer) -> Unit {
+  self.current = Some(try! self.prepared.unwrap().new_chart(self.font))
 }
 
 ///|
 #export_name("apply")
-pub fn apply(index : Int32) -> Unit {
-  try! prepared.val.unwrap().apply(current.val.unwrap(), index)
+pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
+  try! self.prepared.unwrap().apply(self.current.unwrap(), index)
 }
 
 ///|
 #export_name("render")
-pub fn render() -> Unit {
-  pixels.val = current.val.unwrap().draw().pixels
+pub fn Renderer::render(self : Renderer) -> FixedArray[Byte] {
+  self.current.unwrap().draw().pixels
 }
 
 ///|
 #export_name("byte_at")
-pub fn byte_at(index : Int32) -> Int32 {
-  pixels.val[index].to_int()
+pub fn byte_at(pixels : FixedArray[Byte], index : Int32) -> Int32 {
+  pixels[index].to_int()
 }
 
 ///|
 #export_name("rgba_at")
-pub fn rgba_at(index : Int32) -> Int32 {
+pub fn rgba_at(pixels : FixedArray[Byte], index : Int32) -> Int32 {
   let offset = index * 4
-  byte_at(offset) |
-  (byte_at(offset + 1) << 8) |
-  (byte_at(offset + 2) << 16) |
-  (byte_at(offset + 3) << 24)
+  byte_at(pixels, offset) |
+  (byte_at(pixels, offset + 1) << 8) |
+  (byte_at(pixels, offset + 2) << 16) |
+  (byte_at(pixels, offset + 3) << 24)
+}
+
+///|
+#export_name("layout_snapshot")
+pub fn Renderer::layout_snapshot(self : Renderer) -> Bytes {
+  @utf8.encode(
+    @json.ToJson::to_json(self.current.unwrap().layout()).stringify(),
+  )
 }
 
 ///|
 #export_name("snapshot_size")
-pub fn snapshot_size() -> Int32 {
-  let json = @json.ToJson::to_json(current.val.unwrap().layout()).stringify()
-  snapshot.val = @utf8.encode(json)
-  snapshot.val.length()
+pub fn snapshot_size(snapshot : Bytes) -> Int32 {
+  snapshot.length()
 }
 
 ///|
 #export_name("snapshot_byte")
-pub fn snapshot_byte(index : Int32) -> Int32 {
-  snapshot.val[index].to_int()
+pub fn snapshot_byte(snapshot : Bytes, index : Int32) -> Int32 {
+  snapshot[index].to_int()
 }
 
 ///|
@@ -96,8 +96,7 @@ pub fn range_snapshot(
   max : Double,
   padding : Double,
   zero_affinity : Int32,
-) -> Int32 {
+) -> Bytes {
   let range = try! @uplot.range_num(min, max, padding, zero_affinity != 0)
-  snapshot.val = @utf8.encode(@json.ToJson::to_json(range).stringify())
-  snapshot.val.length()
+  @utf8.encode(@json.ToJson::to_json(range).stringify())
 }

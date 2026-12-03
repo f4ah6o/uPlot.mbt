@@ -171,6 +171,127 @@ async function checkEmbed(page) {
   }
 }
 
+async function checkEmbedDestroy(page) {
+  await page.waitForFunction(() => window.charts);
+  await page.evaluate(async () => {
+    const { loadFont, loadRenderer } = await import(new URL('../renderer.js', location.href).href);
+    const font = await loadFont();
+    const charts = window.charts;
+    const check = (condition, step) => { if (!condition) throw new Error(step); };
+    const canvasState = canvas => JSON.stringify([
+      canvas.width, canvas.height, canvas.style.cssText, canvas.toDataURL(),
+    ]);
+    const chartState = target => JSON.stringify([
+      charts[target].layout(), canvasState(document.getElementById(target)),
+    ]);
+    const config = {
+      width: 285.25, height: 179.5, dpr: devicePixelRatio,
+      xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
+      yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
+      series: [{ color: '#a52043', width: 2 }],
+      operations: [{ kind: 'data', x: [20, 21, 22], series: [[5, 2, 17]] }],
+    };
+
+    check(devicePixelRatio === 1.25, 'Unexpected device scale factor');
+    for (const [target, peer] of [['js', 'wasm-gc'], ['wasm-gc', 'js']]) {
+      const stale = charts[target];
+      const canvas = document.getElementById(target);
+      const parent = canvas.parentNode;
+      const context = canvas.getContext('2d');
+      const peerBefore = chartState(peer);
+      const original = canvasState(canvas);
+      const fresh = await loadRenderer(target, font);
+      const unprepared = await loadRenderer(target, font);
+      const prepared = await loadRenderer(target, font);
+      const scratch = document.createElement('canvas');
+      let allocated = 0;
+      let written = 0;
+      const allocate = context.createImageData.bind(context);
+      const put = context.putImageData.bind(context);
+      context.createImageData = (...args) => { allocated++; return allocate(...args); };
+      context.putImageData = (...args) => { written++; put(...args); };
+
+      function checkStale(renderer) {
+        check(renderer.destroy() === undefined, `${target}: repeated destroy`);
+        check(renderer.prepare(config, canvas) === undefined && renderer.create() === undefined &&
+          renderer.apply(0) === undefined && renderer.draw() === undefined, `${target}: stale commands`);
+        check([renderer.setSize(416, 256), renderer.setData([1, 2], [[3, 4]]), renderer.setXRange(1, 2),
+          renderer.resetXRange(), renderer.setSeriesVisible(0, false)].every(value => value === false),
+        `${target}: stale setters`);
+        check([renderer.layout(), renderer.xValToPos(1), renderer.nearestXSample(0), renderer.sampleAt(0),
+          renderer.range({ min: 1, max: 2, padding: 0.1, zeroAffinity: true })].every(value => value === null),
+        `${target}: stale queries`);
+      }
+
+      prepared.prepare(config, scratch);
+      for (const renderer of [unprepared, prepared]) {
+        renderer.destroy();
+        checkStale(renderer);
+      }
+      let rejected = false;
+      try { stale.prepare({ ...config, width: 0 }, canvas); } catch (error) { rejected = error instanceof RangeError; }
+      check(rejected, `${target}: expected prepare to fail`);
+      check(stale.setSize(100, 256) === false, `${target}: expected layout resize to fail after allocation`);
+      check(allocated === 1 && written === 0, `${target}: preparation or failed resize touched canvas`);
+
+      const onResize = () => {
+        if (stale.setSize(416, 256)) stale.draw();
+        checkStale(stale);
+      };
+      const observer = new ResizeObserver(onResize);
+      observer.observe(parent);
+      const queued = new Promise(resolve => requestAnimationFrame(resolve)).then(onResize);
+      observer.disconnect();
+      stale.destroy();
+      check(canvas.parentNode === parent && canvasState(canvas) === original, `${target}: destroy changed borrowed canvas`);
+      canvas.remove();
+      check(!canvas.isConnected, `${target}: host did not detach canvas`);
+
+      fresh.prepare(config, canvas);
+      fresh.create();
+      fresh.apply(0);
+      fresh.draw();
+      check(canvas.width === 357 && canvas.height === 224 && canvas.style.width === '285.25px' &&
+        canvas.style.height === '179.5px', `${target}: fractional reuse dimensions`);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const hasInk = pixels.some((byte, i) => i % 4 === 0 && byte === 165 && pixels[i + 1] === 32 && pixels[i + 2] === 67);
+      check(fresh.sampleAt(0)?.[0] === 20 && written === 1 && hasInk, `${target}: fresh chart did not render`);
+      parent.append(canvas);
+      charts[target] = fresh;
+      const reused = chartState(target);
+      const counts = [allocated, written];
+      await queued;
+      check(canvas.parentNode === parent && chartState(target) === reused &&
+        allocated === counts[0] && written === counts[1], `${target}: queued stale work touched reused canvas`);
+      charts[peer].draw();
+      check(chartState(peer) === peerBefore, `${target}: peer changed`);
+
+      // Allocate with the real context, then unmount during the wrapper and
+      // synchronously draw a replacement before the stale resize resumes.
+      const successor = await loadRenderer(target, font);
+      let successorState;
+      const countedAllocate = context.createImageData;
+      context.createImageData = (...args) => {
+        const image = countedAllocate(...args);
+        context.createImageData = countedAllocate;
+        fresh.destroy();
+        successor.prepare(config, canvas);
+        successor.create();
+        successor.apply(0);
+        successor.draw();
+        charts[target] = successor;
+        successorState = chartState(target);
+        return image;
+      };
+      check(fresh.setSize(416, 256) === false && successorState && chartState(target) === successorState,
+        `${target}: reentrant allocation touched the replacement`);
+      checkStale(fresh);
+      check(chartState(target) === successorState && chartState(peer) === peerBefore,
+        `${target}: stale call changed the replacement or peer`);
+    }
+  });
+}
+
 async function checkEmbedResize(page, dpr) {
   await page.waitForFunction(() => window.charts);
   await page.evaluate(dpr => {
@@ -535,6 +656,9 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedData(page, dpr), { fixture, dpr });
       }
+      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+        checkEmbedDestroy, { fixture, dpr: 1.25 });
+      console.log(`PASS detached browser bundle at ${prefix}: JS/WasmGC destroy and borrowed Canvas reuse at DPR 1.25`);
       await checkPage(browser, server.origin, prefix, responsive,
         runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
       console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), keyboard visibility toggle and observer disconnect`);

@@ -121,11 +121,24 @@ const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
   if (width > 0 && height > 0 && renderer.setSize(width, height)) renderer.draw();
 });
 observer.observe(host);
-// 画面の破棄時や監視を終了したいときに呼びます。
-function stopResizing() {
+// コンポーネントのアンマウント時に呼びます。
+function unmount() {
   observer.disconnect();
+  renderer.destroy();
 }
 ```
+
+### ブラウザレンダラーの破棄
+
+JS と WasmGC の `renderer.destroy()` は、レンダラーが保持する Canvas、描画コンテキスト、描画バッファ、設定、チャート、フォント、描画バックエンドへの参照を解放します。
+`prepare()` や `create()` の前、操作が失敗した後にも呼べます。繰り返し呼んでも結果は同じです。
+Canvas の画素・寸法・スタイルには触れません。DOM からの取り外しや再利用、監視やイベントリスナーの解除はホスト側で行います。
+入力の評価や Canvas のラッパーが同期的に破棄した場合、レンダラーは以降の状態反映や Canvas への書き込みを中止します。呼び出し済みのホスト側コードの処理は、そのコードが管理します。
+
+破棄後の `prepare()`、`create()`、`apply()`、`draw()` は何もせず `undefined` を返します。
+`setSize()`、`setData()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
+`layout()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
+再描画するには `loadRenderer()` で新しいインスタンスを作成してください。同じ Canvas を渡せます。
 
 ## MoonBit API
 

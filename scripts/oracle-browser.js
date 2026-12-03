@@ -126,6 +126,24 @@ export function prepareUpstream(config) {
         }
       });
     },
+    replaceDataRetainingX(index, xForAutoY) {
+      chart.batch(() => {
+        chart.setData(data[index], false);
+        if (xForAutoY) {
+          // Reapply explicit X to pick the new visible indices and request a
+          // fresh Auto Y scan over those picks. setData(false) alone is not
+          // the oracle for Auto Y.
+          chart.setScale('x', { min: xForAutoY[0], max: xForAutoY[1] });
+          chart.setScale('y', { min: null, max: null });
+        } else {
+          // Redraw without resetting scales. This case keeps both explicit
+          // ranges and uses matching visible indices before and after.
+          chart.redraw(false);
+        }
+      });
+      const [first, last] = chart.series[0].idxs;
+      return chart.data[0].slice(first, last + 1);
+    },
     get canvas() { return chart.ctx.canvas; },
     snapshot() {
       const { left, top, width, height } = chart.bbox;

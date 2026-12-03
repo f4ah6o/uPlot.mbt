@@ -355,6 +355,39 @@ async function checkEmbedData(page, dpr) {
       renderer.draw();
       check(equal(capture(target), { ...zoomed, draws: zoomed.draws + 1 }),
         `${target}: redraw after rejection differs`);
+
+      const toPreserve = capture(target);
+      const nextX = [19, 20, 20.25, 20.5, 21, 22];
+      const nextY = [[-900, 0, null, undefined, 20, 900], [900, 10, 15, 20, 30, 900]];
+      const options = { preserveView: true };
+      check(renderer.setData(nextX, nextY, options) === true, `${target}: opted-in data rejected`);
+      const preserved = capture(target);
+      check(equal(preserved.layout.x_range, toPreserve.layout.x_range) &&
+        equal(preserved.layout.y_range, { min: 0, max: 33 }) &&
+        equal(preserved.layout.plot, toPreserve.layout.plot), `${target}: wrong viewport after replacement`);
+      check(equal(renderer.nearestXSample(renderer.xValToPos(20.5)), [3, 20.5]) &&
+        equal(preserved.rows, nextX.map((x, i) => [x, nextY.map(row => row[i])])),
+        `${target}: replaced visible or raw samples differ`);
+      check(equal(preserved.size, toPreserve.size) && preserved.image === toPreserve.image &&
+        preserved.draws === toPreserve.draws, `${target}: opted-in data changed the Canvas before draw`);
+      renderer.draw();
+      const updated = capture(target);
+      check(updated.image !== toPreserve.image && updated.draws === toPreserve.draws + 1,
+        `${target}: replacement did not paint on draw`);
+      for (const [badX, badY, option] of [
+        [nextX, nextY, { preserveView: 'true' }],
+        [[20], [[NaN], [0]], options],
+        [[20, 21], [[-Number.MAX_VALUE, Number.MAX_VALUE], [0, 0]], options],
+      ]) {
+        check(renderer.setData(badX, badY, option) === false, `${target}: invalid opted-in data accepted`);
+        check(equal(capture(target), updated), `${target}: opted-in rejection changed chart or painted`);
+      }
+      renderer.draw();
+      check(equal(capture(target), { ...updated, draws: updated.draws + 1 }),
+        `${target}: redraw after opted-in rejection differs`);
+      check(renderer.setData(nextX, nextY, { preserveView: false }) === true &&
+        equal(renderer.layout().x_range, { min: 19, max: 22 }) && renderer.layout().y_range.max >= 900,
+        `${target}: false did not reset both domains`);
       renderer.apply(0);
       renderer.draw();
       const scripted = capture(target);

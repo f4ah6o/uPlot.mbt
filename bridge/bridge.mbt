@@ -49,12 +49,20 @@ pub fn Renderer::apply(self : Renderer, index : Int32) -> Unit {
 
 ///|
 #export_name("set_data")
-pub fn Renderer::set_data(self : Renderer, input : FixedArray[Byte]) -> Bool {
+pub fn Renderer::set_data(
+  self : Renderer,
+  input : FixedArray[Byte],
+  preserve_view : Int32,
+) -> Bool {
   guard self.current is Some(chart) else { return false }
   try {
     let bytes = Bytes::from_array(input)
     let (x, series) = @support.parse_runtime_data(@utf8.decode(bytes[:]))
-    chart.set_data(x, series)
+    if preserve_view == 1 {
+      chart.set_data_preserving_view(x, series)
+    } else {
+      chart.set_data(x, series)
+    }
     true
   } catch {
     _ => false

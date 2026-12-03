@@ -13,7 +13,7 @@ import { startServer } from './server.mjs';
 import { checkBundleFiles, checkStaticBundle } from './browser-bundle.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkDragZoom } from './demo-drag.mjs';
-import { checkNearestX, checkRawRows, checkRendererIsolation } from './renderer-browser.mjs';
+import { checkNearestX, checkPreservedView, checkRawRows, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
   segmentPairs, verifyInk, visibleSegments,
@@ -575,6 +575,7 @@ if (command === 'demo') {
         await checkRendererIsolation(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
         await checkRawRows(browser, server.url, configs[0]);
+        await checkPreservedView(browser, server.url, configs[0]);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {

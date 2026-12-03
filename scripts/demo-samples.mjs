@@ -21,36 +21,55 @@ async function monitor(page) {
     const context = canvas.getContext('2d');
     const putImageData = context.putImageData.bind(context);
     const live = document.querySelector('#sample-announcement');
-    const log = window.sampleTestLog = { draws: 0, messages: [] };
+    const log = window.sampleTestLog = { draws: 0, mutations: [] };
     context.putImageData = (...args) => {
       log.draws++;
       putImageData(...args);
     };
     new MutationObserver(records => {
-      for (const record of records) log.messages.push(record.target.textContent);
+      for (const record of records) {
+        log.mutations.push({
+          text: record.target.textContent,
+          removalOnly: record.type === 'childList' &&
+            record.removedNodes.length > 0 && record.addedNodes.length === 0,
+        });
+      }
     }).observe(live, { childList: true, characterData: true, subtree: true });
   });
-  const messages = [];
+  const mutations = [];
   const snapshot = () => page.evaluate(() => ({
-    ...window.sampleTestLog, pixels: document.querySelector('canvas').toDataURL(),
+    ...window.sampleTestLog,
+    liveText: document.querySelector('#sample-announcement').textContent,
+    pixels: document.querySelector('canvas').toDataURL(),
   }));
+  function checkLiveRegion(current) {
+    assert.deepEqual(current.mutations, mutations, 'unexpected live-region mutations');
+    assert.equal(current.liveText, mutations.at(-1)?.text ?? '', 'unexpected live-region text');
+  }
   let baseline = await snapshot();
   return {
     async check(index, readout) {
-      if (index !== undefined) messages.push(`Sample ${index + 1}: ${readout}`);
+      if (index !== undefined) mutations.push({ text: `Sample ${index + 1}: ${readout}`, removalOnly: false });
       const current = await snapshot();
-      assert.deepEqual(current.messages, messages);
+      checkLiveRegion(current);
       assert.equal(current.draws, baseline.draws, 'sample interaction redrew the canvas');
       assert.ok(current.pixels === baseline.pixels, 'sample interaction changed the canvas pixels');
     },
-    async afterPaint(samePixels = false) {
+    async afterPaint({ samePixels = false, cleared = false } = {}) {
+      if (cleared) mutations.push({ text: '', removalOnly: true });
       const current = await snapshot();
-      assert.deepEqual(current.messages, messages, 'chart update announced a sample');
+      checkLiveRegion(current);
       assert.equal(current.draws, baseline.draws + 1);
       assert.equal(current.pixels === baseline.pixels, samePixels);
       baseline = current;
     },
   };
+}
+
+async function checkAX(cdp, text, present) {
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const found = nodes.some(node => !node.ignored && node.name?.value?.includes(text));
+  assert.equal(found, present, `Chromium AX tree ${present ? 'should expose' : 'still exposes'} ${text}`);
 }
 
 async function keyboardAndPointer(page, url, backend, prompt) {
@@ -105,7 +124,7 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   await log.afterPaint();
   await switchTo(backend === 'js' ? 'wasm-gc' : 'js');
   await readout(nullGap);
-  await log.afterPaint(true);
+  await log.afterPaint({ samePixels: true });
   await step(() => next.click(), 3, 'X 3 · Value 4');
   assert.ok(await next.isDisabled());
   assert.ok(await focused(next));
@@ -124,14 +143,23 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   await view.click();
   await readout('X 1 · Value 2');
   await log.afterPaint();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
   await step(() => previous.click(), 0, 'X 0 · Value 1');
+  const excluded = 'Sample 1: X 0 · Value 1';
+  await checkAX(cdp, excluded, true);
   await view.click();
   await readout(prompt);
-  await log.afterPaint();
+  await log.afterPaint({ cleared: true });
+  await checkAX(cdp, excluded, false);
   await step(() => next.click(), 1, 'X 1 · Value 2');
+  const replaced = 'Sample 2: X 1 · Value 2';
+  await checkAX(cdp, replaced, true);
   await page.getByRole('button', { name: 'Update data' }).click();
   await readout(prompt);
-  await log.afterPaint();
+  await log.afterPaint({ cleared: true });
+  await checkAX(cdp, replaced, false);
+  await cdp.detach();
   await step(() => next.click(), 0, 'X 0 · Value 2');
   await step(() => next.click(), 1, 'X 1 · Value 3');
 }
@@ -212,10 +240,17 @@ async function sharedXVariants(page, url, backend, prompt) {
     await log.check(index, text);
   }
   assert.ok(await next.isDisabled());
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const replaced = 'Sample 5: X 3 · Value gap (undefined)';
+  await checkAX(cdp, replaced, true);
   await page.getByRole('button', { name: 'Update data' }).click();
-  await log.afterPaint();
+  await log.afterPaint({ cleared: true });
+  await checkAX(cdp, replaced, false);
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await log.afterPaint();
+  await checkAX(cdp, replaced, false);
+  await cdp.detach();
   assert.ok(await previous.isDisabled() && await next.isDisabled());
   await next.click({ force: true });
   await page.getByRole('img').hover();

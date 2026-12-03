@@ -42,7 +42,7 @@ function paint() {
   const { x } = chart.operations[dataset];
   firstSample = sampleBound(x, x_range.min, false);
   endSample = sampleBound(x, x_range.max, true);
-  if (selected !== null && !(selected >= firstSample && selected < endSample)) selected = null;
+  if (selected !== null && !(selected >= firstSample && selected < endSample)) clearSelection();
   restoreSample();
   syncSampleButtons();
   status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
@@ -51,6 +51,11 @@ function paint() {
 
 function showSample(text) {
   if (sample.textContent !== text) sample.textContent = text;
+}
+
+function clearSelection() {
+  selected = null;
+  announcement.replaceChildren();
 }
 
 // Both zoom edges are inclusive. Keep all equal X values in input order.
@@ -165,7 +170,7 @@ data.addEventListener('click', () => {
   const nextDataset = 1 - dataset;
   renderer.apply(nextDataset);
   dataset = nextDataset;
-  selected = null;
+  clearSelection();
   zoomed = false;
   paint();
 });

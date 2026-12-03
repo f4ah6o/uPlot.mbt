@@ -154,12 +154,19 @@ function transfer(api, bytes) {
   return input;
 }
 
+async function loadWasmBridge() {
+  const response = await fetch(new URL('./assets/bridge.wasm', import.meta.url));
+  if (!response.ok) throw new Error(`WasmGC bridge request failed (HTTP ${response.status}).`);
+
+  const { instance } = response.headers.get('Content-Type')?.toLowerCase() === 'application/wasm'
+    ? await WebAssembly.instantiateStreaming(response)
+    : await WebAssembly.instantiate(await response.arrayBuffer());
+  return instance.exports;
+}
+
 export async function loadRenderer(target, font) {
   if (!['js', 'wasm-gc'].includes(target)) throw new Error('Unknown render target.');
-  const api = target === 'js' ? await import('./assets/bridge.js') :
-    (await WebAssembly.instantiateStreaming(
-      fetch(new URL('./assets/bridge.wasm', import.meta.url)),
-    )).instance.exports;
+  const api = target === 'js' ? await import('./assets/bridge.js') : await loadWasmBridge();
 
   return wrapRenderer(target, api, api.new_renderer(transfer(api, font)));
 }

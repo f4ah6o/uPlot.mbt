@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
 
 const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
-const runtime = ['renderer.js', 'assets/bridge.js', 'assets/bridge.wasm', 'assets/Cousine-Regular.ttf'];
+const wasmAsset = 'assets/bridge.wasm';
+const runtime = ['renderer.js', 'assets/bridge.js', wasmAsset, 'assets/Cousine-Regular.ttf'];
 const demo = ['index.html', 'app.js', 'demo.css', ...runtime];
 const responsive = 'responsive.html';
 const notices = [
@@ -35,13 +36,21 @@ export async function checkBundleFiles() {
   console.log('PASS browser bundle: exact file list, release bridges, font and OFL');
 }
 
-// This server knows only its document root and standard directory indexes.
-async function startStaticServer(root) {
+// Serve files and standard directory indexes with optional Wasm test responses.
+async function startStaticServer(root, wasmResponses) {
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
     const file = join(root, path.endsWith('/') ? path + 'index.html' : path);
     try {
       const bytes = await readFile(file);
+      const wasm = wasmResponses.get(path);
+      if (wasm) {
+        wasm.requests.push(request.method);
+        const headers = { 'Cache-Control': 'no-store' };
+        if (wasm.contentType !== undefined) headers['Content-Type'] = wasm.contentType;
+        response.writeHead(wasm.status, headers).end(wasm.body ?? bytes);
+        return;
+      }
       response.writeHead(200, { 'Content-Type': mime[extname(file)] }).end(bytes);
     } catch {
       response.writeHead(404).end();
@@ -58,7 +67,7 @@ async function startStaticServer(root) {
 }
 
 async function checkPage(browser, origin, prefix, entry, assets, check, {
-  fixture, dpr = 1, width = 1000, setup,
+  fixture, dpr = 1, width = 1000, setup, wasmResponse,
 } = {}) {
   const page = await browser.newPage({
     viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block',
@@ -84,10 +93,13 @@ async function checkPage(browser, origin, prefix, entry, assets, check, {
     const url = response.url();
     seen.add(url);
     const pathname = new URL(url).pathname;
-    const expected = pathname.endsWith('/') ? mime['.html'] : mime[extname(pathname)];
+    const expectedWasm = wasmResponse && url === origin + prefix + wasmAsset ? wasmResponse : null;
+    const expected = expectedWasm ? expectedWasm.contentType
+      : pathname.endsWith('/') ? mime['.html'] : mime[extname(pathname)];
+    const expectedStatus = expectedWasm?.status ?? 200;
     const actual = response.headers()['content-type'];
-    if (response.status() !== 200 || actual !== expected) {
-      errors.push(`${url}: expected 200 ${expected}, got ${response.status()} ${actual}`);
+    if (response.status() !== expectedStatus || actual !== expected) {
+      errors.push(`${url}: expected ${expectedStatus} ${expected}, got ${response.status()} ${actual}`);
     }
   });
   try {
@@ -850,6 +862,126 @@ async function checkEmbedIsolatedPoints(page) {
   });
 }
 
+const wasmCases = [
+  { name: 'canonical', contentType: 'application/wasm', streaming: true },
+  { name: 'capitalized', contentType: 'Application/Wasm', streaming: true },
+  { name: 'octet-stream', contentType: 'application/octet-stream' },
+  { name: 'absent' },
+  { name: 'parameters', contentType: 'application/wasm; charset=utf-8' },
+  { name: 'forbidden', contentType: 'application/wasm', status: 403 },
+  { name: 'missing', contentType: 'application/octet-stream', status: 404 },
+  { name: 'corrupt', contentType: 'application/wasm', streaming: true, body: 'corrupt wasm' },
+  { name: 'html', contentType: 'text/html', body: '<!doctype html><title>Wrong file</title>' },
+];
+const wasmHost = 'loader.html';
+
+async function captureRendererLoad(page, target) {
+  return page.evaluate(async target => {
+    const { loadFont, loadRenderer } = await import('./renderer.js');
+    const font = await loadFont();
+    const calls = { instantiateStreaming: 0, arrayBuffer: 0, instantiate: 0 };
+    let fetchedResponse;
+    let nativeError;
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      fetchedResponse = await fetch(...args);
+      return fetchedResponse;
+    };
+    const arrayBuffer = Response.prototype.arrayBuffer;
+    Response.prototype.arrayBuffer = function () {
+      calls.arrayBuffer++;
+      if (this !== fetchedResponse) throw new Error('Expected to read the fetched response');
+      return arrayBuffer.call(this);
+    };
+    for (const method of ['instantiateStreaming', 'instantiate']) {
+      const instantiate = WebAssembly[method];
+      WebAssembly[method] = async (...args) => {
+        calls[method]++;
+        if (method === 'instantiateStreaming' && args[0] !== fetchedResponse) {
+          throw new Error('Expected to stream the fetched response');
+        }
+        try {
+          return await instantiate(...args);
+        } catch (error) {
+          nativeError = error;
+          throw error;
+        }
+      };
+    }
+
+    let renderer;
+    try {
+      renderer = await loadRenderer(target, font);
+    } catch (error) {
+      return { calls, error: {
+        name: error.name, message: error.message, bodyUsed: fetchedResponse?.bodyUsed,
+        nativeCompileError: error === nativeError && error instanceof WebAssembly.CompileError,
+      } };
+    }
+    const canvas = document.querySelector('canvas');
+    const axis = { size: 42, titleSize: 0, spacing: 50, fontSize: 12, title: '' };
+    renderer.prepare({
+      width: 320, height: 200, dpr: 1, xAxis: axis, yAxis: axis,
+      series: [{ color: '#c1121f', width: 2 }],
+      operations: [{ kind: 'data', x: [0, 1, 2], series: [[1, 3, 1]] }],
+    }, canvas);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    const output = {
+      size: [canvas.width, canvas.height], sample: renderer.sampleAt(1),
+      red: rgba.some((value, i) => i % 4 === 0 && value > rgba[i + 2]),
+      rgbaHash: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rgba))),
+    };
+    renderer.destroy();
+    return { calls, output };
+  }, target);
+}
+
+async function checkWasmLoads(browser, origin, wasmResponses) {
+  const noWasmCalls = { instantiateStreaming: 0, arrayBuffer: 0, instantiate: 0 };
+  let reference;
+  for (const wasm of wasmResponses.values()) {
+    if (wasm.name === 'canonical') {
+      await checkPage(browser, origin, wasm.prefix, wasmHost,
+        runtime.filter(name => name !== wasmAsset), async page => {
+          const { calls, output, error } = await captureRendererLoad(page, 'js');
+          assert.equal(error, undefined);
+          assert.deepEqual(calls, noWasmCalls);
+          assert.deepEqual(output.size, [320, 200]);
+          assert.deepEqual(output.sample, [1, [3]]);
+          assert.equal(output.red, true);
+          reference = output;
+        });
+      assert.deepEqual(wasm.requests, []);
+    }
+
+    await checkPage(browser, origin, wasm.prefix, wasmHost,
+      runtime.filter(name => name !== 'assets/bridge.js'), async page => {
+        const { calls, output, error } = await captureRendererLoad(page, 'wasm-gc');
+        if (wasm.status !== 200) {
+          assert.deepEqual(calls, noWasmCalls, wasm.name);
+          assert.equal(error?.name, 'Error', wasm.name);
+          assert.match(error.message, new RegExp(`\\b${wasm.status}\\b`));
+          assert.equal(error.bodyUsed, false, wasm.name);
+          return;
+        }
+        assert.deepEqual(calls, wasm.streaming
+          ? { instantiateStreaming: 1, arrayBuffer: 0, instantiate: 0 }
+          : { instantiateStreaming: 0, arrayBuffer: 1, instantiate: 1 }, wasm.name);
+        if (wasm.body !== undefined) {
+          assert.equal(error?.nativeCompileError, true, wasm.name);
+        } else {
+          assert.equal(error, undefined, wasm.name);
+          assert.deepEqual(output, reference, wasm.name);
+        }
+      }, { wasmResponse: wasm });
+    assert.deepEqual(wasm.requests, ['GET'], wasm.name);
+  }
+  console.log('PASS detached WasmGC loads under /apps/: exact RGBA and sample, MIME dispatch, HTTP errors and native compile failures');
+}
+
 export async function checkStaticBundle(browser, checkIntegrity) {
   const fixture = await readFile(new URL('./browser-embed.html', import.meta.url), 'utf8');
   await mkdir('test-results', { recursive: true });
@@ -859,7 +991,16 @@ export async function checkStaticBundle(browser, checkIntegrity) {
     for (const prefix of prefixes) {
       await cp(bundle, join(root, prefix), { recursive: true });
     }
-    server = await startStaticServer(root);
+    const wasmResponses = new Map();
+    for (const scenario of wasmCases) {
+      const prefix = `/apps/${scenario.name}/nested/charts/`;
+      await cp(bundle, join(root, prefix), { recursive: true });
+      await writeFile(join(root, prefix, wasmHost),
+        '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><canvas></canvas>');
+      wasmResponses.set(prefix + wasmAsset, { status: 200, ...scenario, prefix, requests: [] });
+    }
+    server = await startStaticServer(root, wasmResponses);
+    await checkWasmLoads(browser, server.origin, wasmResponses);
     for (const [index, prefix] of prefixes.entries()) {
       for (const name of ['', 'index.html']) {
         const response = await fetch(server.origin + prefix + name);

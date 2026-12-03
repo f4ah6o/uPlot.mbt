@@ -39,9 +39,11 @@ pub struct Chart {
 pub fn Chart::draw(Self) -> @canvas.Canvas
 pub fn Chart::layout(Self) -> Layout
 pub fn Chart::new(Double, Double, Double, Axis, Axis, Array[Series], Bytes) -> Self raise ChartError
-pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool]) -> Self raise ChartError
+pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool], path_styles? : Array[PathStyle]) -> Self raise ChartError
+pub fn Chart::pos_to_val(Self, Double, ScaleAxis, canvas? : Bool) -> Double
 pub fn Chart::set_data(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
 pub fn Chart::set_view(Self, Domain, Domain) -> Unit raise ChartError
+pub fn Chart::val_to_pos(Self, Double, ScaleAxis, canvas? : Bool) -> Double
 
 pub(all) enum Domain {
   Auto
@@ -56,6 +58,12 @@ pub(all) struct Layout {
   x_ticks : Array[PositionedTick]
   y_ticks : Array[PositionedTick]
   paths : Array[Array[Array[Point]]]
+}
+
+pub(all) enum PathStyle {
+  Linear
+  StepAfter
+  StepBefore
 }
 
 #derive(@json.ToJson)
@@ -90,6 +98,11 @@ pub(all) enum Sample {
   Value(Double)
   Null
   Undefined
+}
+
+pub(all) enum ScaleAxis {
+  X
+  Y
 }
 
 pub(all) struct Series {

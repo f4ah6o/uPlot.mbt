@@ -176,3 +176,55 @@ async test "too many automatic Y intervals reject the update atomically" {
   assert_true(chart.layout().x_range == { min: 0, max: 100, })
   assert_true(chart.layout().y_range == { min: 0, max: 100, })
 }
+
+///|
+async test "path styles are optional, checked, and copied per series" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let x_axis = @uplot.Axis::new("Time", 28, 50)
+  let y_axis = @uplot.Axis::new("Value", 56, 30)
+  let series : Array[@uplot.Series] = [
+    { color: @canvas.Color::black(), width: 2, },
+  ]
+  let rejected = try {
+    ignore(
+      @uplot.Chart::new_with_options(
+        640,
+        360,
+        1,
+        x_axis,
+        y_axis,
+        series,
+        font,
+        path_styles=[StepAfter, StepBefore],
+      ),
+    )
+    false
+  } catch {
+    @uplot.InvalidSeries => true
+    _ => false
+  }
+  assert_true(rejected)
+
+  let defaults = @uplot.Chart::new(640, 360, 1, x_axis, y_axis, series, font)
+  let styles : Array[@uplot.PathStyle] = [StepAfter]
+  let stepped = @uplot.Chart::new_with_options(
+    640,
+    360,
+    1,
+    x_axis,
+    y_axis,
+    series,
+    font,
+    path_styles=styles,
+  )
+  styles[0] = Linear
+  let data = [[@uplot.Sample::Value(1), Value(2)]]
+  defaults.set_data([0, 1], data)
+  stepped.set_data([0, 1], data)
+  guard defaults.layout().paths is [[[start, end]]] else {
+    fail("expected the default two-point line")
+  }
+  assert_true(
+    stepped.layout().paths == [[[start, { x: end.x, y: start.y, }, end]]],
+  )
+}

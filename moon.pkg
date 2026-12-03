@@ -5,3 +5,7 @@ import {
   "moonbitlang/core/math",
   "moonbitlang/core/json",
 }
+
+import {
+  "moonbitlang/x/fs" @test_fs,
+} for "wbtest"

@@ -112,6 +112,66 @@ function checkDestroyed(renderer, config, canvas) {
   assert.equal(renderer.range(unread), null);
 }
 
+test('js: generated RGBA bytes and observable fallback writes', async () => {
+  const api = await import('../_build/js/release/build/bridge/bridge.js');
+  function bridgeInput(bytes) {
+    const input = api.new_input(bytes.length);
+    for (let i = 0; i < bytes.length; i++) api.set_input_byte(input, i, bytes[i]);
+    return input;
+  }
+  const config = chartConfig({ width: 224, height: 144, dpr: 1 });
+  const handle = api.new_renderer(bridgeInput(font));
+  api.prepare(handle, bridgeInput(Buffer.from(JSON.stringify(config))));
+  api.create(handle);
+  api.apply(handle, 0);
+  const pixels = api.render(handle);
+  assert.equal(Object.getPrototypeOf(pixels), Uint8Array.prototype);
+  assert.equal(pixels.length, config.width * config.height * 4);
+  assert.ok(pixels.every((byte, i) => api.byte_at(pixels, i) === byte));
+
+  const renderer = await loadRenderer('js', font);
+  let reads = 0;
+  let writes = 0;
+  let draws = 0;
+  let limit = 4;
+  let destroyOnData = false;
+  const data = new Proxy({}, {
+    get(_, key) {
+      assert.equal(key, 'length');
+      reads++;
+      return limit;
+    },
+    getPrototypeOf() { assert.fail('fallback inspected a proxy prototype'); },
+    set(_, key, byte) {
+      assert.equal(+key, writes);
+      assert.equal(byte, pixels[writes++]);
+      return true;
+    },
+  });
+  const canvas = new Canvas();
+  canvas.context.createImageData = (width, height) => ({
+    width, height, get data() {
+      if (destroyOnData) renderer.destroy();
+      return data;
+    },
+  });
+  canvas.context.putImageData = () => { draws++; };
+  renderer.prepare(config, canvas);
+  renderer.create();
+  renderer.apply(0);
+  renderer.draw();
+  assert.deepEqual([reads, writes, draws], [5, 4, 1]);
+
+  [reads, writes, limit] = [0, 0, pixels.length + 1];
+  assert.throws(() => renderer.draw(), /Index out of bounds/);
+  assert.deepEqual([reads, writes, draws], [pixels.length + 1, pixels.length, 1]);
+
+  destroyOnData = true;
+  renderer.draw();
+  renderer.draw();
+  assert.deepEqual([reads, writes, draws], [pixels.length + 1, pixels.length, 1]);
+});
+
 for (const target of ['js', 'wasm-gc']) {
   test(`${target}: plotBox bridge work stays bounded as the rendered path grows`, async t => {
     const { renderer } = await setup(t, target);

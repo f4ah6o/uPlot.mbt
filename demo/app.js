@@ -1,6 +1,7 @@
 import { loadFont, loadRenderer } from './renderer.js';
 
 const canvas = document.querySelector('canvas');
+const dragOverlay = document.querySelector('#x-drag');
 const target = document.querySelector('#target');
 const data = document.querySelector('#data');
 const rangeForm = document.querySelector('#x-range');
@@ -40,6 +41,8 @@ const chart = {
 let renderer;
 let plot;
 let plotCssWidth;
+let xDomain;
+let drag = null;
 let firstSample = 0;
 let endSample = 0;
 let selected = null;
@@ -48,9 +51,11 @@ let confirmedX = null;
 const font = loadFont();
 
 function paint() {
+  cancelDrag();
   renderer.draw();
   const { x_range, y_range, plot: nextPlot } = renderer.layout();
   plot = nextPlot;
+  xDomain = x_range;
   plotCssWidth = renderer.xValToPos(x_range.max);
   const { x } = chart.operations[dataset];
   firstSample = sampleBound(x, x_range.min, false);
@@ -138,8 +143,7 @@ for (const [button, direction] of [[previous, -1], [next, 1]]) {
   });
 }
 
-canvas.addEventListener('pointermove', event => {
-  if (event.pointerType === 'touch' || !plot || data.disabled) return;
+function plotHit(event) {
   const rect = canvas.getBoundingClientRect();
   const x = (event.clientX - rect.left) / rect.width * canvas.width - plot.left;
   const y = (event.clientY - rect.top) / rect.height * canvas.height - plot.top;
@@ -147,13 +151,103 @@ canvas.addEventListener('pointermove', event => {
   const xTolerance = 4 * Number.EPSILON * canvas.width;
   const yTolerance = 4 * Number.EPSILON * canvas.height;
   if (!(x >= -xTolerance && x <= plot.width + xTolerance &&
-        y >= -yTolerance && y <= plot.height + yTolerance)) {
+        y >= -yTolerance && y <= plot.height + yTolerance)) return null;
+  return { rect, fraction: Math.max(0, Math.min(1, x / plot.width)) };
+}
+
+const dragThreshold = 5;
+
+function cancelDrag() {
+  if (!drag) return;
+  const { pointerId } = drag;
+  drag = null;
+  if (!dragOverlay.hidden) dragOverlay.hidden = true;
+  if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (drag || event.pointerType !== 'mouse' || !event.isPrimary ||
+      event.button !== 0 || event.buttons !== 1 || !plot || data.disabled) return;
+  const hit = plotHit(event);
+  if (!hit || !Number.isFinite(xDomain.max - xDomain.min) || !(xDomain.min < xDomain.max)) return;
+  const { rect, fraction } = hit;
+  const surface = dragOverlay.parentElement.getBoundingClientRect();
+  if (!(surface.width > 0 && surface.height > 0)) return;
+  const left = rect.left + plot.left / canvas.width * rect.width;
+  const width = plot.width / canvas.width * rect.width;
+  const top = rect.top + plot.top / canvas.height * rect.height;
+  const height = plot.height / canvas.height * rect.height;
+  try {
+    canvas.setPointerCapture(event.pointerId);
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
+  } catch {
+    return;
+  }
+  // Project viewport geometry into the overlay's containing block once.
+  drag = {
+    pointerId: event.pointerId, start: fraction * width, left, width, domain: xDomain, end: null,
+    overlayLeft: (left - surface.left) / surface.width * 100,
+    overlayScale: 100 / surface.width,
+    overlayTop: (top - surface.top) / surface.height * 100 + '%',
+    overlayHeight: height / surface.height * 100 + '%',
+  };
+});
+
+function dragPosition(clientX) {
+  return Math.max(0, Math.min(drag.width, clientX - drag.left));
+}
+
+function updateDrag(event) {
+  if (event.pointerId !== drag.pointerId) return;
+  if (event.buttons !== 1) {
+    cancelDrag();
+    return;
+  }
+  const end = dragPosition(event.clientX);
+  if (end === drag.end) return;
+  drag.end = end;
+  const span = Math.abs(end - drag.start);
+  if (span < dragThreshold) {
+    if (!dragOverlay.hidden) dragOverlay.hidden = true;
+    return;
+  }
+  dragOverlay.style.left = drag.overlayLeft + Math.min(drag.start, end) * drag.overlayScale + '%';
+  dragOverlay.style.width = span * drag.overlayScale + '%';
+  if (dragOverlay.hidden) {
+    dragOverlay.style.top = drag.overlayTop;
+    dragOverlay.style.height = drag.overlayHeight;
+    restoreSample();
+    dragOverlay.hidden = false;
+  }
+}
+
+canvas.addEventListener('pointerup', event => {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const end = dragPosition(event.clientX);
+  const { start, width, domain } = drag;
+  cancelDrag();
+  if (event.button !== 0 || Math.abs(end - start) < dragThreshold) return;
+  const valueAt = position => position === width ? domain.max :
+    domain.min + (position / width) * (domain.max - domain.min);
+  const min = valueAt(Math.min(start, end));
+  const max = valueAt(Math.max(start, end));
+  if (min < max) applyXRange(min, max);
+});
+
+canvas.addEventListener('pointermove', event => {
+  if (drag) {
+    updateDrag(event);
+    return;
+  }
+  if (event.pointerType === 'touch' || (event.pointerType === 'mouse' && (event.buttons & 1)) ||
+      !plot || data.disabled) return;
+  const hit = plotHit(event);
+  if (!hit) {
     restoreSample();
     return;
   }
-  const fraction = Math.max(0, Math.min(1, x / plot.width));
   try {
-    const match = renderer.nearestXSample(fraction * plotCssWidth);
+    const match = renderer.nearestXSample(hit.fraction * plotCssWidth);
     if (match !== null) {
       showSample(sampleText(match[0]));
       return;
@@ -163,15 +257,34 @@ canvas.addEventListener('pointermove', event => {
   }
   restoreSample();
 });
-for (const type of ['pointerleave', 'pointercancel']) {
+canvas.addEventListener('pointerleave', event => {
+  if (!drag && event.pointerType !== 'touch') restoreSample();
+});
+for (const type of ['pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, event => {
-    if (event.pointerType !== 'touch') restoreSample();
+    if (drag && event.pointerId === drag.pointerId) cancelDrag();
+    if (!drag && event.pointerType !== 'touch') restoreSample();
   });
 }
-window.addEventListener('scroll', restoreSample, { capture: true, passive: true });
-window.addEventListener('resize', restoreSample);
+function resetPointerInteraction() {
+  cancelDrag();
+  restoreSample();
+}
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && drag) resetPointerInteraction();
+});
+window.addEventListener('scroll', resetPointerInteraction, { capture: true, passive: true });
+window.addEventListener('resize', resetPointerInteraction);
+let canvasSize;
+new ResizeObserver(([{ contentRect: { width, height } }]) => {
+  if (canvasSize && (width !== canvasSize.width || height !== canvasSize.height)) {
+    resetPointerInteraction();
+  }
+  canvasSize = { width, height };
+}).observe(canvas);
 
 async function switchRenderer() {
+  cancelDrag();
   target.disabled = data.disabled = rangeControls.disabled = true;
   firstSample = endSample = 0;
   syncSampleButtons();
@@ -197,6 +310,7 @@ async function switchRenderer() {
 
 target.addEventListener('change', switchRenderer);
 data.addEventListener('click', () => {
+  cancelDrag();
   const nextDataset = 1 - dataset;
   renderer.apply(nextDataset);
   dataset = nextDataset;
@@ -221,6 +335,10 @@ rangeForm.addEventListener('submit', event => {
     showRangeError('Minimum X must be less than maximum X.', [minX, maxX]);
     return;
   }
+  applyXRange(min, max);
+});
+
+function applyXRange(min, max) {
   if (!renderer.setXRange(min, max)) {
     showRangeError('This X range cannot be displayed. Choose a different minimum or maximum.', [minX, maxX]);
     return;
@@ -228,7 +346,7 @@ rangeForm.addEventListener('submit', event => {
   confirmedX = { min, max };
   syncRangeFields();
   paint();
-});
+}
 document.querySelector('#reset-x').addEventListener('click', () => {
   if (rangeControls.disabled) return;
   if (!renderer.resetXRange()) {

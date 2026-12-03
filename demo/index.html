@@ -12,6 +12,10 @@
     button, select { color: inherit; background: white; border: 1px solid #a0abbb; border-radius: .35rem; padding: .45rem .65rem; font: inherit; }
     .chart { margin-top: 1rem; overflow-x: auto; background: white; border: 1px solid #d5dce6; border-radius: .5rem; }
     canvas { display: block; }
+    .sample-controls { margin-top: .75rem; }
+    .sample-controls button { min-height: 44px; }
+    button[aria-disabled="true"] { background: #e8edf4; color: #546177; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     [role="status"] { min-height: 1.5em; }
   </style>
   <script type="module" src="./app.js"></script>
@@ -29,8 +33,13 @@
       <button id="view" type="button" disabled>Zoom in</button>
     </div>
     <div class="chart"><canvas aria-label="Value over time, with a gap in the data" role="img" aria-describedby="sample"></canvas></div>
-    <p id="sample">Move the pointer over the plot to inspect a sample.</p>
-    <p role="status">Loading chart…</p>
+    <div class="controls sample-controls" role="group" aria-label="Sample navigation">
+      <button id="previous-sample" type="button" aria-disabled="true">Previous sample</button>
+      <button id="next-sample" type="button" aria-disabled="true">Next sample</button>
+    </div>
+    <p id="sample">Use the sample buttons or move the pointer over the plot to inspect a sample.</p>
+    <div id="sample-announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <p id="chart-status" role="status">Loading chart…</p>
   </main>
 </body>
 </html>

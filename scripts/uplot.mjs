@@ -10,6 +10,7 @@ import {
 import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
+import { checkSampleControls } from './demo-samples.mjs';
 import { checkNearestX, checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -19,7 +20,7 @@ import {
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const targets = ['js', 'wasm-gc', 'native'];
 const browsers = targets.slice(0, 2);
-const samplePrompt = 'Move the pointer over the plot to inspect a sample.';
+const samplePrompt = 'Use the sample buttons or move the pointer over the plot to inspect a sample.';
 const vlmkit = resolve('node_modules/.bin/vlmkit');
 const upstreamSha = '2cf3fca2d05ae2336f7a8a669a803db518b25690';
 const fontSha = '659809eda7ec80537c26fcc286990c183a71dab0';
@@ -542,6 +543,7 @@ if (command === 'demo') {
           await demoCheck(browser, demo.url);
           console.log('PASS standalone demo: renderers, nearest X, data updates, zoom, desktop and mobile');
           await demoFractionalEdges(browser, demo.url);
+          await checkSampleControls(browser, demo.url, browsers, samplePrompt);
           const url = demo.url + '/demo/index.html';
           for (const [group, gate, options] of [
             ['check', 'integrity', ['--viewports', '800,375']],

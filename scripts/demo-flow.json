@@ -6,20 +6,28 @@
       "expect": [{ "assert": "text", "selector": "#view", "contains": "Reset zoom" }]
     },
     {
+      "do": { "action": "click", "selector": "#next-sample" },
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
+    },
+    {
       "do": { "action": "hover", "selector": "canvas" },
       "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
     },
     {
       "do": { "action": "hover", "selector": "#target" },
-      "expect": [{ "assert": "text", "selector": "#sample", "contains": "Move the pointer over the plot" }]
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
     },
     {
       "do": { "action": "click", "selector": "#view" },
       "expect": [{ "assert": "text", "selector": "#view", "contains": "Zoom in" }]
     },
     {
-      "do": { "action": "hover", "selector": "canvas" },
+      "do": { "action": "click", "selector": "#next-sample" },
       "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 2 · Value gap (null)" }]
+    },
+    {
+      "do": { "action": "click", "selector": "#previous-sample" },
+      "expect": [{ "assert": "text", "selector": "#sample", "contains": "X 1 · Value 2" }]
     }
   ]
 }

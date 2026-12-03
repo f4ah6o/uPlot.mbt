@@ -19,6 +19,7 @@ pub struct Case {
   series : Array[@uplot.mbt.Series]
   y_auto_range : @uplot.mbt.YAutoRange
   span_gaps : Array[Bool]
+  path_styles : Array[@uplot.mbt.PathStyle]
   operations : Array[Operation]
 }
 pub fn Case::apply(Self, @uplot.mbt.Chart, Int32) -> Unit raise

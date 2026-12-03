@@ -8,6 +8,7 @@ pub struct Case {
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
   span_gaps : Array[Bool]
+  path_styles : Array[@uplot.PathStyle]
   operations : Array[Operation]
 }
 
@@ -133,6 +134,14 @@ pub fn Case::parse(text : String) -> Case raise {
         _ => raise InvalidFixture("invalid spanGaps")
       }
     }),
+    path_styles: styles.map(style => {
+      match optional_field(style, "pathStyle") {
+        None | Some(String("linear")) => Linear
+        Some(String("stepAfter")) => StepAfter
+        Some(String("stepBefore")) => StepBefore
+        _ => raise InvalidFixture("invalid pathStyle")
+      }
+    }),
     operations: items(field(config, "operations")).map(operation),
   }
 }
@@ -149,6 +158,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     font,
     y_auto_range=self.y_auto_range,
     span_gaps=self.span_gaps,
+    path_styles=self.path_styles,
   )
 }
 

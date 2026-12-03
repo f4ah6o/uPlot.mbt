@@ -80,6 +80,15 @@ function axisOptions(axis, side) {
   };
 }
 
+function seriesPath(style) {
+  switch (style) {
+    case 'linear': return uPlot.paths.linear();
+    case 'stepAfter': return uPlot.paths.stepped({ align: 1 });
+    case 'stepBefore': return uPlot.paths.stepped({ align: -1 });
+    default: throw new Error(`Unknown path style: ${style}`);
+  }
+}
+
 export function prepareUpstream(config) {
   const data = config.operations.map(op => op.kind === 'data' ? dataFor(op) : null);
   const tickAware = config.yAutoRange === 'tickAware';
@@ -98,6 +107,7 @@ export function prepareUpstream(config) {
     series: [{}, ...config.series.map(style => ({
       stroke: style.color, width: style.width, points: { show: false }, pxAlign: 0,
       spanGaps: style.spanGaps ?? false,
+      ...(style.pathStyle === undefined ? {} : { paths: seriesPath(style.pathStyle) }),
     }))],
   };
   const host = document.querySelector('#upstream');

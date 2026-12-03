@@ -28,6 +28,14 @@ pub(all) struct Series {
 }
 
 ///|
+/// The geometry used to connect adjacent samples in a series.
+pub(all) enum PathStyle {
+  Linear
+  StepAfter
+  StepBefore
+}
+
+///|
 pub(all) enum Domain {
   Auto
   Explicit(Range)
@@ -87,8 +95,10 @@ pub struct Chart {
   priv series : Array[Series]
   priv y_auto_range : YAutoRange
   priv span_gaps : Array[Bool]
+  priv path_styles : Array[PathStyle]
   priv font : @font.TTFont
   priv plot : PlotBox
+  priv plot_css_width : Double
   priv plot_css_height : Double
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
@@ -141,8 +151,8 @@ pub fn Chart::new(
 }
 
 ///|
-/// Configure the automatic Y range and which series connect across nulls.
-/// An empty span_gaps array uses the default (false) for every series.
+/// Configure the automatic Y range, connectivity across nulls, and path style.
+/// Empty arrays default to false for span_gaps and Linear for path_styles.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -153,6 +163,7 @@ pub fn Chart::new_with_options(
   font_bytes : Bytes,
   y_auto_range~ : YAutoRange = Padded,
   span_gaps~ : Array[Bool] = [],
+  path_styles~ : Array[PathStyle] = [],
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let left = OUTER_PADDING + y_axis.extent()
@@ -175,6 +186,9 @@ pub fn Chart::new_with_options(
     raise InvalidAxis
   }
   guard span_gaps.is_empty() || span_gaps.length() == series.length() else {
+    raise InvalidSeries
+  }
+  guard path_styles.is_empty() || path_styles.length() == series.length() else {
     raise InvalidSeries
   }
   for style in series {
@@ -202,6 +216,7 @@ pub fn Chart::new_with_options(
     Auto,
     y_auto_range,
     span_gaps,
+    path_styles,
   )
   {
     pixel_width: (w + 0.5).floor().to_int(),
@@ -212,8 +227,10 @@ pub fn Chart::new_with_options(
     series: series.copy(),
     y_auto_range,
     span_gaps: span_gaps.copy(),
+    path_styles: path_styles.copy(),
     font,
     plot,
+    plot_css_width: plot_width,
     plot_css_height: plot_height,
     x: [],
     values,
@@ -283,6 +300,7 @@ fn Chart::make_layout(
     y_view,
     self.y_auto_range,
     self.span_gaps,
+    self.path_styles,
   )
 }
 
@@ -367,16 +385,6 @@ fn y_layout(
 }
 
 ///|
-fn x_position(plot : PlotBox, range : Range, value : Double) -> Double {
-  plot.left + plot.width * ((value - range.min) / (range.max - range.min))
-}
-
-///|
-fn y_position(plot : PlotBox, range : Range, value : Double) -> Double {
-  plot.top + plot.height * (1.0 - (value - range.min) / (range.max - range.min))
-}
-
-///|
 fn build_layout(
   plot : PlotBox,
   width : Double,
@@ -389,6 +397,7 @@ fn build_layout(
   y_view : Domain,
   y_auto_range : YAutoRange,
   span_gaps : Array[Bool],
+  path_styles : Array[PathStyle],
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto => auto_x(x)
@@ -422,6 +431,11 @@ fn build_layout(
       y_range,
       plot,
       !span_gaps.is_empty() && span_gaps[index],
+      path_style=if path_styles.is_empty() {
+        Linear
+      } else {
+        path_styles[index]
+      },
     )
   })
   { plot, x_range, y_range, x_ticks, y_ticks, paths, }
@@ -475,17 +489,20 @@ fn clip_segment(
   x : Range,
   y : Range,
   plot : PlotBox,
+  preserve_constant_axes~ : Bool,
 ) -> (Point, Point)? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
   let start = max_num(x0, y0)
   let stop = min_num(x1, y1)
   guard start < stop else { return None }
+  // Keep axis-aligned steps exact when clipping interpolates the other axis.
+  let constant_x = preserve_constant_axes && a.x == b.x
+  let constant_y = preserve_constant_axes && a.y == b.y
   fn project(t) {
-    {
-      x: x_position(plot, x, interpolate(a.x, b.x, t, x)),
-      y: y_position(plot, y, interpolate(a.y, b.y, t, y)),
-    }
+    let x_value = if constant_x { a.x } else { interpolate(a.x, b.x, t, x) }
+    let y_value = if constant_y { a.y } else { interpolate(a.y, b.y, t, y) }
+    { x: x_position(plot, x, x_value), y: y_position(plot, y, y_value), }
   }
   Some((project(start), project(stop)))
 }
@@ -498,10 +515,44 @@ fn series_paths(
   y_range : Range,
   plot : PlotBox,
   span_gaps : Bool,
+  path_style~ : PathStyle = Linear,
 ) -> Array[Array[Point]] {
   let paths : Array[Array[Point]] = []
   let mut previous : Point? = None
   let mut active : Array[Point]? = None
+  let stepped = !(path_style is Linear)
+  fn append_segment(from : Point, to : Point) {
+    match
+      clip_segment(
+        from,
+        to,
+        x_range,
+        y_range,
+        plot,
+        preserve_constant_axes=stepped,
+      ) {
+      Some((a, b)) if a != b =>
+        match active {
+          Some(path) if path[path.length() - 1] == a => path.push(b)
+          _ => {
+            let path = [a, b]
+            paths.push(path)
+            active = Some(path)
+          }
+        }
+      Some(_) if stepped => ()
+      _ => active = None
+    }
+  }
+  fn append_step(from : Point, corner : Point, to : Point) {
+    // Equal X or Y can collapse a leg without interrupting the path.
+    if from != corner {
+      append_segment(from, corner)
+    }
+    if corner != to {
+      append_segment(corner, to)
+    }
+  }
   for index, sample in samples {
     match sample {
       Undefined => ()
@@ -513,17 +564,10 @@ fn series_paths(
       Value(y) => {
         let point = { x: x[index], y, }
         if previous is Some(last) {
-          match clip_segment(last, point, x_range, y_range, plot) {
-            Some((a, b)) if a != b =>
-              match active {
-                Some(path) if path[path.length() - 1] == a => path.push(b)
-                _ => {
-                  let path = [a, b]
-                  paths.push(path)
-                  active = Some(path)
-                }
-              }
-            _ => active = None
+          match path_style {
+            Linear => append_segment(last, point)
+            StepAfter => append_step(last, { x: point.x, y: last.y, }, point)
+            StepBefore => append_step(last, { x: last.x, y: point.y, }, point)
           }
         }
         previous = Some(point)

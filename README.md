@@ -1,6 +1,6 @@
 # uPlot.mbt
 
-MoonBit の線形折れ線チャートです。共通の描画コードが RGBA8 を生成し、ブラウザでは JS と WasmGC の Canvas、native では PNG に出力します。
+MoonBit の直線・階段線チャートです。共通の描画コードが RGBA8 を生成し、ブラウザでは JS と WasmGC の Canvas、native では PNG に出力します。
 
 ## 実行
 
@@ -23,11 +23,12 @@ moon run scripts/uplot.mbtx -- verify
 
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range` と `span_gaps` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
 - `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
+- `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
 Y の自動範囲には、X の表示区間内にある数値を使います。
@@ -37,11 +38,17 @@ Y の自動範囲には、X の表示区間内にある数値を使います。
 不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。
 `TickAware` で目盛を構成できない数値範囲は `InvalidRange`、目盛の区間数が 100,000 を超える場合は `InvalidAxis` になります。
 
+`Chart::val_to_pos` と `Chart::pos_to_val` は、現在の表示範囲を使って `ScaleAxis::X` または `ScaleAxis::Y` の値と座標を相互に変換します。
+既定では描画領域の左上を原点とする CSS px を使い、`canvas=true` では Canvas の左上を原点とする実ピクセルを使います。
+小数 DPR でも、Canvas 座標との変換には `Chart::layout` が返す描画領域の位置と寸法を使います。
+Y 座標は画面下向きに増え、表示範囲外の値や座標は外挿します。
+
 `Chart::layout` は範囲、実ピクセル単位の描画領域・目盛位置、クリップ済みの折れ線を返します。`Chart::draw` は白背景の `Canvas` を返します。native ではそのまま `Canvas::to_png()` を呼び出せます。型と引数の一覧は [pkg.generated.mbti](pkg.generated.mbti) にあります。
 
 ## upstream との互換範囲
 
 固定 upstream との比較では、DPR 1 と 2 で、データ更新、ズーム、明示 Y への切り替え、自動 Y への復帰を確認します。
+直線と両方向の階段線を含むチャートでは、初回描画、欠損をまたぐ階段線、データ更新、X・Y のズームを比較します。
 狭い X 範囲では区間内の数値だけを Y の計算対象とするため、upstream が範囲外の最近傍点を含めた場合に差が出ます。
 複数点を含むデータで幅が `1e-16` 未満の明示範囲は、upstream では無視されます。
 MoonBit では両端と幅が有限で、幅が正なら扱えます。

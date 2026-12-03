@@ -10,6 +10,7 @@ import {
 import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
+import { checkRendererIsolation } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
   segmentPairs, verifyInk, visibleSegments,
@@ -428,6 +429,7 @@ if (command === 'demo') {
           assert.equal(row.id, expected.ranges[index].id);
           compareRange(row.range, expected.ranges[index].range, `recorded ${row.id}`);
         }
+        await checkRendererIsolation(browser, server.url, configs[0]);
       }
       const cases = await verifyCases(browser, server.url, configs, ranges, record, expected);
       if (record) {

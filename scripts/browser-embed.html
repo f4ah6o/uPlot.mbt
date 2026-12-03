@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Independent renderer consumer</title>
+<link rel="icon" href="data:,">
+<canvas id="js" aria-label="JavaScript test chart"></canvas>
+<canvas id="wasm-gc" aria-label="WasmGC test chart"></canvas>
+<output id="sample"></output>
+<script type="module">
+  import { loadFont, loadRenderer } from '../renderer.js';
+
+  const font = await loadFont();
+  const sample = document.querySelector('#sample');
+  const charts = {};
+  for (const [target, offset] of [['js', 0], ['wasm-gc', 10]]) {
+    const canvas = document.getElementById(target);
+    const renderer = await loadRenderer(target, font);
+    renderer.prepare({
+      width: 320, height: 200, dpr: 1,
+      xAxis: { title: 'Time', size: 28, titleSize: 24, spacing: 50, fontSize: 12 },
+      yAxis: { title: 'Value', size: 56, titleSize: 24, spacing: 30, fontSize: 12 },
+      series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
+      operations: [{
+        kind: 'data',
+        x: [0, 1, 2, 3, 4].map(x => x + offset),
+        series: [[1, 2, null, 4, 5], [8, 7, { kind: 'undefined' }, 5, 4]],
+      }],
+    }, canvas);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    canvas.addEventListener('pointermove', event => {
+      const { left, top, width, height } = renderer.layout().plot;
+      const x = event.offsetX - left;
+      const y = event.offsetY - top;
+      const hit = x >= 0 && x <= width && y >= 0 && y <= height
+        ? renderer.nearestXSample(x) : null;
+      const row = hit && renderer.sampleAt(hit[0]);
+      sample.textContent = row ? [target, row[0], ...row[1].map(String)].join(' ') : '';
+    });
+    charts[target] = renderer;
+  }
+  window.charts = charts;
+</script>
+</html>

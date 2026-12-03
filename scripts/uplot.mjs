@@ -10,6 +10,7 @@ import {
 import { chromium } from 'playwright';
 import { rangeNum } from '../vendor/uplot/utils.mjs';
 import { startServer } from './server.mjs';
+import { checkBundleFiles, checkStaticBundle } from './browser-bundle.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkDragZoom } from './demo-drag.mjs';
 import { checkNearestX, checkRawRows, checkRendererIsolation } from './renderer-browser.mjs';
@@ -390,6 +391,13 @@ async function mutationCheck(browser, url, config) {
     writeFileSync(source, original.replace(gap, 'Null => ()'));
     build('js', { cwd: workspace });
     server = await startServer(0, { oracle: true, build: join(workspace, '_build') });
+    const bridge = 'js/release/build/bridge/bridge.js';
+    const mutatedBridge = readFileSync(join(workspace, '_build', bridge));
+    for (const path of ['/_build/' + bridge, '/demo/assets/bridge.js']) {
+      const response = await fetch(server.url + path);
+      assert.equal(response.status, 200, path);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), mutatedBridge, path);
+    }
     const page = await browser.newPage({ deviceScaleFactor: config.dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
@@ -497,6 +505,7 @@ if (command === 'demo') {
   console.log(`Demo running at ${server.url}/demo/index.html`);
 } else {
   const metadata = manifest();
+  if (command === 'verify') await checkBundleFiles();
   const browser = await chromium.launch();
   let server;
   try {
@@ -522,6 +531,7 @@ if (command === 'demo') {
       const record = command === 'record';
       const expected = record ? null : readJson(expectedPath);
       if (!record) {
+        await checkStaticBundle(browser);
         assert.deepEqual(metadata.fixtureHashes, Object.fromEntries([chartInput, rangeInput, expectedPath]
           .map(path => [path, hash(path)])));
         assert.equal(expected.upstream, upstreamSha);

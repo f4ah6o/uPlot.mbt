@@ -1,5 +1,4 @@
-const bridgePath = target => `/_build/${target}/release/build/bridge/bridge`;
-export const fontUrl = '/vendor/cousine/Cousine-Regular.ttf';
+export const fontUrl = new URL('./assets/Cousine-Regular.ttf', import.meta.url).href;
 
 export async function loadFont() {
   const response = await fetch(fontUrl);
@@ -28,9 +27,10 @@ function sizeCanvas(canvas, width, height, image) {
 
 export async function loadRenderer(target, font) {
   if (!['js', 'wasm-gc'].includes(target)) throw new Error('Unknown render target.');
-  const path = bridgePath(target);
-  const api = target === 'js' ? await import(path + '.js') :
-    (await WebAssembly.instantiateStreaming(fetch(path + '.wasm'))).instance.exports;
+  const api = target === 'js' ? await import('./assets/bridge.js') :
+    (await WebAssembly.instantiateStreaming(
+      fetch(new URL('./assets/bridge.wasm', import.meta.url)),
+    )).instance.exports;
 
   function transfer(bytes) {
     const input = api.new_input(bytes.length);

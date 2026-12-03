@@ -5,3 +5,4 @@
 
 /scripts/_build/
 /.vlmkit/
+/dist/browser/

@@ -1,0 +1,12 @@
+Cousine Regular
+  The bundled font is distributed under the SIL Open Font License 1.1.
+  See Cousine-OFL.txt for the copyright and license.
+
+MoonBit
+  The generated JS and WasmGC include MoonBit core code.
+  See MoonBit-LICENSE.txt and MoonBit-NOTICE.txt.
+
+MoonBit dependencies
+  The bridge is built with MoonBit packages from mizchi, Milky2018,
+  moonbit-community, and moonbitlang, under Apache 2.0. The license text
+  is included in MoonBit-LICENSE.txt.

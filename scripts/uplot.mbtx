@@ -33,8 +33,11 @@ async fn verify_moon() -> Unit {
 
 ///|
 async fn main {
-  guard @env.args() is [_, ("verify" | "record" | "demo" | "bench") as command] else {
-    fail("usage: moon run scripts/uplot.mbtx -- <verify|record|demo|bench>")
+  guard @env.args()
+    is [_, "verify" | "record" | "demo" | "bench" | "build-browser" as command] else {
+    fail(
+      "usage: moon run scripts/uplot.mbtx -- <verify|record|demo|bench|build-browser>",
+    )
   }
   if command == "verify" {
     verify_moon()
@@ -43,6 +46,12 @@ async fn main {
     for target in ["js", "wasm-gc"] {
       run("moon", ["build", "--release", "--target", target, "bridge"])
     }
+  }
+  if command == "verify" || command == "build-browser" {
+    run("node", ["scripts/build-browser.mjs"])
+  }
+  if command == "build-browser" {
+    return
   }
   if command == "verify" {
     run("node", ["scripts/renderer.test.mjs"])

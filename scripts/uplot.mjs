@@ -259,7 +259,7 @@ async function verifyCases(browser, url, configList, ranges, record, expected) {
 
 async function mutationCheck(browser, url, config) {
   const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
-  const files = ['moon.mod', 'moon.pkg', 'numeric.mbt', 'chart.mbt', 'draw.mbt', 'bridge', 'support'];
+  const files = ['moon.mod', 'moon.pkg', 'numeric.mbt', 'range_y.mbt', 'chart.mbt', 'draw.mbt', 'bridge', 'support'];
   let server;
   try {
     for (const file of files) cpSync(file, join(workspace, file), { recursive: true });

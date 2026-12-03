@@ -17,6 +17,8 @@ async fn run(program : String, args : Array[String]) -> Unit {
 ///|
 async fn verify_moon() -> Unit {
   let published = @fs.read_binary("pkg.generated.mbti")
+  // Moon check alone does not emit interfaces for non-default backends.
+  run("moon", ["info", "--target", "js,wasm-gc,native", "."])
   for target in ["js", "wasm-gc", "native"] {
     run("moon", ["check", "--target", target])
     run("moon", ["test", "--target", target])

@@ -23,12 +23,30 @@ moon run scripts/uplot.mbtx -- verify
 
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 
-`Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。Y の自動範囲は X の表示区間内にある数値を使います。区間内に数値がなければ `[0, 100]` を使います。不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range` と `span_gaps` を指定できます。
+
+- `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
+- `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
+- `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
+
+`Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
+Y の自動範囲には、X の表示区間内にある数値を使います。
+その区間に数値がなければ `[0, 100]` を使います。
+この空の自動範囲と明示範囲の目盛には、Y 軸の `spacing` を使います。
+チャートの生成時に指定したオプションは、データ更新やズーム後も有効です。
+不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。
+`TickAware` で目盛を構成できない数値範囲は `InvalidRange`、目盛の区間数が 100,000 を超える場合は `InvalidAxis` になります。
 
 `Chart::layout` は範囲、実ピクセル単位の描画領域・目盛位置、クリップ済みの折れ線を返します。`Chart::draw` は白背景の `Canvas` を返します。native ではそのまま `Canvas::to_png()` を呼び出せます。型と引数の一覧は [pkg.generated.mbti](pkg.generated.mbti) にあります。
 
 ## upstream との互換範囲
 
-Y の自動範囲は固定 SHA の数値引数版 `rangeNum(min, max, 0.1, true)` を使います。upstream 既定の tick-aware Y 自動範囲と、DPR に応じた高密度点の間引きは移植範囲外です。狭い X 範囲では区間内の数値だけを Y の計算対象とするため、upstream が範囲外の最近傍点を含めた場合に差が出ます。upstream は複数点を含むデータで幅が `1e-16` 未満の明示範囲を無視します。MoonBit では両端と幅が有限で正なら扱えます。画像比較では upstream の `pxAlign` を `0` に設定します。フォントの字形ラスタライズと線のアンチエイリアスには Chromium との差があります。
+固定 upstream との比較では、DPR 1 と 2 で、データ更新、ズーム、明示 Y への切り替え、自動 Y への復帰を確認します。
+狭い X 範囲では区間内の数値だけを Y の計算対象とするため、upstream が範囲外の最近傍点を含めた場合に差が出ます。
+複数点を含むデータで幅が `1e-16` 未満の明示範囲は、upstream では無視されます。
+MoonBit では両端と幅が有限で、幅が正なら扱えます。
+画像比較では upstream の `pxAlign` を `0` に設定します。
+フォントの字形ラスタライズと線のアンチエイリアスには Chromium との差があります。
+upstream は DPR に応じて高密度な点を間引きます。MoonBit はすべての点を折れ線の計算に使います。
 
 固定 SHA、取得元、ハッシュ、Chromium の版は [manifests/oracle.json](manifests/oracle.json) を参照してください。upstream の MIT 表示は [vendor/uplot/LICENSE](vendor/uplot/LICENSE)、Cousine の OFL は [vendor/cousine/OFL.txt](vendor/cousine/OFL.txt) にあります。

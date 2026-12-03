@@ -34,6 +34,13 @@ pub(all) enum Domain {
 }
 
 ///|
+/// Control how the automatic Y domain is calculated.
+pub(all) enum YAutoRange {
+  Padded
+  TickAware
+}
+
+///|
 #derive(ToJson)
 pub(all) struct PlotBox {
   left : Double
@@ -78,8 +85,11 @@ pub struct Chart {
   priv x_axis : Axis
   priv y_axis : Axis
   priv series : Array[Series]
+  priv y_auto_range : YAutoRange
+  priv span_gaps : Array[Bool]
   priv font : @font.TTFont
   priv plot : PlotBox
+  priv plot_css_height : Double
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
   priv mut current : Layout
@@ -125,6 +135,25 @@ pub fn Chart::new(
   series : Array[Series],
   font_bytes : Bytes,
 ) -> Chart raise ChartError {
+  Chart::new_with_options(
+    width, height, dpr, x_axis, y_axis, series, font_bytes,
+  )
+}
+
+///|
+/// Configure the automatic Y range and which series connect across nulls.
+/// An empty span_gaps array uses the default (false) for every series.
+pub fn Chart::new_with_options(
+  width : Double,
+  height : Double,
+  dpr : Double,
+  x_axis : Axis,
+  y_axis : Axis,
+  series : Array[Series],
+  font_bytes : Bytes,
+  y_auto_range~ : YAutoRange = Padded,
+  span_gaps~ : Array[Bool] = [],
+) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let left = OUTER_PADDING + y_axis.extent()
   let plot_width = width - left - OUTER_PADDING
@@ -144,6 +173,9 @@ pub fn Chart::new(
   }
   guard x_axis.font_size * dpr <= 256 && y_axis.font_size * dpr <= 256 else {
     raise InvalidAxis
+  }
+  guard span_gaps.is_empty() || span_gaps.length() == series.length() else {
+    raise InvalidSeries
   }
   for style in series {
     guard style.width.is_finite() && style.width > 0 && style.width * dpr <= 256 else {
@@ -168,6 +200,8 @@ pub fn Chart::new(
     values,
     Auto,
     Auto,
+    y_auto_range,
+    span_gaps,
   )
   {
     pixel_width: (w + 0.5).floor().to_int(),
@@ -176,8 +210,11 @@ pub fn Chart::new(
     x_axis,
     y_axis,
     series: series.copy(),
+    y_auto_range,
+    span_gaps: span_gaps.copy(),
     font,
     plot,
+    plot_css_height: plot_height,
     x: [],
     values,
     current,
@@ -230,16 +267,22 @@ fn Chart::make_layout(
   x_view : Domain,
   y_view : Domain,
 ) -> Layout raise ChartError {
+  let height = match self.y_auto_range {
+    Padded => self.plot.height / self.dpr
+    TickAware => self.plot_css_height
+  }
   build_layout(
     self.plot,
     self.plot.width / self.dpr,
-    self.plot.height / self.dpr,
+    height,
     self.x_axis,
     self.y_axis,
     x,
     values,
     x_view,
     y_view,
+    self.y_auto_range,
+    self.span_gaps,
   )
 }
 
@@ -270,11 +313,11 @@ fn auto_x(x : Array[Double]) -> Range raise ChartError {
 }
 
 ///|
-fn auto_y(
+fn visible_y_bounds(
   x : Array[Double],
   values : Array[Array[Sample]],
   range : Range,
-) -> Range raise ChartError {
+) -> Range? {
   let mut bounds : Range? = None
   for series in values {
     for index, value in series {
@@ -295,10 +338,32 @@ fn auto_y(
       }
     }
   }
-  match bounds {
-    Some(bounds) => range_num(bounds.min, bounds.max, 0.1, true)
-    None => { min: 0, max: 100, }
+  bounds
+}
+
+///|
+fn y_layout(
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  x_range : Range,
+  y_view : Domain,
+  mode : YAutoRange,
+  height : Double,
+  spacing : Double,
+) -> (Range, Array[Tick]) raise ChartError {
+  let range = match y_view {
+    Explicit(range) => range
+    Auto =>
+      match visible_y_bounds(x, values, x_range) {
+        None => { min: 0, max: 100, }
+        Some(bounds) =>
+          match mode {
+            Padded => range_num(bounds.min, bounds.max, 0.1, true)
+            TickAware => return tick_aware_y(bounds.min, bounds.max, height)
+          }
+      }
   }
+  (range, linear_ticks(range, height, spacing))
 }
 
 ///|
@@ -322,28 +387,42 @@ fn build_layout(
   values : Array[Array[Sample]],
   x_view : Domain,
   y_view : Domain,
+  y_auto_range : YAutoRange,
+  span_gaps : Array[Bool],
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto => auto_x(x)
     Explicit(range) => range
   }
   guard x_range.valid() else { raise InvalidRange }
-  let y_range = match y_view {
-    Auto => auto_y(x, values, x_range)
-    Explicit(range) => range
-  }
+  let (y_range, ticks) = y_layout(
+    x,
+    values,
+    x_range,
+    y_view,
+    y_auto_range,
+    height,
+    y_axis.spacing,
+  )
   let x_ticks = linear_ticks(x_range, width, x_axis.spacing).map(tick => {
     value: tick.value,
     label: tick.label,
     position: x_position(plot, x_range, tick.value),
   })
-  let y_ticks = linear_ticks(y_range, height, y_axis.spacing).map(tick => {
+  let y_ticks = ticks.map(tick => {
     value: tick.value,
     label: tick.label,
     position: y_position(plot, y_range, tick.value),
   })
-  let paths = values.map(samples => {
-    series_paths(x, samples, x_range, y_range, plot)
+  let paths = values.mapi((index, samples) => {
+    series_paths(
+      x,
+      samples,
+      x_range,
+      y_range,
+      plot,
+      !span_gaps.is_empty() && span_gaps[index],
+    )
   })
   { plot, x_range, y_range, x_ticks, y_ticks, paths, }
 }
@@ -418,6 +497,7 @@ fn series_paths(
   x_range : Range,
   y_range : Range,
   plot : PlotBox,
+  span_gaps : Bool,
 ) -> Array[Array[Point]] {
   let paths : Array[Array[Point]] = []
   let mut previous : Point? = None
@@ -425,6 +505,7 @@ fn series_paths(
   for index, sample in samples {
     match sample {
       Undefined => ()
+      Null if span_gaps => ()
       Null => {
         previous = None
         active = None

@@ -6,6 +6,8 @@ pub struct Case {
   x_axis : @uplot.Axis
   y_axis : @uplot.Axis
   series : Array[@uplot.Series]
+  y_auto_range : @uplot.YAutoRange
+  span_gaps : Array[Bool]
   operations : Array[Operation]
 }
 
@@ -21,8 +23,17 @@ priv suberror InvalidFixture {
 }
 
 ///|
+fn optional_field(object : Json, name : String) -> Json? {
+  if object is Object(fields) {
+    fields.get(name)
+  } else {
+    None
+  }
+}
+
+///|
 fn field(object : Json, name : String) -> Json raise InvalidFixture {
-  guard object is Object(fields) && fields.get(name) is Some(value) else {
+  guard optional_field(object, name) is Some(value) else {
     raise InvalidFixture("missing field: " + name)
   }
   value
@@ -96,15 +107,31 @@ fn operation(json : Json) -> Operation raise InvalidFixture {
 ///|
 pub fn Case::parse(text : String) -> Case raise {
   let config = @json.parse(text)
+  let styles = items(field(config, "series"))
+  let y_auto_range : @uplot.YAutoRange = match
+    optional_field(config, "yAutoRange") {
+    None | Some(String("padded")) => Padded
+    Some(String("tickAware")) => TickAware
+    _ => raise InvalidFixture("invalid yAutoRange")
+  }
   {
     width: number(field(config, "width")),
     height: number(field(config, "height")),
     dpr: number(field(config, "dpr")),
     x_axis: axis(field(config, "xAxis")),
     y_axis: axis(field(config, "yAxis")),
-    series: items(field(config, "series")).map(style => {
+    series: styles.map(style => {
       let color = @canvas.Color::parse(str(field(style, "color")))
       { color, width: number(field(style, "width")), }
+    }),
+    y_auto_range,
+    span_gaps: styles.map(style => {
+      match optional_field(style, "spanGaps") {
+        None => false
+        Some(True) => true
+        Some(False) => false
+        _ => raise InvalidFixture("invalid spanGaps")
+      }
     }),
     operations: items(field(config, "operations")).map(operation),
   }
@@ -112,7 +139,7 @@ pub fn Case::parse(text : String) -> Case raise {
 
 ///|
 pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
-  @uplot.Chart::new(
+  @uplot.Chart::new_with_options(
     self.width,
     self.height,
     self.dpr,
@@ -120,6 +147,8 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     self.y_axis,
     self.series,
     font,
+    y_auto_range=self.y_auto_range,
+    span_gaps=self.span_gaps,
   )
 }
 

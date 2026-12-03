@@ -39,6 +39,7 @@ pub struct Chart {
 pub fn Chart::draw(Self) -> @canvas.Canvas
 pub fn Chart::layout(Self) -> Layout
 pub fn Chart::new(Double, Double, Double, Axis, Axis, Array[Series], Bytes) -> Self raise ChartError
+pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool]) -> Self raise ChartError
 pub fn Chart::set_data(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
 pub fn Chart::set_view(Self, Domain, Domain) -> Unit raise ChartError
 
@@ -100,6 +101,11 @@ pub(all) struct Series {
 pub(all) struct Tick {
   value : Double
   label : String
+}
+
+pub(all) enum YAutoRange {
+  Padded
+  TickAware
 }
 
 // Type aliases

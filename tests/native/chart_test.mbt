@@ -64,3 +64,115 @@ async test "updates are atomic and own their inputs" {
   assert_true(chart.layout().x_range == { min: 0, max: 4, })
   assert_true(chart.layout().y_range.max > 10)
 }
+
+///|
+async test "chart options persist through view and data updates" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let x_axis = @uplot.Axis::new("Time", 28, 50)
+  let y_axis = @uplot.Axis::new("Value", 56, 100)
+  let style : @uplot.Series = { color: @canvas.Color::black(), width: 2, }
+  let spans = [true, false]
+  let chart = @uplot.Chart::new_with_options(
+    640,
+    360,
+    2,
+    x_axis,
+    y_axis,
+    [style, style],
+    font,
+    y_auto_range=TickAware,
+    span_gaps=spans,
+  )
+  let rejected = try {
+    ignore(
+      @uplot.Chart::new_with_options(
+        640,
+        360,
+        2,
+        x_axis,
+        y_axis,
+        [style, style],
+        font,
+        span_gaps=[true],
+      ),
+    )
+    false
+  } catch {
+    @uplot.InvalidSeries => true
+    _ => false
+  }
+  assert_true(rejected)
+  spans[0] = false
+  spans[1] = true
+  let empty = chart.layout()
+  let empty_range : @uplot.Range = { min: 0, max: 100, }
+  assert_true(empty.y_range == empty_range)
+  let fallback = @uplot.linear_ticks(empty_range, 284, 100)
+  assert_eq(
+    empty.y_ticks.map(tick => tick.value),
+    fallback.map(tick => tick.value),
+  )
+
+  let values = [@uplot.Sample::Value(0), Null, Undefined, Value(10), Value(100)]
+  chart.set_data([0, 1, 2, 3, 4], [values, values])
+  let x_view = @uplot.Domain::Explicit({ min: 0, max: 3, })
+  chart.set_view(x_view, Auto)
+  let automatic = chart.layout()
+  assert_true(automatic.y_range == { min: 0, max: 12, })
+  assert_eq(automatic.y_ticks.map(tick => tick.value), [0, 2, 4, 6, 8, 10, 12])
+  assert_eq(automatic.paths[0].length(), 1)
+  assert_true(automatic.paths[1].is_empty())
+
+  let explicit : @uplot.Range = { min: 0, max: 10, }
+  chart.set_view(x_view, Explicit(explicit))
+  let fallback = @uplot.linear_ticks(explicit, 284, 100)
+  assert_eq(
+    chart.layout().y_ticks.map(tick => tick.value),
+    fallback.map(tick => tick.value),
+  )
+  chart.set_view(x_view, Auto)
+  assert_true(chart.layout().paths == automatic.paths)
+  assert_true(chart.layout().y_range == automatic.y_range)
+
+  let too_large = [@uplot.Sample::Value(0), Value(1.0e20)]
+  let rejected = try {
+    chart.set_data([0, 1], [too_large, too_large])
+    false
+  } catch {
+    @uplot.InvalidRange => true
+    _ => false
+  }
+  assert_true(rejected)
+  assert_true(chart.layout().x_range == automatic.x_range)
+  assert_true(chart.layout().paths == automatic.paths)
+  chart.set_view(x_view, Auto)
+  assert_true(chart.layout().y_range == automatic.y_range)
+  chart.set_view(Explicit({ min: 1, max: 2, }), Auto)
+  assert_true(chart.layout().y_range == empty_range)
+}
+
+///|
+async test "too many automatic Y intervals reject the update atomically" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let chart = @uplot.Chart::new_with_options(
+    1024,
+    10_000_100,
+    0.001,
+    @uplot.Axis::new("", 0, 50),
+    @uplot.Axis::new("", 0, 10_000_000),
+    [{ color: @canvas.Color::black(), width: 2, }],
+    font,
+    y_auto_range=TickAware,
+  )
+  let rejected = try {
+    chart.set_data([0, 1], [[@uplot.Sample::Value(0), Value(2)]])
+    false
+  } catch {
+    @uplot.InvalidAxis => true
+    _ => false
+  }
+  assert_true(rejected)
+  chart.set_view(Auto, Auto)
+  assert_true(chart.layout().x_range == { min: 0, max: 100, })
+  assert_true(chart.layout().y_range == { min: 0, max: 100, })
+}

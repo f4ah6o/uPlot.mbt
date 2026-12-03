@@ -54,8 +54,8 @@
     ]
   },
   "fixtureHashes": {
-    "fixtures/charts.json": "1c5a6c7f068b214ff8d5013e50c0f383a847be4172da57e9330ee808147e7fc5",
+    "fixtures/charts.json": "ba35dfac712f74f6a1b80eb306f71c7193d59c6d61c7b95729b84f0519a967bb",
     "fixtures/range-inputs.json": "7d7eea10beb17296a97c022e78daf89b6a9a99fa50527c104ac3ee312c395afb",
-    "fixtures/expected.json": "897be132fba9297e26bb3f6e8d05717bb24f648a1688b7c3b34899840a4c2c60"
+    "fixtures/expected.json": "25a7bbae478b47339cbaaa7fb56057368af4f8f7ca571064ea2d6435afcc6ad5"
   }
 }

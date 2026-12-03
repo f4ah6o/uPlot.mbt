@@ -200,7 +200,7 @@ function dragPosition(clientX) {
 function updateDrag(event) {
   if (event.pointerId !== drag.pointerId) return;
   if (event.buttons !== 1) {
-    cancelDrag();
+    resetPointerInteraction();
     return;
   }
   const end = dragPosition(event.clientX);
@@ -226,19 +226,22 @@ canvas.addEventListener('pointerup', event => {
   const end = dragPosition(event.clientX);
   const { start, width, domain } = drag;
   cancelDrag();
-  if (event.button !== 0 || Math.abs(end - start) < dragThreshold) return;
+  if (event.button !== 0) {
+    restoreSample();
+    return;
+  }
+  if (Math.abs(end - start) < dragThreshold) {
+    showHoverSample(event);
+    return;
+  }
   const valueAt = position => position === width ? domain.max :
     domain.min + (position / width) * (domain.max - domain.min);
   const min = valueAt(Math.min(start, end));
   const max = valueAt(Math.max(start, end));
-  if (min < max) applyXRange(min, max);
+  if (!(min < max && applyXRange(min, max))) restoreSample();
 });
 
-canvas.addEventListener('pointermove', event => {
-  if (drag) {
-    updateDrag(event);
-    return;
-  }
+function showHoverSample(event) {
   if (event.pointerType === 'touch' || (event.pointerType === 'mouse' && (event.buttons & 1)) ||
       !plot || data.disabled) return;
   const hit = plotHit(event);
@@ -256,16 +259,22 @@ canvas.addEventListener('pointermove', event => {
     // A readout failure should leave the chart and selection intact.
   }
   restoreSample();
+}
+canvas.addEventListener('pointermove', event => {
+  if (drag) updateDrag(event);
+  else showHoverSample(event);
 });
 canvas.addEventListener('pointerleave', event => {
   if (!drag && event.pointerType !== 'touch') restoreSample();
 });
-for (const type of ['pointercancel', 'lostpointercapture']) {
-  canvas.addEventListener(type, event => {
-    if (drag && event.pointerId === drag.pointerId) cancelDrag();
-    if (!drag && event.pointerType !== 'touch') restoreSample();
-  });
-}
+canvas.addEventListener('pointercancel', event => {
+  if (drag && event.pointerId === drag.pointerId) cancelDrag();
+  if (!drag && event.pointerType !== 'touch') restoreSample();
+});
+canvas.addEventListener('lostpointercapture', event => {
+  // The gesture that ended owns the readout once drag is cleared.
+  if (drag && event.pointerId === drag.pointerId) resetPointerInteraction();
+});
 function resetPointerInteraction() {
   cancelDrag();
   restoreSample();
@@ -341,11 +350,12 @@ rangeForm.addEventListener('submit', event => {
 function applyXRange(min, max) {
   if (!renderer.setXRange(min, max)) {
     showRangeError('This X range cannot be displayed. Choose a different minimum or maximum.', [minX, maxX]);
-    return;
+    return false;
   }
   confirmedX = { min, max };
   syncRangeFields();
   paint();
+  return true;
 }
 document.querySelector('#reset-x').addEventListener('click', () => {
   if (rangeControls.disabled) return;

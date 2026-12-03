@@ -61,7 +61,7 @@ async function exercise(page, oracle, url, backend, prompt) {
     const surface = canvas.parentElement;
     const live = document.querySelector('#sample-announcement');
     const overlay = document.querySelector('#x-drag');
-    const log = window.dragTest = { draws: 0, captures: 0, rectReads: 0, live: [], overlayWrites: 0 };
+    const log = window.dragTest = { draws: 0, captures: 0, losses: 0, rectReads: 0, live: [], overlayWrites: 0 };
     for (const element of [canvas, surface]) {
       const read = element.getBoundingClientRect.bind(element);
       element.getBoundingClientRect = () => {
@@ -74,6 +74,7 @@ async function exercise(page, oracle, url, backend, prompt) {
       log.captures++;
       capture(id);
     };
+    canvas.addEventListener('lostpointercapture', () => { log.losses++; });
     const context = canvas.getContext('2d');
     const draw = context.putImageData.bind(context);
     context.putImageData = (...args) => {
@@ -87,7 +88,8 @@ async function exercise(page, oracle, url, backend, prompt) {
         }
       }, { capture: true });
     }
-    new MutationObserver(() => log.live.push(live.textContent)).observe(live, { childList: true });
+    new MutationObserver(() => log.live.push(live.textContent))
+      .observe(live, { childList: true, characterData: true, subtree: true });
     new MutationObserver(records => { log.overlayWrites += records.length; })
       .observe(overlay, { attributes: true });
   });
@@ -208,8 +210,10 @@ async function exercise(page, oracle, url, backend, prompt) {
     await page.mouse.move(x(0.8), y());
     await overlay.waitFor({ state: 'hidden' });
     unchanged(before, await clean(label), label);
+    assert.equal(await sample.innerText(), prompt, label);
     await page.mouse.up();
     unchanged(before, await clean(label), `${label} release`);
+    assert.equal(await sample.innerText(), prompt, `${label} release`);
     plot = await geometry();
   }
 
@@ -253,6 +257,52 @@ async function exercise(page, oracle, url, backend, prompt) {
   assert.equal(await sample.innerText(), selected);
   await fillXRange(page, -0.25, 4.25);
   await page.locator('#x-max').press('Enter');
+  const axNodes = async () => (await cdp.send('Accessibility.getFullAXTree')).nodes
+    .filter(node => !node.ignored);
+  const axContainsSelection = async () => (await axNodes())
+    .some(node => node.name?.value?.includes(selectedAnnouncement));
+
+  // A real click releases capture without another hover move to refresh the readout.
+  const sampleOneX = x(1.25 / 4.5);
+  const sampleOne = 'X 1 · Measured 3 · Reference 4';
+  await fillXRange(page, -0.5, 4.5); // Leave a draft distinct from the confirmed scale.
+  await page.mouse.move(sampleOneX, y());
+  assert.equal(await sample.innerText(), sampleOne);
+  const beforeClick = await snapshot();
+  await page.mouse.click(sampleOneX, y());
+  const afterClick = await clean('click');
+  assert.equal(afterClick.captures, beforeClick.captures + 1);
+  assert.equal(afterClick.losses, beforeClick.losses + 1);
+  assert.equal(afterClick.overlayWrites, beforeClick.overlayWrites);
+  assert.equal(await sample.innerText(), sampleOne);
+  unchanged(beforeClick, afterClick, 'click');
+  const nodes = await axNodes();
+  assert.equal(nodes.find(node => node.role?.value === 'image')?.description?.value, sampleOne);
+  assert.ok(nodes.some(node => node.name?.value?.includes(selectedAnnouncement)));
+
+  // Cross the X=0/1 nearest-sample boundary when returning below the threshold.
+  const midpoint = x(0.75 / 4.5);
+  await page.mouse.move(midpoint + 2, y());
+  assert.equal(await sample.innerText(), sampleOne);
+  await page.mouse.down();
+  await page.mouse.move(x(0.65), y());
+  assert.ok(await overlay.isVisible());
+  await page.mouse.move(midpoint - 2, y());
+  assert.ok(await overlay.isHidden());
+  assert.equal(await sample.innerText(), selected);
+  await page.mouse.up();
+  assert.equal(await sample.innerText(), 'X 0 · Measured 2 · Reference 3');
+  unchanged(beforeClick, await clean('returned below threshold'), 'returned below threshold');
+
+  await page.mouse.move(sampleOneX, y());
+  await page.mouse.down();
+  await page.mouse.move(sampleOneX, plot.bottom + 5);
+  await page.mouse.up();
+  assert.equal(await sample.innerText(), selected);
+  unchanged(beforeClick, await clean('short release outside plot'), 'short release outside plot');
+  assert.deepEqual(await geometry(), plot);
+  await fillXRange(page, -0.25, 4.25);
+
   const beforeRight = await snapshot();
   await start(0.3);
   assert.notEqual(await sample.innerText(), selected);
@@ -276,8 +326,6 @@ async function exercise(page, oracle, url, backend, prompt) {
   assert.equal(afterRight.fields[1], beforeRight.fields[1]);
   assert.equal(await sample.innerText(), selected);
   assert.deepEqual(afterRight.live, beforeRight.live);
-  const axContainsSelection = async () => (await cdp.send('Accessibility.getFullAXTree')).nodes
-    .some(node => !node.ignored && node.name?.value?.includes(selectedAnnouncement));
   assert.ok(await axContainsSelection());
 
   await start(0.21);

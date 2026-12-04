@@ -51,6 +51,7 @@ fn text(
   align : TextAlign,
   baseline : TextBaseline,
   vertical~ : Bool = false,
+  fit_x~ : Bool = false,
 ) -> Unit {
   ctx.set_font(font, size)
   let metrics = ctx.measure_text(label)
@@ -94,7 +95,16 @@ fn text(
   } else {
     @canvas.Matrix2D::of(1, 0, 0, 1, x, y)
   }
-  paint_text_outline(ctx, outline, matrix)
+  paint_text_outline(ctx, outline, matrix, fit_x)
+}
+
+///|
+fn text_fit_offset(left : Double, right : Double, width : Double) -> Double {
+  guard left < right else { return 0 }
+  let min_offset = -left.floor()
+  let max_offset = width - right.ceil()
+  guard min_offset <= max_offset else { return 0 }
+  min_num(max_num(0, min_offset), max_offset)
 }
 
 ///|
@@ -102,10 +112,12 @@ fn paint_text_outline(
   ctx : @canvas.Context,
   outline : @canvas.Path2D,
   matrix : @canvas.Matrix2D,
+  fit_x : Bool,
 ) -> Unit {
-  let mut left = ctx.canvas.width.to_double()
+  let canvas_width = ctx.canvas.width.to_double()
+  let mut left = @double.infinity
   let mut top = ctx.canvas.height.to_double()
-  let mut right = 0.0
+  let mut right = @double.neg_infinity
   let mut bottom = 0.0
   for contour in @canvas.flatten(outline.commands, matrix, 0.0625) {
     for (x, y) in contour {
@@ -115,9 +127,12 @@ fn paint_text_outline(
       bottom = max_num(bottom, y)
     }
   }
-  left = max_num(0, left.floor())
+  // Clip in the original coordinates and shift the finished mask. Integer
+  // placement preserves the phase of the outline in the supersampled mask.
+  let dx = if fit_x { text_fit_offset(left, right, canvas_width) } else { 0 }
+  left = max_num(-dx, left.floor())
   top = max_num(0, top.floor())
-  right = min_num(ctx.canvas.width.to_double(), right.ceil())
+  right = min_num(canvas_width - dx, right.ceil())
   bottom = min_num(ctx.canvas.height.to_double(), bottom.ceil())
   guard left < right && top < bottom else { return }
   let width = (right - left).to_int()
@@ -157,7 +172,7 @@ fn paint_text_outline(
       (samples * samples)).to_byte()
     }
   }
-  ctx.draw_image(mask.to_image_data(), left, top, smoothing=false)
+  ctx.draw_image(mask.to_image_data(), left + dx, top, smoothing=false)
 }
 
 ///|
@@ -261,7 +276,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let black = @canvas.Color::black()
   ctx.set_fill_style(black)
   let x_font = pixel(self.x_axis.font_size * dpr)
-  for tick in layout.x_ticks {
+  for index, tick in layout.x_ticks {
     let x = tick.position
     line(grid, x, top, x, bottom)
     line(marks, x, bottom, x, bottom + mark_size)
@@ -274,6 +289,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       bottom + mark_size + gap,
       Center,
       Top,
+      fit_x=index == 0 || index == layout.x_ticks.length() - 1,
     )
   }
   if !self.x_axis.title.is_empty() {

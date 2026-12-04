@@ -5,6 +5,7 @@ import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { loadRenderer } from '../demo/renderer.js';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
+import { checkTickFrames, tickConfig, tickModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
 const asset = path => new URL('..' + path, import.meta.url);
@@ -281,45 +282,94 @@ for (const target of ['js', 'wasm-gc']) {
     }
   });
 
-  test(`${target}: grid validation preserves both the current canvas and prepared chart`, async t => {
+  for (const part of ['grid', 'ticks']) {
+    test(`${target}: ${part} validation preserves both the current canvas and prepared chart`, async t => {
+      mockBridgeFetch(t, target);
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      const candidate = new Canvas();
+      candidate.getContext = () => assert.fail(`invalid ${part} reached the candidate canvas`);
+      const config = gridConfig(1);
+      for (const axis of [config.xAxis, config.yAxis]) axis[part] = { show: false };
+      renderer.prepare(config, canvas);
+      const render = () => {
+        renderer.create();
+        renderer.apply(0);
+        renderer.apply(1);
+        renderer.draw();
+      };
+      render();
+      const expected = [canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)];
+      for (const axis of ['xAxis', 'yAxis']) {
+        const invalid = [undefined, null, false, 1, 'false', [], new Map(), new Boolean(false),
+          ...[undefined, null, 1, 'false', [], {}, new Boolean(false)].map(show => ({ show }))];
+        for (const visibility of invalid) {
+          const next = { ...config, [axis]: { ...config[axis], [part]: visibility } };
+          assert.throws(() => renderer.prepare(next, candidate), TypeError);
+          renderer.draw();
+          assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+        }
+      }
+      render();
+      assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+      const inherited = gridConfig(1);
+      inherited.xAxis[part] = Object.create({ show: false });
+      inherited.yAxis[part] = Object.create({ show: false });
+      renderer.prepare(inherited, canvas);
+      render();
+      const inheritedPixels = canvas.pixels;
+      renderer.prepare(gridConfig(1), canvas);
+      render();
+      assert.deepEqual(canvas.pixels, inheritedPixels);
+      assert.notDeepEqual(canvas.pixels, expected[1]);
+      renderer.destroy();
+    });
+  }
+
+  test(`${target}: per-axis ticks move label ink and persist across runtime updates`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);
     const canvas = new Canvas();
-    const candidate = new Canvas();
-    candidate.getContext = () => assert.fail('invalid grid reached the candidate canvas');
-    const config = gridConfig(1, gridModes.at(-1));
-    renderer.prepare(config, canvas);
-    const render = () => {
+    const prepare = config => {
+      renderer.prepare(config, canvas);
       renderer.create();
       renderer.apply(0);
       renderer.apply(1);
-      renderer.draw();
     };
-    render();
-    const expected = [canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)];
-    for (const axis of ['xAxis', 'yAxis']) {
-      const invalid = [undefined, null, false, 1, 'false', [], new Map(), new Boolean(false),
-        ...[undefined, null, 1, 'false', [], {}, new Boolean(false)].map(show => ({ show }))];
-      for (const grid of invalid) {
-        const next = { ...config, [axis]: { ...config[axis], grid } };
-        assert.throws(() => renderer.prepare(next, candidate), TypeError);
-        renderer.draw();
-        assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+    const snapshot = () => {
+      renderer.draw();
+      return {
+        width: canvas.width, rgba: canvas.pixels, layout: renderer.layout(),
+        readouts: [renderer.plotBox(), renderer.viewRanges(), renderer.sampleAt(2)],
+      };
+    };
+    try {
+      for (const dpr of gridDprs) {
+        const frames = tickModes.map(mode => {
+          prepare(tickConfig(dpr, mode));
+          return snapshot();
+        });
+        checkTickFrames(frames, dpr, target);
       }
+      const stagesByMode = tickModes.map(mode => {
+        prepare(tickConfig(1.25, mode, false));
+        return [
+          () => renderer.setSize(360, 224, 1.25),
+          () => renderer.setView([0, 4], [0, 80]),
+          () => renderer.setData([0, 1, 2, 3, 4], [[1, 8, undefined, 4, 0]], { preserveView: true }),
+          () => renderer.setSeriesVisible(0, false),
+          () => renderer.setSeriesVisible(0, true),
+        ].map(update => {
+          assert.equal(update(), true);
+          return snapshot();
+        });
+      });
+      for (const index of stagesByMode[0].keys()) {
+        checkTickFrames(stagesByMode.map(stages => stages[index]), 1.25, `${target} update ${index}`);
+      }
+    } finally {
+      renderer.destroy();
     }
-    render();
-    assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
-    const inherited = gridConfig(1);
-    inherited.xAxis.grid = Object.create({ show: false });
-    inherited.yAxis.grid = Object.create({ show: false });
-    renderer.prepare(inherited, canvas);
-    render();
-    const inheritedPixels = canvas.pixels;
-    renderer.prepare(gridConfig(1), canvas);
-    render();
-    assert.deepEqual(canvas.pixels, inheritedPixels);
-    assert.notDeepEqual(canvas.pixels, expected[1]);
-    renderer.destroy();
   });
 
   test(`${target}: plotBox bridge work stays bounded as the rendered path grows`, async t => {

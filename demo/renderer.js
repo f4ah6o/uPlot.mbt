@@ -186,16 +186,16 @@ export async function loadRenderer(target, font) {
   }
 }
 
-function validateAxisGrid(config, name) {
+function validateAxisVisibility(config, name, part) {
   if (config == null || !hasOwn(config, name)) return;
   const axis = config[name];
-  if (axis == null || !hasOwn(axis, 'grid')) return;
-  const grid = axis.grid;
-  if (grid == null || typeof grid !== 'object' || getPrototypeOf(grid) !== objectPrototype) {
-    throw new TypeError(`${name}.grid must be an object.`);
+  if (axis == null || !hasOwn(axis, part)) return;
+  const visibility = axis[part];
+  if (visibility == null || typeof visibility !== 'object' || getPrototypeOf(visibility) !== objectPrototype) {
+    throw new TypeError(`${name}.${part} must be an object.`);
   }
-  if (hasOwn(grid, 'show') && typeof grid.show !== 'boolean') {
-    throw new TypeError(`${name}.grid.show must be a boolean.`);
+  if (hasOwn(visibility, 'show') && typeof visibility.show !== 'boolean') {
+    throw new TypeError(`${name}.${part}.show must be a boolean.`);
   }
 }
 
@@ -323,8 +323,10 @@ function wrapRenderer(target, api, renderer) {
           accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
         throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');
       }
-      validateAxisGrid(accepted, 'xAxis');
-      validateAxisGrid(accepted, 'yAxis');
+      validateAxisVisibility(accepted, 'xAxis', 'grid');
+      validateAxisVisibility(accepted, 'yAxis', 'grid');
+      validateAxisVisibility(accepted, 'xAxis', 'ticks');
+      validateAxisVisibility(accepted, 'yAxis', 'ticks');
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
           if (style != null && hasOwn(style, 'fill') && typeof style.fill !== 'string') {

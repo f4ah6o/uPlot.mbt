@@ -5,6 +5,7 @@ import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
 import { checkUtcXLabels, checkXLabelOverlap } from './x-label-overlap-browser.mjs';
 import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
+import { checkDemoTouchReadout } from './demo-touch-readout.mjs';
 
 const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
@@ -72,10 +73,10 @@ async function startStaticServer(root, wasmResponses) {
 }
 
 async function checkPage(browser, origin, prefix, entry, assets, check, {
-  fixture, dpr = 1, width = 1000, setup, wasmResponse, timezoneId,
+  fixture, dpr = 1, width = 1000, setup, wasmResponse, timezoneId, hasTouch, isMobile,
 } = {}) {
   const page = await browser.newPage({
-    viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block', timezoneId,
+    viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block', timezoneId, hasTouch, isMobile,
   });
   page.setDefaultTimeout(10_000);
   const urls = new Set([entry, ...assets].map(name => origin + prefix + name));
@@ -1239,6 +1240,20 @@ async function checkStaticResponsive(browser, origin, prefix) {
   console.log(`PASS detached responsive demo at ${prefix}: repeated live DPR, CSS resize, unchanged data and observer cleanup`);
 }
 
+async function checkStaticTouchReadout(browser, origin, prefix) {
+  for (const target of ['js', 'wasm-gc']) {
+    await checkPage(browser, origin, prefix, 'index.html', demo.slice(1),
+      page => checkDemoTouchReadout(page, target), { width: 420, dpr: 2, hasTouch: true, isMobile: true });
+  }
+  console.log(`PASS detached mobile demo at ${prefix}: trusted touch readout, native pan, gaps and backend continuity`);
+}
+
+export async function checkTouchReadoutArtifacts(browser) {
+  await withStaticBundle(async origin => {
+    for (const prefix of prefixes) await checkStaticTouchReadout(browser, origin, prefix);
+  });
+}
+
 export async function checkResponsiveDprArtifacts(browser) {
   await withStaticBundle(async origin => {
     for (const prefix of prefixes) {
@@ -1300,6 +1315,7 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         checkEmbedDestroy, { fixture, dpr: 1.25 });
       console.log(`PASS detached browser bundle at ${prefix}: JS/WasmGC destroy and borrowed Canvas reuse at DPR 1.25`);
       await checkStaticResponsive(browser, origin, prefix);
+      await checkStaticTouchReadout(browser, origin, prefix);
       console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), keyboard visibility toggle and observer disconnect`);
     }
     await checkIntegrity(origin + prefixes.at(-1) + responsive);

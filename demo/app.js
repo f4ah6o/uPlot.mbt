@@ -58,6 +58,7 @@ let plot;
 let plotCssWidth;
 let xDomain;
 let drag = null;
+let touchTap = null;
 let firstSample = 0;
 let endSample = 0;
 let selected = null;
@@ -74,6 +75,7 @@ function getFont() {
 
 function paint({ preserveReadout = false } = {}) {
   cancelDrag();
+  touchTap = null;
   renderer.draw();
   commitFrame(readFrame(renderer, preserveReadout));
 }
@@ -156,6 +158,14 @@ function syncSampleButtons() {
   next.setAttribute('aria-disabled', empty || selected === endSample - 1);
 }
 
+function selectSample(index) {
+  const text = sampleText(index);
+  selected = index;
+  showSample(text);
+  syncSampleButtons();
+  announcement.textContent = `Sample ${index + 1}: ${text}`;
+}
+
 for (const [button, direction] of [[previous, -1], [next, 1]]) {
   function guardEdge(event) {
     if (button.getAttribute('aria-disabled') !== 'true') return false;
@@ -170,12 +180,8 @@ for (const [button, direction] of [[previous, -1], [next, 1]]) {
   }
   button.addEventListener('click', event => {
     if (guardEdge(event)) return;
-    selected = selected === null ? (direction < 0 ? endSample - 1 : firstSample) :
-      selected + direction;
-    const text = sampleText(selected);
-    showSample(text);
-    syncSampleButtons();
-    announcement.textContent = `Sample ${selected + 1}: ${text}`;
+    selectSample(selected === null ? (direction < 0 ? endSample - 1 : firstSample) :
+      selected + direction);
   });
 }
 
@@ -190,6 +196,55 @@ function plotHit(event) {
         y >= -yTolerance && y <= plot.height + yTolerance)) return null;
   return { rect, fraction: Math.max(0, Math.min(1, x / plot.width)) };
 }
+
+// Observe touch gestures without claiming them. Only the browser's trusted
+// click completes a tap; pointerup alone may still belong to a scroll.
+const observeTouch = { capture: true, passive: true };
+const tapSlop = 5;
+window.addEventListener('pointerdown', event => {
+  if (!event.isTrusted || event.pointerType !== 'touch') return;
+  touchTap = null; // Includes an additional finger on or outside the canvas.
+  if (event.target !== canvas || !event.isPrimary || drag || !plot ||
+      data.disabled || !plotHit(event)) return;
+  touchTap = { id: event.pointerId, x: event.clientX, y: event.clientY, ready: false };
+}, observeTouch);
+
+function movedFromTap(tap, point) {
+  return Math.hypot(point.clientX - tap.x, point.clientY - tap.y) >= tapSlop;
+}
+
+window.addEventListener('pointermove', event => {
+  const tap = touchTap;
+  if (!event.isTrusted || event.pointerType !== 'touch' || tap?.id !== event.pointerId || tap.ready) return;
+  if (movedFromTap(tap, event) || event.getCoalescedEvents?.().some(point => movedFromTap(tap, point))) {
+    touchTap = null;
+  }
+}, observeTouch);
+
+window.addEventListener('pointerup', event => {
+  if (!event.isTrusted || event.pointerType !== 'touch' || touchTap?.id !== event.pointerId) return;
+  if (!plot || data.disabled || movedFromTap(touchTap, event) || !plotHit(event)) touchTap = null;
+  else touchTap.ready = true;
+}, observeTouch);
+
+window.addEventListener('pointercancel', event => {
+  if (event.isTrusted && event.pointerType === 'touch' && touchTap?.id === event.pointerId) touchTap = null;
+}, observeTouch);
+
+canvas.addEventListener('click', event => {
+  if (!event.isTrusted || event.pointerType !== 'touch' || touchTap?.id !== event.pointerId) return;
+  const { ready } = touchTap;
+  touchTap = null;
+  if (!ready || drag || !plot || data.disabled) return;
+  const hit = plotHit(event);
+  if (!hit) return;
+  try {
+    const match = renderer.nearestXSample(hit.fraction * plotCssWidth);
+    if (match !== null) selectSample(match[0]);
+  } catch {
+    // As for hover, a failing readout must not affect chart state.
+  }
+});
 
 const dragThreshold = 5;
 
@@ -312,6 +367,7 @@ canvas.addEventListener('lostpointercapture', event => {
   if (drag && event.pointerId === drag.pointerId) resetPointerInteraction();
 });
 function resetPointerInteraction() {
+  touchTap = null;
   cancelDrag();
   restoreSample();
 }
@@ -338,6 +394,7 @@ async function switchRenderer() {
   }
   if (restoreFocus) document.addEventListener('focusin', trackFocus);
   cancelDrag();
+  touchTap = null;
   target.disabled = data.disabled = rangeControls.disabled = reference.disabled = true;
   syncSampleButtons();
   let candidate;

@@ -1697,6 +1697,101 @@ for (const target of ['js', 'wasm-gc']) {
     });
   }
 
+  test(`${target}: UTC X labels follow generated ticks across views and live sizes`, async t => {
+    mockBridgeFetch(t, target);
+    const fixture = JSON.parse(readFileSync(asset('/fixtures/x-label-overlap.json')));
+    const canvas = new Canvas();
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const render = (mode, { view, width = 360, dpr = 1, thin = true } = {}) => {
+      const format = mode === undefined ? {} : { xLabelFormat: mode };
+      renderer.prepare({ ...fixture, ...format, width, dpr, hideOverlappingXLabels: thin }, canvas);
+      renderer.create();
+      fixture.operations.forEach((_, i) => renderer.apply(i));
+      if (view) assert.equal(renderer.setView(view, [0, 4]), true);
+      renderer.draw();
+      return {
+        layout: renderer.layout(), pixels: canvas.pixels,
+        sample: renderer.sampleAt(2), nearest: renderer.nearestXSample(renderer.xValToPos(1700000002)),
+      };
+    };
+    const labels = frame => frame.layout.x_ticks.map(tick => tick.label);
+    const numeric = render(undefined);
+    assert.deepEqual(render('numeric'), numeric);
+    const utc = render('utcUnixSeconds');
+    assert.deepEqual(labels(utc), ['22:13:20', '22:13:21', '22:13:22', '22:13:23', '22:13:24']);
+    assert.deepEqual(utc.layout.x_ticks.map(tick => tick.position), [63, 123, 183, 243, 303]);
+    assert.deepEqual({
+      ...utc.layout,
+      x_ticks: utc.layout.x_ticks.map((tick, i) => ({ ...tick, label: numeric.layout.x_ticks[i].label })),
+    }, numeric.layout);
+    assert.deepEqual([utc.sample, utc.nearest], [numeric.sample, numeric.nearest]);
+    const split = 161 * 360 * 4;
+    assert.ok(utc.pixels.subarray(0, split).equals(numeric.pixels.subarray(0, split)));
+    assert.ok(!utc.pixels.subarray(split).equals(numeric.pixels.subarray(split)));
+    assert.ok(utc.pixels.equals(render('utcUnixSeconds', { thin: false }).pixels));
+
+    // Resize the same view from integer to fractional ticks and back, including a live DPR change.
+    const midnight = render('utcUnixSeconds', { view: [-2, 2] });
+    assert.deepEqual(labels(midnight), ['23:59:58', '23:59:59', '00:00:00', '00:00:01', '00:00:02']);
+    assert.equal(renderer.setSize(640, 200, 2), true);
+    renderer.draw();
+    const wide = { layout: renderer.layout(), pixels: canvas.pixels };
+    assert.ok(wide.layout.x_ticks.some(tick => !Number.isInteger(tick.value)));
+    assert.equal(renderer.setSize(360, 200, 1.25), true);
+    assert.deepEqual(labels({ layout: renderer.layout() }), labels(midnight));
+    const wideNumeric = render('numeric', { view: [-2, 2], width: 640, dpr: 2 });
+    assert.deepEqual(wide, { layout: wideNumeric.layout, pixels: wideNumeric.pixels });
+
+    for (const view of [
+      [1700000000, 1700000001], [1700000000.25, 1700000000.75], [0, 86400], [0, 86401],
+      [Number.MAX_SAFE_INTEGER - 5, Number.MAX_SAFE_INTEGER + 2],
+    ]) {
+      assert.deepEqual(render('utcUnixSeconds', { view }), render('numeric', { view }), JSON.stringify(view));
+    }
+    for (const min of [-43199.999999999985, -43199.99999999999, -43200, -43200.00000000001]) {
+      const view = [min, 43200];
+      const frame = render('utcUnixSeconds', { view });
+      const baseline = render('numeric', { view });
+      assert.deepEqual(frame.layout.x_range, { min, max: 43200 });
+      assert.deepEqual(frame.layout.x_ticks.map(tick => tick.value), [-40000, -20000, 0, 20000, 40000]);
+      if (min > -43200) {
+        assert.deepEqual(labels(frame), ['12:53:20', '18:26:40', '00:00:00', '05:33:20', '11:06:40'], String(min));
+        assert.ok(frame.pixels.subarray(0, split).equals(baseline.pixels.subarray(0, split)));
+        assert.ok(!frame.pixels.subarray(split).equals(baseline.pixels.subarray(split)));
+      } else {
+        assert.deepEqual(labels(frame), ['-40,000', '-20,000', '0', '20,000', '40,000'], String(min));
+        assert.deepEqual(frame, baseline, String(min));
+      }
+    }
+    for (const view of [[-86402, -86398], [1700000000, 1700000004]]) {
+      const frame = render('utcUnixSeconds', { view });
+      assert.ok(frame.layout.x_ticks.length >= 3);
+      for (const { value, label } of frame.layout.x_ticks) {
+        assert.equal(label, new Date(value * 1000).toISOString().slice(11, 19));
+      }
+    }
+    for (const [value, view, label] of [
+      [-Number.MAX_SAFE_INTEGER, [-Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER + 4], '16:23:29'],
+      [Number.MAX_SAFE_INTEGER, [Number.MAX_SAFE_INTEGER - 4, Number.MAX_SAFE_INTEGER], '07:36:31'],
+    ]) {
+      const frame = render('utcUnixSeconds', { view });
+      assert.equal(frame.layout.x_ticks.find(tick => tick.value === value)?.label, label);
+    }
+
+    const candidate = new Canvas();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    for (const xLabelFormat of [null, undefined, true, 1, 'UTC', [], {}, new String('numeric')]) {
+      assert.throws(() => renderer.prepare({ ...fixture, xLabelFormat }, candidate), {
+        name: 'TypeError', message: /xLabelFormat/,
+      });
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(renderer.layout(), before);
+      assert.equal(canvas.pixels, pixels);
+    }
+  });
+
   test(`${target}: renderer owns the prepared configuration`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     config.operations[1].width = 300;

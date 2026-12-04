@@ -296,7 +296,7 @@ function wrapRenderer(target, api, renderer) {
       const generation = lifecycleGeneration;
       const accepted = structuredClone(nextConfig);
       if (!isCurrent(generation)) return;
-      // JSON drops undefined properties and unboxes Boolean objects.
+      // JSON drops undefined properties and unboxes primitive wrapper objects.
       if (accepted != null && hasOwn(accepted, 'autoYFromCrossingSegments') &&
           typeof accepted.autoYFromCrossingSegments !== 'boolean') {
         throw new TypeError('autoYFromCrossingSegments must be a boolean.');
@@ -304,6 +304,10 @@ function wrapRenderer(target, api, renderer) {
       if (accepted != null && hasOwn(accepted, 'hideOverlappingXLabels') &&
           typeof accepted.hideOverlappingXLabels !== 'boolean') {
         throw new TypeError('hideOverlappingXLabels must be a boolean.');
+      }
+      if (accepted != null && hasOwn(accepted, 'xLabelFormat') &&
+          accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
+        throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');
       }
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {

@@ -40,6 +40,7 @@ export interface ChartConfig {
   yAutoRange?: 'padded' | 'tickAware' | undefined;
   autoYFromCrossingSegments?: boolean;
   hideOverlappingXLabels?: boolean;
+  xLabelFormat?: 'numeric' | 'utcUnixSeconds';
   operations: readonly ChartOperation[];
 }
 

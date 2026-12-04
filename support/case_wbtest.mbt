@@ -61,3 +61,30 @@ test "common chart configuration requires boolean top-level drawing options" {
     }
   }
 }
+
+///|
+test "common chart configuration accepts only the named X label formats" {
+  let axis =
+    #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
+  fn parse(option : String) -> Case raise {
+    let json =
+      $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[],"operations":[]\{option}}
+    Case::parse(json)
+  }
+  assert_true(parse("").x_label_format is Numeric)
+  assert_true(parse(",\"xLabelFormat\":\"numeric\"").x_label_format is Numeric)
+  assert_true(
+    parse(",\"xLabelFormat\":\"utcUnixSeconds\"").x_label_format
+    is UtcUnixSeconds,
+  )
+  for value in ["null", "true", "1", "\"UTC\"", "[]", "{}"] {
+    let result = try {
+      ignore(parse(",\"xLabelFormat\":\{value}"))
+      false
+    } catch {
+      InvalidFixture("invalid xLabelFormat") => true
+      _ => false
+    }
+    assert_true(result, msg=value)
+  }
+}

@@ -162,3 +162,89 @@ export async function checkXLabelOverlap(page, dpr, rendererUrl = '../renderer.j
     assert.ok(row.sameLabelPixels, where + ': expected X label RGBA');
   }
 }
+
+export async function checkUtcXLabels(page, dpr, timezoneId) {
+  const config = JSON.parse(await readFile(new URL('../fixtures/x-label-overlap.json', import.meta.url)));
+  const results = await page.evaluate(async ({ config, dpr }) => {
+    const { loadFont, loadRenderer } = await import(new URL('../renderer.js', location.href).href);
+    const font = await loadFont();
+    const results = [];
+    for (const target of ['js', 'wasm-gc']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      const render = (format, thin = true, view) => {
+        const mode = format === undefined ? {} : { xLabelFormat: format };
+        renderer.prepare({ ...config, ...mode, dpr, hideOverlappingXLabels: thin }, canvas);
+        renderer.create();
+        config.operations.forEach((_, i) => renderer.apply(i));
+        if (view && !renderer.setView(view, [0, 4])) throw new Error('UTC day threshold view rejected');
+        renderer.draw();
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        return { layout: renderer.layout(), pixels };
+      };
+      try {
+        const numeric = render(undefined);
+        const explicit = render('numeric');
+        const utc = render('utcUnixSeconds');
+        const full = render('utcUnixSeconds', false);
+        const { plot, x_ticks: ticks } = utc.layout;
+        const split = Math.ceil(plot.top + plot.height + Math.round(5 * dpr) + Math.round(4 * dpr))
+          * canvas.width * 4;
+        const restored = {
+          ...utc.layout,
+          x_ticks: ticks.map((tick, i) => ({ ...tick, label: numeric.layout.x_ticks[i]?.label })),
+        };
+        const digest = await crypto.subtle.digest('SHA-256', utc.pixels);
+        const dayCases = [-43199.999999999985, -43199.99999999999, -43200, -43200.00000000001].map(min => {
+          const view = [min, 43200];
+          const base = render('numeric', true, view);
+          const frame = render('utcUnixSeconds', true, view);
+          return {
+            min,
+            ticks: frame.layout.x_ticks,
+            samePlot: frame.pixels.subarray(0, split).every((byte, i) => byte === base.pixels[i]),
+            sameLabels: frame.pixels.subarray(split).every((byte, i) => byte === base.pixels[split + i]),
+          };
+        });
+        results.push({
+          target, ticks, dayCases,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          digest: Array.from(new Uint8Array(digest)),
+          sameGeometry: JSON.stringify(restored) === JSON.stringify(numeric.layout),
+          sameDefaults: JSON.stringify(explicit.layout) === JSON.stringify(numeric.layout)
+            && explicit.pixels.every((byte, i) => byte === numeric.pixels[i]),
+          samePlot: utc.pixels.subarray(0, split).every((byte, i) => byte === numeric.pixels[i]),
+          labelsChanged: utc.pixels.subarray(split).some((byte, i) => byte !== numeric.pixels[split + i]),
+          noLabelsHidden: utc.pixels.every((byte, i) => byte === full.pixels[i]),
+        });
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return results;
+  }, { config, dpr });
+  for (const result of results) {
+    const where = `${result.target}, ${timezoneId}, DPR ${dpr}`;
+    assert.equal(result.timezone, timezoneId, where);
+    assert.deepEqual(result.ticks.map(tick => tick.label),
+      ['22:13:20', '22:13:21', '22:13:22', '22:13:23', '22:13:24'], where);
+    if (dpr === 1) {
+      assert.deepEqual(result.ticks.map(tick => tick.position), [63, 123, 183, 243, 303], where);
+      assert.ok(result.noLabelsHidden, where + ': all five labels painted');
+    }
+    assert.ok(result.sameGeometry && result.samePlot && result.sameDefaults && result.labelsChanged, where);
+    for (const { min, ticks, samePlot, sameLabels } of result.dayCases) {
+      const boundary = `${where}, X min ${min}`;
+      const useUtc = min > -43200;
+      assert.deepEqual(ticks.map(tick => tick.value), [-40000, -20000, 0, 20000, 40000], boundary);
+      assert.deepEqual(ticks.map(tick => tick.label), useUtc
+        ? ['12:53:20', '18:26:40', '00:00:00', '05:33:20', '11:06:40']
+        : ['-40,000', '-20,000', '0', '20,000', '40,000'], boundary);
+      assert.ok(samePlot, boundary + ': unchanged plot RGBA');
+      assert.equal(sameLabels, !useUtc, boundary + ': X label RGBA');
+    }
+  }
+  assert.deepEqual(results[0].digest, results[1].digest, 'JS and WasmGC UTC RGBA');
+  assert.deepEqual(results[0].ticks, results[1].ticks, 'JS and WasmGC UTC positioned ticks');
+  return results[0].digest;
+}

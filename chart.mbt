@@ -49,6 +49,13 @@ pub(all) enum YAutoRange {
 }
 
 ///|
+/// Format positioned X tick labels without changing numeric tick selection.
+pub(all) enum XLabelFormat {
+  Numeric
+  UtcUnixSeconds
+}
+
+///|
 #derive(ToJson)
 pub(all) struct PlotBox {
   left : Double
@@ -114,6 +121,7 @@ pub struct Chart {
   priv y_auto_range : YAutoRange
   priv auto_y_from_crossing_segments : Bool
   priv hide_overlapping_x_labels : Bool
+  priv x_label_format : XLabelFormat
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv show_isolated_points : Array[Bool]
@@ -251,6 +259,7 @@ pub fn Chart::new_with_options(
   show_isolated_points~ : Array[Bool] = [],
   auto_y_from_crossing_segments~ : Bool = false,
   hide_overlapping_x_labels~ : Bool = false,
+  x_label_format~ : XLabelFormat = Numeric,
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -284,6 +293,7 @@ pub fn Chart::new_with_options(
     span_gaps,
     path_styles,
     auto_y_from_crossing_segments,
+    x_label_format,
   )
   {
     size,
@@ -295,6 +305,7 @@ pub fn Chart::new_with_options(
     y_auto_range,
     auto_y_from_crossing_segments,
     hide_overlapping_x_labels,
+    x_label_format,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     show_isolated_points: show_isolated_points.copy(),
@@ -491,6 +502,7 @@ fn Chart::make_layout(
     self.span_gaps,
     self.path_styles,
     self.auto_y_from_crossing_segments,
+    self.x_label_format,
   )
 }
 
@@ -673,6 +685,7 @@ fn build_layout(
   span_gaps : Array[Bool],
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
+  x_label_format : XLabelFormat,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto => auto_x(x)
@@ -692,7 +705,11 @@ fn build_layout(
     path_styles,
     auto_y_from_crossing_segments,
   )
-  let x_ticks = linear_ticks(x_range, width, x_axis.spacing).map(tick => {
+  let x_values = linear_ticks(x_range, width, x_axis.spacing)
+  if x_label_format is UtcUnixSeconds {
+    format_x_ticks_as_utc(x_range, x_values)
+  }
+  let x_ticks = x_values.map(tick => {
     value: tick.value,
     label: tick.label,
     position: x_position(plot, x_range, tick.value),

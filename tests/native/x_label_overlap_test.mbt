@@ -151,3 +151,42 @@ async fn check_clipped_x_labels(
     )
   }
 }
+
+///|
+async test "native JSON UTC X labels preserve geometry and the plot bytes" {
+  let bytes = @fs.read_binary("fixtures/x-label-overlap.json")
+  let config = @json.parse(@utf8.decode(bytes[:]))
+  guard config is Object(fields) else { fail("missing chart configuration") }
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  fn render() -> (@uplot.Layout, @canvas.Canvas) raise {
+    let prepared = @support.Case::parse(config.stringify())
+    let chart = prepared.new_chart(font)
+    for index in 0..<prepared.operations.length() {
+      prepared.apply(chart, index)
+    }
+    (chart.layout(), chart.draw())
+  }
+  fields["hideOverlappingXLabels"] = @json.ToJson::to_json(true)
+  let (numeric, baseline) = render()
+  fields["xLabelFormat"] = Json::string("numeric")
+  let (explicit, explicit_frame) = render()
+  assert_eq(@json.ToJson::to_json(explicit), @json.ToJson::to_json(numeric))
+  assert_true(explicit_frame.pixels == baseline.pixels)
+  fields["xLabelFormat"] = Json::string("utcUnixSeconds")
+  let (utc, frame) = render()
+  assert_eq(utc.x_ticks.map(tick => tick.label), [
+    "22:13:20", "22:13:21", "22:13:22", "22:13:23", "22:13:24",
+  ])
+  assert_eq(utc.x_ticks.map(tick => tick.position), [63, 123, 183, 243, 303])
+  let restored = {
+    ..utc,
+    x_ticks: utc.x_ticks.mapi((i, tick) => {
+      ..tick,
+      label: numeric.x_ticks[i].label,
+    }),
+  }
+  assert_eq(@json.ToJson::to_json(restored), @json.ToJson::to_json(numeric))
+  let split = 161 * 360 * 4
+  assert_true(frame.pixels[:split] == baseline.pixels[:split])
+  assert_true(frame.pixels[split:] != baseline.pixels[split:])
+}

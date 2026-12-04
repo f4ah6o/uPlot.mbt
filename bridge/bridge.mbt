@@ -268,6 +268,26 @@ pub fn Renderer::nearest_x_sample(
 }
 
 ///|
+#export_name("nearest_series_sample")
+pub fn Renderer::nearest_series_sample(
+  self : Renderer,
+  series_index : Int32,
+  position_css : Double,
+  max_distance_css : Double,
+) -> Bytes {
+  let sample = match self.current {
+    Some(chart) =>
+      chart.nearest_series_sample(series_index, position_css, max_distance_css)
+    None => None
+  }
+  let result = match sample {
+    Some(triple) => @json.ToJson::to_json(triple)
+    None => Json::null()
+  }
+  @utf8.encode(result.stringify())
+}
+
+///|
 #export_name("sample_at")
 pub fn Renderer::sample_at(self : Renderer, index : Int32) -> Bytes {
   let row = match self.current {

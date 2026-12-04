@@ -147,6 +147,10 @@ export interface Renderer {
   viewRanges(): ViewRanges | null;
   xValToPos(value: number): number | null;
   nearestXSample(positionCss: number): [index: number, x: number] | null;
+  /** Nearest actual sample in the current X view, within a nonnegative CSS-pixel distance. */
+  nearestSeriesSample(
+    seriesIndex: number, positionCss: number, maxDistanceCss: number,
+  ): [index: number, x: number, y: number] | null;
   sampleAt(index: number): [x: number, samples: RuntimeSample[]] | null;
   range(options: RangeOptions): Range | null;
 }

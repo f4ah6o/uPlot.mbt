@@ -17,6 +17,7 @@ import { checkDragZoom } from './demo-drag.mjs';
 import { checkDemoReference } from './demo-reference.mjs';
 import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkTypedColumns } from './typed-columns-browser.mjs';
+import { checkNearestSeriesSample } from './nearest-series-browser.mjs';
 import { checkReverseY } from './reverse-y-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
@@ -551,6 +552,7 @@ if (command === 'demo') {
         await checkRuntimeView(browser, server.url, configs.find(({ id }) => id === 'mixed'));
         await checkRawRows(browser, server.url, configs[0]);
         await checkTypedColumns(browser, server.url);
+        await checkNearestSeriesSample(browser, server.url);
         await checkReverseY(browser, server.url);
         await checkPreservedView(browser, server.url, configs[0]);
         await checkSeriesVisibility(browser, server.url, configs[0]);

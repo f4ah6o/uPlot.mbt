@@ -139,6 +139,7 @@ pub struct Chart {
   priv font : @font.TTFont
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
+  priv series_sample_indices : Array[SampleRows?]
   priv mut x_view : Domain
   priv mut y_view : Domain
   priv mut current : Layout
@@ -363,6 +364,7 @@ pub fn Chart::new_with_options(
     font,
     x: [],
     values,
+    series_sample_indices: Array::make(series.length(), None),
     x_view: Auto,
     y_view: Auto,
     current,
@@ -503,6 +505,7 @@ fn Chart::replace_data(
   )
   self.x = x.copy()
   self.values = values.map(samples => samples.copy())
+  self.series_sample_indices.fill(None)
   self.x_view = x_view
   self.y_view = y_view
   self.current = next

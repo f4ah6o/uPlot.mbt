@@ -384,7 +384,6 @@ async function switchRenderer() {
       rendererError.textContent = renderer
         ? `Could not switch to ${label}. Still using ${activeLabel}.`
         : `Could not start ${label}. Choose another renderer to try again.`;
-      if (!renderer) status.textContent = 'No chart is loaded.';
     }
   }
   if (candidate) {
@@ -401,6 +400,7 @@ async function switchRenderer() {
     commitFrame(frame);
     rendererError.textContent = '';
   } else {
+    if (!renderer) status.textContent = 'No chart is loaded.';
     syncSampleButtons();
   }
   document.removeEventListener('focusin', trackFocus);

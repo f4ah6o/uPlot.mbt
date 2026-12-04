@@ -377,6 +377,95 @@ async function rejectedSwitch(page, url) {
   assert.deepEqual(errors, []);
 }
 
+async function obsoleteStartup(page, url, missingBridge) {
+  const jsBridge = '**/demo/assets/bridge.js';
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(jsBridge, async route => {
+    await held;
+    return missingBridge ? route.fulfill({ status: 404, body: 'Missing JS bridge' }) : route.continue();
+  }, { times: 1 });
+  await page.route('**/demo/renderer.js', async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const loader = 'export async function loadRenderer(';
+    assert.ok(source.includes(loader));
+    await route.fulfill({ contentType: 'text/javascript', body: source.replace(loader,
+      'async function loadActualRenderer(') + `
+      const calls = window.startupRendererCalls = [];
+      export async function loadRenderer(target, font) {
+        calls.push('load:' + target);
+        const candidate = await loadActualRenderer(target, font);
+        calls.push('loaded:' + target);
+        for (const method of ['viewRanges', 'draw']) {
+          const original = candidate[method];
+          candidate[method] = (...args) => {
+            calls.push(method + ':' + target);
+            return original(...args);
+          };
+        }
+        return candidate;
+      }
+    ` });
+  });
+  await watchFrames(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const target = page.getByLabel('Renderer');
+  const status = page.locator('#chart-status');
+  const error = page.locator('#renderer-error');
+  try {
+    await Promise.all([
+      page.waitForRequest(jsBridge),
+      page.goto(url, { waitUntil: 'commit' }),
+    ]);
+    assert.ok(await target.isDisabled());
+    assert.equal(await target.inputValue(), 'js');
+    assert.equal(await status.innerText(), 'Loading chart…');
+    await error.evaluate(node => {
+      window.startupAlerts = [];
+      new MutationObserver(() => window.startupAlerts.push(node.textContent))
+        .observe(node, { childList: true });
+    });
+    await target.evaluate(select => { select.value = 'wasm-gc'; });
+  } finally {
+    release();
+  }
+
+  await page.waitForFunction(() => !document.querySelector('#target').disabled);
+  assert.equal(await status.innerText(), 'No chart is loaded.');
+  assert.equal(await target.inputValue(), 'wasm-gc');
+  assert.equal(await error.textContent(), '');
+  assert.equal(await error.isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => window.startupAlerts), []);
+
+  const reference = page.getByRole('checkbox', { name });
+  const controls = [reference, ...['Update data', 'Apply X range', 'Reset X range',
+    'Previous sample', 'Next sample'].map(name => page.getByRole('button', { name }))];
+  for (const control of controls) assert.ok(await control.isDisabled());
+  assert.ok(await reference.isChecked());
+  const calls = () => page.evaluate(() => window.startupRendererCalls);
+  const frames = () => page.evaluate(() => window.demoReferenceFrames);
+  const obsoleteCalls = missingBridge ? ['load:js'] : ['load:js', 'loaded:js'];
+  assert.deepEqual(await calls(), obsoleteCalls);
+  assert.deepEqual(await frames(), []);
+
+  // selectOption dispatches change for the explicitly chosen, already displayed renderer.
+  await target.selectOption('wasm-gc');
+  await ready(page);
+  assert.equal(await target.inputValue(), 'wasm-gc');
+  assert.equal(await error.textContent(), '');
+  assert.match(await status.innerText(), /^X 0 to 4 · Y /);
+  for (const control of controls) assert.ok(await control.isEnabled());
+  assert.ok(await reference.isChecked());
+  assert.deepEqual(await calls(), [...obsoleteCalls,
+    'load:wasm-gc', 'loaded:wasm-gc', 'draw:wasm-gc', 'viewRanges:wasm-gc']);
+  const painted = await frames();
+  assert.equal(painted.length, 1);
+  assert.ok(painted[0].measured > 0 && painted[0].reference > 0);
+  assert.deepEqual(errors, []);
+}
+
 async function retryFont(page, url) {
   let fonts = 0;
   let wasm = 0;
@@ -509,6 +598,15 @@ export async function checkDemoReference(browser, demoUrl, oracleUrl, backends, 
     await rejectedSwitch(synthetic, main);
   } finally {
     await synthetic.close();
+  }
+  for (const missingBridge of [false, true]) {
+    const page = await browser.newPage();
+    try {
+      await obsoleteStartup(page, main, missingBridge);
+    } finally {
+      await page.close();
+    }
+    console.log(`PASS obsolete JavaScript startup (${missingBridge ? '404' : 'success'}): terminal status and explicit recovery`);
   }
   const transientFont = await browser.newPage();
   try {

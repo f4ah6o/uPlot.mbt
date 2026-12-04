@@ -67,9 +67,11 @@ export async function checkInteriorHorizontal(browser, url) {
             renderer.create();
             check(renderer.setData([0, 1], [[value, value]]), `${target}: data rejected`);
             if (explicit) check(renderer.setView([0, 1], [0, 100]), `${target}: view rejected`);
+            check(renderer.setSize(width, height) === false,
+              `${target} DPR ${dpr} CSS ${width}×${height} Y ${value}: same-size resize must be a no-op`);
             for (const [index, nextHeight] of heights.entries()) {
               const label = `${target} DPR ${dpr} CSS ${width}×${nextHeight} Y ${value}`;
-              check(renderer.setSize(width, nextHeight), `${label}: resize rejected`);
+              if (index > 0) check(renderer.setSize(width, nextHeight) === true, `${label}: resize rejected`);
               renderer.draw();
               const { paths, plot, x_range, y_range } = renderer.layout();
               check(x_range.min === 0 && x_range.max === 1 && y_range.min === 0 && y_range.max === 100,

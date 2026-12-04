@@ -66,6 +66,60 @@ test "numeric fillTo matches the pinned crossing mask" {
 }
 
 ///|
+test "numeric fillTo resolves custom baselines at a shared AA subrow" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let clear = [255, 255, 255, 255]
+  let tint = [227, 248, 250, 255]
+  // At this size sample 123.125 corresponds to raw Y=0. Translating the
+  // entire range by 128 puts the same sample exactly on a nonzero baseline.
+  for
+    (style, first, last, baseline, shift, expected) in [
+      (Linear, -2.0, -3.0, -1.0, 0.0, clear),
+      (Linear, -2.0, -3.0, 1.0, 0.0, tint),
+      (Linear, 2.0, 3.0, -1.0, 0.0, tint),
+      (Linear, 2.0, 3.0, 1.0, 0.0, clear),
+      (Linear, -2.0, -2.0, 1.0, 0.0, tint),
+      (StepAfter, -2.0, -3.0, 1.0, 0.0, tint),
+      (StepBefore, -2.0, -3.0, 1.0, 0.0, tint),
+      (Linear, -2.0, -2.0, -1.0, 0.0, clear),
+      (Linear, -1.0e9, -1.0e9, -1.0, 0.0, clear),
+      (Linear, 1.0e9, 1.0e9, -1.0, 0.0, tint),
+      (Linear, -2.0, -2.0, 0.0, 128.0, tint),
+      (Linear, 2.0, 2.0, 0.0, 128.0, clear),
+      (Linear, 0.0, 0.0, 0.0, 128.0, clear),
+    ] {
+    let chart = Chart::new_with_options(
+      320,
+      191,
+      1,
+      axis,
+      axis,
+      [{ color: @canvas.Color::black(), width: 0, }],
+      font,
+      fills=[Some(@canvas.Color::rgba(17, 198, 210, 119.0 / 255.0))],
+      path_styles=[style],
+    )
+    chart.set_grid_visibility(x=false, y=false)
+    chart.set_series_fill_to(0, baseline + shift)
+    chart.set_data([0, 4], [[Value(first + shift), Value(last + shift)]])
+    chart.set_view(
+      Explicit({ min: 0, max: 4, }),
+      Explicit({ min: -1.0e17 + shift, max: 7.0e17 + shift, }),
+    )
+    let frame = chart.draw()
+    for x in 52..<308 {
+      let offset = (123 * frame.width + x) * 4
+      assert_eq(
+        Array::makei(4, i => frame.pixels[offset + i].to_int()),
+        expected,
+        msg="frontier \{first}, \{last}; baseline \{baseline}; shift \{shift}",
+      )
+    }
+  }
+}
+
+///|
 test "linear fill owns its colors and leaves data and layout alone" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)

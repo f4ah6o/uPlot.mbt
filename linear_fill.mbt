@@ -80,6 +80,9 @@ fn fill_limit(value : Double) -> Double {
 }
 
 ///|
+const FILL_SUBROW_EPSILON : Double = 1.0e-8
+
+///|
 priv struct FillSubrow {
   y : Double
   left : Double
@@ -98,15 +101,32 @@ fn Chart::draw_series_fill(
   let x_span = x_range.max - x_range.min
   let y_span = y_range.max - y_range.min
   let fill_to = self.fill_baselines[index]
-  let baseline = if fill_to == 0.0 || self.bar_half_width is Some(_) {
+  let (baseline, custom_baseline) = if fill_to == 0.0 ||
+    self.bar_half_width is Some(_) {
     // Preserve the original calculation for the default (both zero signs).
-    fill_limit(-y_range.min / y_span)
+    (fill_limit(-y_range.min / y_span), None)
   } else {
     // Clamping first keeps the offset within the finite resolved span.
     let clamped = min_num(y_range.max, max_num(y_range.min, fill_to))
-    (clamped - y_range.min) / y_span
+    ((clamped - y_range.min) / y_span, Some(clamped))
   }
   let baseline_y = plot.top + plot.height * (1.0 - baseline)
+  let baseline_subrow = if custom_baseline is Some(clamped) {
+    let y = (baseline_y * 4.0).floor() * 0.25 + 0.125
+    if (baseline_y - y).abs() <= FILL_SUBROW_EPSILON {
+      let ymax = fill_dyadic(y_range.max)
+      let offset = (fill_dyadic(y) - fill_dyadic(plot.top)) *
+        (ymax - fill_dyadic(y_range.min))
+      // Cache the strict comparison once, including the exact half-open tie.
+      let above = fill_dyadic(plot.height) * (ymax - fill_dyadic(clamped)) >
+        offset
+      Some((y, above))
+    } else {
+      None
+    }
+  } else {
+    None
+  }
   let span_gaps = !self.span_gaps.is_empty() && self.span_gaps[index]
   let style = if self.path_styles.is_empty() {
     Linear
@@ -139,21 +159,37 @@ fn Chart::draw_series_fill(
     end_row = 0
   }
 
+  fn is_above_baseline(y : Double) -> Bool {
+    if baseline_subrow is Some((sample, above)) && y == sample {
+      above
+    } else {
+      y < baseline_y
+    }
+  }
+
   fn exact_subrow(
     a : Point,
     b : Point,
     first : Point,
     last : Point,
   ) -> FillSubrow? {
-    // Leave flat data and segments requiring Y clipping on the forward path.
-    guard a.y != b.y &&
+    // Leave flats on the forward path unless the custom baseline shares
+    // their sample. Segments requiring Y clipping still use the forward path.
+    guard (
+        a.y != b.y ||
+        (
+          baseline_subrow is Some((sample, _)) &&
+          (first.y - sample).abs() <= FILL_SUBROW_EPSILON
+        )
+      ) &&
       min_num(a.y, b.y) >= y_range.min &&
       max_num(a.y, b.y) <= y_range.max else {
       return None
     }
     let y = (first.y * 4.0).floor() * 0.25 + 0.125
     // Both ends must be near the same sample, well within the 0.25 spacing.
-    guard (first.y - y).abs() <= 1.0e-8 && (last.y - y).abs() <= 1.0e-8 else {
+    guard (first.y - y).abs() <= FILL_SUBROW_EPSILON &&
+      (last.y - y).abs() <= FILL_SUBROW_EPSILON else {
       return None
     }
     let height = fill_dyadic(plot.height)
@@ -163,7 +199,7 @@ fn Chart::draw_series_fill(
     let ra = height * (ymax - fill_dyadic(a.y)) - sample_offset
     let rb = height * (ymax - fill_dyadic(b.y)) - sample_offset
     // A positive residual puts the frontier below the sample.
-    let above_baseline = y < baseline_y
+    let above_baseline = is_above_baseline(y)
     let inside_a = if above_baseline { ra <= 0N } else { ra > 0N }
     let inside_b = if above_baseline { rb <= 0N } else { rb > 0N }
     if inside_a == inside_b {
@@ -250,7 +286,7 @@ fn Chart::draw_series_fill(
             )
             continue
           }
-          let (inside_left, inside_right) = if y < baseline_y {
+          let (inside_left, inside_right) = if is_above_baseline(y) {
             (yl <= y, yr <= y)
           } else {
             (yl > y, yr > y)

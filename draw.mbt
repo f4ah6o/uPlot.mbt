@@ -136,6 +136,54 @@ fn restore_top_spans(
 }
 
 ///|
+fn recover_interior_span(
+  ctx : @canvas.Context,
+  points : Array[Point],
+  color : @canvas.Color,
+  width : Double,
+  plot : PlotBox,
+) -> Bool {
+  guard width > 0.0 && width < 1.0 else { return false }
+  let first = points[0]
+  let last = points[points.length() - 1]
+  let top = first.y - width * 0.5
+  let bottom = first.y + width * 0.5
+  // Canvas 0.9.2 drops both butt edges before AA when they occupy the
+  // same scanline bin. Keep the existing stroke whenever an edge survives.
+  guard first.y > plot.top &&
+    first.y < plot.top + plot.height &&
+    top >= plot.top &&
+    bottom <= plot.top + plot.height &&
+    top < bottom &&
+    (top - 0.5).ceil() == (bottom - 0.5).ceil() &&
+    first.y == last.y else {
+    return false
+  }
+  for i in 1..<points.length() {
+    let dx = points[i].x - points[i - 1].x
+    // These segments give Canvas unit normals, including at miter joins.
+    guard points[i].y == first.y && dx > 0.0 && (dx * dx).sqrt() == dx else {
+      return false
+    }
+  }
+  let { r, g, b, a, } = color
+  // Use the existing AA and clip in X. The full-height fills occupy disjoint
+  // backing rows, with one source-over blend per pixel at the row's coverage.
+  for row in top.floor().to_int()..<bottom.ceil().to_int() {
+    let y = row.to_double()
+    let coverage = min_num(bottom, y + 1.0) - max_num(top, y)
+    let fill = @canvas.Path2D::new()
+    line(fill, first.x, y, last.x, y)
+    fill.line_to(last.x, y + 1.0)
+    fill.line_to(first.x, y + 1.0)
+    fill.close()
+    ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * coverage))
+    ctx.fill_path(fill)
+  }
+  true
+}
+
+///|
 fn stroke_series(
   target : @canvas.Canvas,
   ctx : @canvas.Context,
@@ -145,6 +193,11 @@ fn stroke_series(
   dpr : Double,
 ) -> Unit {
   guard !paths.is_empty() else { return }
+  let width = style.width * dpr
+  if paths.length() == 1 &&
+    recover_interior_span(ctx, paths[0], style.color, width, plot) {
+    return
+  }
   let path = @canvas.Path2D::new()
   let recover_top = dpr == 1.0 &&
     style.width <= 1.0 &&
@@ -172,7 +225,7 @@ fn stroke_series(
   if recover_top {
     restore_top_spans(target, ctx, paths, path, style, plot)
   } else {
-    stroke(ctx, path, style.color, style.width * dpr)
+    stroke(ctx, path, style.color, width)
   }
 }
 

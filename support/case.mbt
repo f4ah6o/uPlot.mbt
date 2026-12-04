@@ -5,6 +5,8 @@ pub struct Case {
   dpr : Double
   x_axis : @uplot.Axis
   y_axis : @uplot.Axis
+  priv x_grid_visible : Bool
+  priv y_grid_visible : Bool
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
   priv auto_y_from_crossing_segments : Bool
@@ -83,6 +85,20 @@ fn axis(json : Json) -> @uplot.Axis raise InvalidFixture {
     title_size: number(field(json, "titleSize")),
     spacing: number(field(json, "spacing")),
     font_size: number(field(json, "fontSize")),
+  }
+}
+
+///|
+fn grid_visible(axis : Json) -> Bool raise InvalidFixture {
+  match optional_field(axis, "grid") {
+    None => true
+    Some(Object(grid)) =>
+      match grid.get("show") {
+        None | Some(True) => true
+        Some(False) => false
+        _ => raise InvalidFixture("invalid grid.show")
+      }
+    _ => raise InvalidFixture("invalid grid")
   }
 }
 
@@ -170,12 +186,21 @@ pub fn Case::parse(text : String) -> Case raise {
       fills[index] = Some(color)
     }
   }
+  let width = number(field(config, "width"))
+  let height = number(field(config, "height"))
+  let dpr = number(field(config, "dpr"))
+  let x_axis_json = field(config, "xAxis")
+  let x_axis = axis(x_axis_json)
+  let y_axis_json = field(config, "yAxis")
+  let y_axis = axis(y_axis_json)
   {
-    width: number(field(config, "width")),
-    height: number(field(config, "height")),
-    dpr: number(field(config, "dpr")),
-    x_axis: axis(field(config, "xAxis")),
-    y_axis: axis(field(config, "yAxis")),
+    width,
+    height,
+    dpr,
+    x_axis,
+    y_axis,
+    x_grid_visible: grid_visible(x_axis_json),
+    y_grid_visible: grid_visible(y_axis_json),
     series: styles.map(style => {
       let color = @canvas.Color::parse(str(field(style, "color")))
       { color, width: number(field(style, "width")), }
@@ -198,7 +223,7 @@ pub fn Case::parse(text : String) -> Case raise {
 
 ///|
 pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
-  @uplot.Chart::new_with_options(
+  let chart = @uplot.Chart::new_with_options(
     self.width,
     self.height,
     self.dpr,
@@ -215,6 +240,8 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     x_label_format=self.x_label_format,
     fills=self.fills,
   )
+  chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
+  chart
 }
 
 ///|

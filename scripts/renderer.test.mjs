@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { loadRenderer } from '../demo/renderer.js';
+import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
 const asset = path => new URL('..' + path, import.meta.url);
@@ -231,6 +232,96 @@ test('js: generated RGBA bytes and observable fallback writes', async () => {
 });
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: per-axis grid pixels and legacy defaults`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const snapshot = () => {
+      renderer.draw();
+      return {
+        layout: renderer.layout(), width: canvas.width, rgba: canvas.pixels,
+        readouts: [renderer.plotBox(), renderer.viewRanges(), renderer.xValToPos(2),
+          renderer.nearestXSample(renderer.xValToPos(2)), renderer.sampleAt(2)],
+      };
+    };
+    try {
+      for (const dpr of gridDprs) {
+        const stages = gridModes.map(mode => {
+          renderer.prepare(gridConfig(dpr, mode), canvas);
+          renderer.create();
+          renderer.apply(0);
+          renderer.apply(1);
+          return snapshot();
+        });
+        checkGridRows(stages, dpr, target);
+      }
+      const stagesByMode = gridModes.map(mode => {
+        const config = gridConfig(1.25, mode);
+        config.series = [{ color: '#005adc', width: 2, fill: '#11c6d277' }];
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        renderer.apply(1);
+        return [
+          () => renderer.setSize(360, 224, 1.25),
+          () => renderer.setView([0, 4], [0, 80]),
+          () => renderer.setData([0, 1, 2, 3, 4], [[1, 8, undefined, 4, 0]], { preserveView: true }),
+          () => renderer.setSeriesVisible(0, false),
+          () => renderer.setSeriesVisible(0, true),
+        ].map(update => {
+          assert.equal(update(), true);
+          return snapshot();
+        });
+      });
+      for (const i of stagesByMode[0].keys()) {
+        checkGridRows(stagesByMode.map(stages => stages[i]), 1.25, `${target} update ${i}`, false);
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  test(`${target}: grid validation preserves both the current canvas and prepared chart`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const candidate = new Canvas();
+    candidate.getContext = () => assert.fail('invalid grid reached the candidate canvas');
+    const config = gridConfig(1, gridModes.at(-1));
+    renderer.prepare(config, canvas);
+    const render = () => {
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+    };
+    render();
+    const expected = [canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)];
+    for (const axis of ['xAxis', 'yAxis']) {
+      const invalid = [undefined, null, false, 1, 'false', [], new Map(), new Boolean(false),
+        ...[undefined, null, 1, 'false', [], {}, new Boolean(false)].map(show => ({ show }))];
+      for (const grid of invalid) {
+        const next = { ...config, [axis]: { ...config[axis], grid } };
+        assert.throws(() => renderer.prepare(next, candidate), TypeError);
+        renderer.draw();
+        assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+      }
+    }
+    render();
+    assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+    const inherited = gridConfig(1);
+    inherited.xAxis.grid = Object.create({ show: false });
+    inherited.yAxis.grid = Object.create({ show: false });
+    renderer.prepare(inherited, canvas);
+    render();
+    const inheritedPixels = canvas.pixels;
+    renderer.prepare(gridConfig(1), canvas);
+    render();
+    assert.deepEqual(canvas.pixels, inheritedPixels);
+    assert.notDeepEqual(canvas.pixels, expected[1]);
+    renderer.destroy();
+  });
+
   test(`${target}: plotBox bridge work stays bounded as the rendered path grows`, async t => {
     const { renderer } = await setup(t, target);
     assertPlotBoxTransfers(target, measureSnapshotTransfers({ target, renderer, seriesCount: 1 }));

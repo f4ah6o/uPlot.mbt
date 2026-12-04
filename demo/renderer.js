@@ -2,6 +2,7 @@ export const fontUrl = new URL('./assets/Cousine-Regular.ttf', import.meta.url).
 const MAX_CANVAS_AXIS_PIXELS = 32_768;
 
 const { getPrototypeOf, getOwnPropertyDescriptor, hasOwn } = Object;
+const objectPrototype = Object.prototype;
 const bytePrototype = Uint8Array.prototype;
 const clampedPrototype = Uint8ClampedArray.prototype;
 const typedArrayPrototype = getPrototypeOf(bytePrototype);
@@ -185,6 +186,19 @@ export async function loadRenderer(target, font) {
   }
 }
 
+function validateAxisGrid(config, name) {
+  if (config == null || !hasOwn(config, name)) return;
+  const axis = config[name];
+  if (axis == null || !hasOwn(axis, 'grid')) return;
+  const grid = axis.grid;
+  if (grid == null || typeof grid !== 'object' || getPrototypeOf(grid) !== objectPrototype) {
+    throw new TypeError(`${name}.grid must be an object.`);
+  }
+  if (hasOwn(grid, 'show') && typeof grid.show !== 'boolean') {
+    throw new TypeError(`${name}.grid.show must be a boolean.`);
+  }
+}
+
 function wrapRenderer(target, api, renderer) {
   const decoder = new TextDecoder();
   function snapshot(data) {
@@ -309,6 +323,8 @@ function wrapRenderer(target, api, renderer) {
           accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
         throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');
       }
+      validateAxisGrid(accepted, 'xAxis');
+      validateAxisGrid(accepted, 'yAxis');
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
           if (style != null && hasOwn(style, 'fill') && typeof style.fill !== 'string') {

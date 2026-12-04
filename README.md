@@ -70,6 +70,13 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 </script>
 ```
 
+### 軸ごとのグリッド線
+
+ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.grid.show: false` で縦のグリッド線を、`yAxis.grid.show: false` で横のグリッド線を非表示にできます。
+`grid` または `show` を省略すると表示されます。`grid: {}` も同じです。
+`grid` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
+設定はサイズ、データ、表示範囲、系列の表示状態を更新しても維持されます。目盛線、ラベル、描画領域は従来どおりです。
+
 ### 系列の塗りつぶし
 
 ブラウザ、静的バンドル、native の JSON 設定では、系列に `"fill": "#11c6d277"` のような色文字列を指定すると、系列の線と Y=0 の間を単色で塗りつぶします。
@@ -276,6 +283,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
+`chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
 
 `Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`fills` を指定できます。
 

@@ -126,3 +126,56 @@ test "common chart configuration requires a fill color string" {
     assert_true(rejected, msg=style)
   }
 }
+
+///|
+test "common chart configuration validates both grid objects independently" {
+  fn axis(grid : String) -> String {
+    (
+      $|{"title":"","size":40,"titleSize":0,"spacing":50,"fontSize":12\{grid}}
+    )
+  }
+  fn parse(x : String, y : String) -> Case raise {
+    Case::parse(
+      (
+        $|{"width":320,"height":192,"dpr":1,"xAxis":\{axis(x)},"yAxis":\{axis(y)},"series":[],"operations":[]}
+      ),
+    )
+  }
+  let disabled = ",\"grid\":{\"show\":false}"
+  let enabled = ",\"grid\":{\"show\":true}"
+  let empty = ",\"grid\":{}"
+  for
+    (x, y, expected_x, expected_y) in [
+      ("", "", true, true),
+      (empty, enabled, true, true),
+      (disabled, empty, false, true),
+      ("", disabled, true, false),
+      (disabled, disabled, false, false),
+    ] {
+    let parsed = parse(x, y)
+    assert_eq(parsed.x_grid_visible, expected_x)
+    assert_eq(parsed.y_grid_visible, expected_y)
+  }
+  for bad in ["null", "false", "1", "\"false\"", "[]"] {
+    for
+      (fragment, message) in [
+        (",\"grid\":\{bad}", "invalid grid"),
+        (",\"grid\":{\"show\":\{bad}}", "invalid grid.show"),
+      ] {
+      // false is a valid show value.
+      if bad == "false" && message == "invalid grid.show" {
+        continue
+      }
+      for (x, y) in [(fragment, disabled), (disabled, fragment)] {
+        let rejected = try {
+          ignore(parse(x, y))
+          false
+        } catch {
+          InvalidFixture(actual) => actual == message
+          _ => false
+        }
+        assert_true(rejected, msg=fragment)
+      }
+    }
+  }
+}

@@ -116,6 +116,8 @@ pub struct Chart {
   priv mut dpr : Double
   priv x_axis : Axis
   priv y_axis : Axis
+  priv mut x_grid_visible : Bool
+  priv mut y_grid_visible : Bool
   priv series : Array[Series]
   priv mut series_visible : Array[Bool]
   priv y_auto_range : YAutoRange
@@ -306,6 +308,8 @@ pub fn Chart::new_with_options(
     dpr,
     x_axis,
     y_axis,
+    x_grid_visible: true,
+    y_grid_visible: true,
     series: series.copy(),
     series_visible,
     y_auto_range,
@@ -323,6 +327,13 @@ pub fn Chart::new_with_options(
     y_view: Auto,
     current,
   }
+}
+
+///|
+/// Set visibility of the vertical (X) and horizontal (Y) grid guides.
+pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
+  self.x_grid_visible = x
+  self.y_grid_visible = y
 }
 
 ///|

@@ -140,11 +140,37 @@ export async function checkLinearClipPrecision(browser, url) {
             [[0.25, 0.5], [1, 0.125]], [0.625, 0.3125]],
           ['bounded offsets with descending Y', values, values.map(value => -value),
             wide, [-narrow[1], -narrow[0]], [[0.375, 0], [0.875, 1]], [0.625, 0.5]],
+          ...[0, m, -m].flatMap(origin => {
+            const band = [origin, origin + 1];
+            return [
+              ['narrow Y zoom', band, [0, 100], band, [49, 51], [[0.49, 1], [0.51, 0]]],
+              ['descending Y at narrow Y zoom', band, [100, 0], band, [49, 51], [[0.49, 0], [0.51, 1]]],
+              ['narrow X zoom', [0, 100], band, [49, 51], band, [[0, 0.51], [1, 0.49]]],
+              ['descending Y at narrow X zoom', [0, 100], [origin + 1, origin], [49, 51], band,
+                [[0, 0.49], [1, 0.51]]],
+              ...[64, 65].map(upper =>
+                [`exit at 4/${upper}`, band, [0, upper], band, [0, 4], [[0, 1], [4 / upper, 0]]]),
+            ].map(([name, ...input]) => [`${name}, origin ${origin}`, ...input]);
+          }),
+          ...[1e-290, 1e150, 1e308].flatMap(scale => [0.2, 0.02].map(halfVisible => {
+            const limit = scale * halfVisible;
+            return [`clipped span at scale ${scale}, half-visible ${halfVisible}`, [m, m + 1],
+              [-scale, scale], [m, m + 1], [-limit, limit],
+              [[(1 - halfVisible) / 2, 1], [(1 + halfVisible) / 2, 0]]];
+          })),
+          ['rounded right endpoint', [-1, 1 + Number.EPSILON], [m, m + 1], [0, 1], [m, m + 1],
+            [[0, 0.5], [1, 0]], undefined, true],
+          ['rounded top endpoint', [m, m + 1], [-14, 1 + Number.EPSILON], [m, m + 1], [0, 1],
+            [[14 / 15, 1], [1, 0]], undefined, true],
+          ['shared join with legacy second slice', [m - 1, m, m + 2], [-20, 0, 40],
+            [m - 1, m + 1], [-1, 1], [[0.475, 1], [0.5, 0.5], [0.5, 0]], undefined, true],
+          ['collinear slices with all X in view', [m - 1, m, m + 1], [-40, 0, 40],
+            [m - 1, m + 1], [-1, 1], [[0.4875, 1], [0.5, 0.5], [0.5125, 0]], undefined, true],
         ];
         const controls = [];
         const config = { width: 640, height: 360, dpr, xAxis: axis, yAxis: axis, series, operations: [] };
         for (const target of ['js', 'wasm-gc']) {
-          for (const [name, x, y, viewX, viewY, expected, atX] of checks) {
+          for (const [name, x, y, viewX, viewY, expected, atX, exact] of checks) {
             const label = `${target}, ${name}, DPR ${dpr}`;
             const renderer = await loadRenderer(target, font);
             const canvas = document.createElement('canvas');
@@ -157,6 +183,15 @@ export async function checkLinearClipPrecision(browser, url) {
               renderer.draw();
               const { plot, paths: [path] } = renderer.layout();
               mask(canvas);
+              if (exact && path.length === 1 && path[0].length === expected.length) {
+                for (const [i, { x, y }] of path[0].entries()) {
+                  const [fx, fy] = expected[i];
+                  if (([0, 0.5, 1].includes(fx) && x !== plot.left + plot.width * fx) ||
+                      ([0, 0.5, 1].includes(fy) && y !== plot.top + plot.height * fy)) {
+                    throw new Error(`${label}: point ${i} missed the exact edge or join: (${x}, ${y})`);
+                  }
+                }
+              }
               const fractions = path.length === 1 ? path[0].map(point => [
                 (point.x - plot.left) / plot.width, (point.y - plot.top) / plot.height,
               ]) : [];
@@ -185,7 +220,7 @@ export async function checkLinearClipPrecision(browser, url) {
             failures.push(`${label}: at x=${x} got y=${y}, expected ${expectedY}`);
           }
         }
-        if (fractions.length !== 2 || fractions.some(([x, y], i) =>
+        if (fractions.length !== expected.length || fractions.some(([x, y], i) =>
           !(Math.abs(x - expected[i][0]) < 1e-12 && Math.abs(y - expected[i][1]) < 1e-12))) {
           failures.push(`${label}: got ${JSON.stringify(fractions)}, expected ${JSON.stringify(expected)}`);
         }

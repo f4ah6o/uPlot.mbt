@@ -388,3 +388,127 @@ test "linear clip preserves absolute projection at rounded crossing ties" {
     legacy=true,
   )
 }
+
+///|
+test "linear clip projects a fully visible precision-sensitive axis through deeper zooms" {
+  for m in [1.7e15, -1.7e15] {
+    let band = [m, m + 1]
+    let view = (m, m + 1)
+    check_linear_clip_fractions(band, [0, 100], view, (49, 51), [
+      (0.49, 1),
+      (0.51, 0),
+    ])
+    check_linear_clip_fractions(band, [100, 0], view, (49, 51), [
+      (0.49, 0),
+      (0.51, 1),
+    ])
+    check_linear_clip_fractions([0, 100], band, (49, 51), view, [
+      (0, 0.51),
+      (1, 0.49),
+    ])
+    check_linear_clip_fractions([0, 100], [m + 1, m], (49, 51), view, [
+      (0, 0.49),
+      (1, 0.51),
+    ])
+    for upper in [64.0, 65.0] {
+      check_linear_clip_fractions(band, [0, upper], view, (0, 4), [
+        (0, 1),
+        (4 / upper, 0),
+      ])
+    }
+  }
+  for scale in [1.0e-290, 1.0e150, 1.0e308] {
+    let m = 1.7e15
+    for half_visible in [0.2, 0.02] {
+      let limit = scale * half_visible
+      check_linear_clip_fractions(
+        [m, m + 1],
+        [-scale, scale],
+        (m, m + 1),
+        (-limit, limit),
+        [((1 - half_visible) / 2, 1), ((1 + half_visible) / 2, 0)],
+      )
+    }
+  }
+  let u = 5.0e-324
+  check_linear_clip_fractions([u, 3 * u], [0, 100], (u, 3 * u), (49, 51), [
+    (0.49, 1),
+    (0.51, 0),
+  ])
+}
+
+///|
+test "linear clip clamps rounded raw endpoints to exact chart edges" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 36, 50)
+  let m = 1.7e15
+  let band = Explicit({ min: m, max: m + 1, })
+  let unit = Explicit({ min: 0, max: 1, })
+  for dpr in [1.0, 1.25, 2.0] {
+    let chart = Chart::new(
+      640,
+      360,
+      dpr,
+      axis,
+      axis,
+      [{ color: @canvas.Color::rgb(0, 90, 220), width: 2, }],
+      font,
+    )
+    chart.set_view(unit, band)
+    chart.set_data_preserving_view([-1, 1 + EPSILON], [[Value(m), Value(m + 1)]])
+    let { plot, paths, .. } = chart.layout()
+    assert_eq(paths[0][0][1].x, plot.left + plot.width)
+    chart.set_view(band, unit)
+    chart.set_data_preserving_view([m, m + 1], [
+      [Value(-14), Value(1 + EPSILON)],
+    ])
+    let { plot, paths, .. } = chart.layout()
+    assert_eq(paths[0][0][1].y, plot.top)
+  }
+}
+
+///|
+test "linear clip shares the original join across segments and preserves the fallback slice" {
+  let plot = { left: 48, top: 12, width: 580, height: 300, }
+  let m = 1.7e15
+  let x = { min: m - 1, max: m + 1, }
+  let y = { min: -1, max: 1, }
+  let join = { x: 338, y: 162, }
+  let path = series_paths(
+    [m - 1, m, m + 2],
+    [Value(-20), Value(0), Value(40)],
+    x,
+    y,
+    plot,
+    false,
+  )
+  assert_true(path == [[{ x: 323.5, y: 312, }, join, { x: 338, y: 12, }]])
+  let fallback = clip_segment(
+    { x: m, y: 0, },
+    { x: m + 2, y: 40, },
+    x,
+    y,
+    plot,
+    false,
+  )
+  assert_true(fallback == Some((join, path[0][2])))
+
+  let path = series_paths(
+    [m - 1, m, m + 1],
+    [Value(-40), Value(0), Value(40)],
+    x,
+    y,
+    plot,
+    false,
+  )
+  assert_eq(path.length(), 1)
+  assert_eq(path[0].length(), 3)
+  let start = path[0][0]
+  let middle = path[0][1]
+  let stop = path[0][2]
+  assert_true(middle == join)
+  assert_eq((start.y, stop.y), (312.0, 12.0))
+  assert_true((start.x - 330.75).abs() < 1.0e-10)
+  assert_true((stop.x - 345.25).abs() < 1.0e-10)
+  assert_true(((start.x + stop.x) / 2 - middle.x).abs() < 1.0e-10)
+}

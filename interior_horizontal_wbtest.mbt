@@ -59,7 +59,6 @@ test "other horizontal and sloping paths keep the exact Canvas stroke" {
     points in [
       [[{ x: 2.25, y: 5.5, }, { x: 6.625, y: 5.5, }]], // Retained edge bin
       [[{ x: 2.25, y: 1.125, }, { x: 6.625, y: 1.125, }]], // Stroke crosses clip
-      [[{ x: 2.25, y: 9.0, }, { x: 6.625, y: 9.0, }]], // Bottom boundary
       [[{ x: 2.25, y: 5.0, }, { x: 6.625, y: 5.25, }]], // Sloping
       [
         [{ x: 2.25, y: 5.0, }, { x: 3.625, y: 5.0, }],

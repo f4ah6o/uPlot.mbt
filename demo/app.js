@@ -201,12 +201,15 @@ function plotHit(event) {
 // click completes a tap; pointerup alone may still belong to a scroll.
 const observeTouch = { capture: true, passive: true };
 const tapSlop = 5;
+const compatibilityClickDelay = 450; // Also accommodate the older mobile double-tap delay.
 window.addEventListener('pointerdown', event => {
-  if (!event.isTrusted || event.pointerType !== 'touch') return;
-  touchTap = null; // Includes an additional finger on or outside the canvas.
-  if (event.target !== canvas || !event.isPrimary || drag || !plot ||
-      data.disabled || !plotHit(event)) return;
-  touchTap = { id: event.pointerId, x: event.clientX, y: event.clientY, ready: false };
+  if (!event.isTrusted) return;
+  // An extra finger or a physical mouse/pen press supersedes the touch.
+  // Compatibility mouse events from a touch do not include a fresh pointerdown.
+  touchTap = null;
+  if (event.pointerType !== 'touch' || event.target !== canvas || !event.isPrimary ||
+      drag || !plot || data.disabled || !plotHit(event)) return;
+  touchTap = { id: event.pointerId, x: event.clientX, y: event.clientY, release: null };
 }, observeTouch);
 
 function movedFromTap(tap, point) {
@@ -215,7 +218,7 @@ function movedFromTap(tap, point) {
 
 window.addEventListener('pointermove', event => {
   const tap = touchTap;
-  if (!event.isTrusted || event.pointerType !== 'touch' || tap?.id !== event.pointerId || tap.ready) return;
+  if (!event.isTrusted || event.pointerType !== 'touch' || tap?.id !== event.pointerId || tap.release) return;
   if (movedFromTap(tap, event) || event.getCoalescedEvents?.().some(point => movedFromTap(tap, point))) {
     touchTap = null;
   }
@@ -224,18 +227,30 @@ window.addEventListener('pointermove', event => {
 window.addEventListener('pointerup', event => {
   if (!event.isTrusted || event.pointerType !== 'touch' || touchTap?.id !== event.pointerId) return;
   if (!plot || data.disabled || movedFromTap(touchTap, event) || !plotHit(event)) touchTap = null;
-  else touchTap.ready = true;
+  else touchTap.release = { x: event.clientX, y: event.clientY, time: event.timeStamp };
 }, observeTouch);
 
 window.addEventListener('pointercancel', event => {
   if (event.isTrusted && event.pointerType === 'touch' && touchTap?.id === event.pointerId) touchTap = null;
 }, observeTouch);
 
-canvas.addEventListener('click', event => {
-  if (!event.isTrusted || event.pointerType !== 'touch' || touchTap?.id !== event.pointerId) return;
-  const { ready } = touchTap;
-  touchTap = null;
-  if (!ready || drag || !plot || data.disabled) return;
+function matchesTapClick(event, tap) {
+  if (event.pointerType === 'touch') return event.pointerId === tap.id;
+  // Older Safari used a MouseEvent for click. WebKit can also report a
+  // touch-generated click as a mouse PointerEvent (WebKit bug 282988).
+  if (event.pointerType && event.pointerType !== 'mouse') return false;
+  const { x, y, time } = tap.release;
+  const elapsed = event.timeStamp - time;
+  return event.button === 0 && event.detail > 0 && elapsed >= 0 &&
+    elapsed <= compatibilityClickDelay && Math.hypot(event.clientX - x, event.clientY - y) < tapSlop;
+}
+
+window.addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  const tap = touchTap;
+  touchTap = null; // A trusted click has only one chance to complete this tap.
+  if (event.target !== canvas || !tap?.release || drag || !plot || data.disabled ||
+      !matchesTapClick(event, tap)) return;
   const hit = plotHit(event);
   if (!hit) return;
   try {
@@ -244,7 +259,7 @@ canvas.addEventListener('click', event => {
   } catch {
     // As for hover, a failing readout must not affect chart state.
   }
-});
+}, observeTouch);
 
 const dragThreshold = 5;
 

@@ -3,6 +3,34 @@ import assert from 'node:assert/strict';
 const prompt = 'Use the sample buttons or move the pointer over the plot to inspect a sample.';
 const gap = 'X 2 · Measured gap (null) · Reference gap (undefined)';
 
+// Replay documented WebKit click fields on trusted Chromium touchscreen
+// events. This covers event compatibility without pretending to run Safari.
+export async function setupTouchClickVariants(page) {
+  await page.addInitScript(() => {
+    window.tapClickVariant = 'native';
+    window.addEventListener('click', event => {
+      if (!event.isTrusted || event.pointerType !== 'touch' || event.target?.tagName !== 'CANVAS') return;
+      const variant = window.tapClickVariant;
+      if (variant === 'native') return;
+      if (variant === 'swallowed') {
+        event.stopImmediatePropagation();
+        return;
+      }
+      const override = variant === 'wrong-id'
+        ? { pointerId: event.pointerId + 1 }
+        : { pointerType: 'mouse', pointerId: 1 };
+      if (variant === 'legacy') {
+        override.pointerType = undefined;
+        override.pointerId = undefined;
+      }
+      if (variant === 'stale') override.timeStamp = event.timeStamp + 500;
+      if (variant === 'shifted') override.clientX = event.clientX + 8;
+      if (variant === 'detail-zero') override.detail = 0;
+      for (const [key, value] of Object.entries(override)) Object.defineProperty(event, key, { value });
+    }, { capture: true });
+  });
+}
+
 export async function checkDemoTouchReadout(page, initialTarget) {
   const chart = page.locator('.chart');
   const canvas = page.locator('canvas');
@@ -68,6 +96,50 @@ export async function checkDemoTouchReadout(page, initialTarget) {
     assert.match(await sample.textContent(), /^X 1 ·/);
     await tap((await positions()).two);
     const selectedGap = [gap, `Sample 3: ${gap}`];
+    const selectedOne = ['X 1 · Measured 2 · Reference 3', 'Sample 2: X 1 · Measured 2 · Reference 3'];
+    assert.deepEqual(await read(), selectedGap);
+
+    const clickVariant = variant => page.evaluate(value => { window.tapClickVariant = value; }, variant);
+    for (const [variant, point, expected, pointerType] of [
+      ['webkit', 'one', selectedOne, 'mouse'],
+      ['legacy', 'two', selectedGap, undefined],
+    ]) {
+      await trace();
+      await clickVariant(variant);
+      await tap((await positions())[point]);
+      assert.deepEqual(await read(), expected, `${variant} click did not correlate to the completed touch`);
+      // Confirm that the trusted browser click reached the production handler
+      // with the intended compatibility fields, rather than a native fallback.
+      assert.ok((await trace()).some(([type, pointer, trusted]) =>
+        type === 'click' && pointer === pointerType && trusted));
+    }
+    for (const variant of ['wrong-id', 'stale', 'shifted', 'detail-zero']) {
+      await clickVariant(variant);
+      await tap((await positions()).one);
+      assert.deepEqual(await read(), selectedGap, `${variant} click selected a sample`);
+    }
+
+    // Leave a real completed touch waiting for click. An untrusted click and
+    // then a fresh real physical mouse click at that exact point must not
+    // consume it as a tap. Mouse hover alters the transient text, not the live
+    // selection, so leave the canvas before checking the persistent text.
+    await clickVariant('swallowed');
+    const [pendingX, pendingY] = (await positions()).one;
+    await tap([pendingX, pendingY]);
+    await canvas.evaluate((node, [clientX, clientY]) => {
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1, clientX, clientY }));
+    }, [pendingX, pendingY]);
+    assert.deepEqual(await read(), selectedGap, 'untrusted click consumed a real eligible touch');
+    await trace();
+    await page.mouse.click(pendingX, pendingY);
+    await page.mouse.move(0, 0);
+    assert.ok((await trace()).some(event => event.slice(0, 3).join() === 'pointerdown,mouse,true'));
+    assert.deepEqual(await read(), selectedGap, 'physical mouse click consumed a preceding touch');
+
+    await clickVariant('native');
+    await tap((await positions()).one);
+    assert.deepEqual(await read(), selectedOne, 'native tap did not recover after compatibility rejections');
+    await tap((await positions()).two);
     assert.deepEqual(await read(), selectedGap);
 
     for (const point of ['below', 'left']) {

@@ -5,7 +5,7 @@ import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
 import { checkUtcXLabels, checkXLabelOverlap } from './x-label-overlap-browser.mjs';
 import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
-import { checkDemoTouchReadout } from './demo-touch-readout.mjs';
+import { checkDemoTouchReadout, setupTouchClickVariants } from './demo-touch-readout.mjs';
 
 const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
@@ -1243,7 +1243,8 @@ async function checkStaticResponsive(browser, origin, prefix) {
 async function checkStaticTouchReadout(browser, origin, prefix) {
   for (const target of ['js', 'wasm-gc']) {
     await checkPage(browser, origin, prefix, 'index.html', demo.slice(1),
-      page => checkDemoTouchReadout(page, target), { width: 420, dpr: 2, hasTouch: true, isMobile: true });
+      page => checkDemoTouchReadout(page, target),
+      { width: 420, dpr: 2, hasTouch: true, isMobile: true, setup: setupTouchClickVariants });
   }
   console.log(`PASS detached mobile demo at ${prefix}: trusted touch readout, native pan, gaps and backend continuity`);
 }

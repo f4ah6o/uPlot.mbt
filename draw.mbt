@@ -298,6 +298,8 @@ fn recover_boundary_span(
   guard width > 0.0 && width < 1.0 && paths is [[first, last]] else {
     return false
   }
+  // The rounded bottom can appear a full row below the top of a shorter plot.
+  guard plot.height >= 1.0 else { return false }
   let y = first.y
   let bottom = plot.top + plot.height
   guard y.is_finite() &&

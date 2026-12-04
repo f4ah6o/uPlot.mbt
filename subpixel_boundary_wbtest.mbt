@@ -57,6 +57,7 @@ test "missing boundary butt stroke blends only its inside half" {
 test "boundary recovery leaves the exact Canvas stroke outside its guard" {
   let color = @canvas.Color::rgba(193, 18, 31, 0.6)
   let top = [{ x: 2.25, y: 1.0, }, { x: 3.625, y: 1.0, }]
+  let top_at_eight = [{ x: 2.25, y: 8.0, }, { x: 6.625, y: 8.0, }]
   let bottom = [{ x: 2.25, y: 9.0, }, { x: 6.625, y: 9.0, }]
   let fractional = [{ x: 2.25, y: 8.75, }, { x: 6.625, y: 8.75, }]
   for
@@ -72,6 +73,9 @@ test "boundary recovery leaves the exact Canvas stroke outside its guard" {
       (1.0, 8.0, 0.75, [[{ x: 0.0, y: 1.0, }, { x: 1.0e-170, y: 1.0, }]]),
       (1.0, 8.0, 0.75, [[{ x: 0.0, y: 1.0, }, { x: 1.0e170, y: 1.0, }]]),
       (1.0, 0.75, 0.75, [top]), // Clip ends within the adjacent backing row.
+      // At top 8, this subpixel height rounds the bottom to 9.
+      (8.0, 0.9999999999999991, 0.5, [top_at_eight]),
+      (8.0, 0.9999999999999991, 0.5, [bottom]),
       (10.0, 1.0, 0.75, [[{ x: 2.25, y: 10.0, }, { x: 3.625, y: 10.0, }]]),
     ] {
     let plot = { left: 0.0, top: plot_top, width: 9.0, height, }

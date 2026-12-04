@@ -33,12 +33,26 @@ const recovery = [
     pathStyle: 'stepAfter', spanGaps: true },
 ];
 
+// The middle plot height is below one pixel, but its bottom rounds to 13.
+const rounding = [
+  [29.199999999999996, .9999999999999956],
+  [29.2, .9999999999999991],
+  [29.200000000000003, 1.0000000000000027],
+].flatMap(([height, plotHeight]) => [100, 0].map(y => ({
+  name: `height ${height}, Y ${y}`, height, plotHeight, y: [y, y], width: .5,
+  paints: height === 29.200000000000003 && y === 100, // Existing #30 top paint.
+})));
+
 export async function checkSubpixelBoundary(browser, url) {
   for (const dpr of [.75, .8, 1]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
-      const cases = [...(dpr === .75 ? recovery : []), ...controls.filter(fixture => (fixture.dpr ?? .75) === dpr)];
+      const cases = [
+        ...(dpr === .75 ? recovery : []),
+        ...controls.filter(fixture => (fixture.dpr ?? .75) === dpr),
+        ...(dpr === 1 ? rounding : []),
+      ];
       const hashes = await page.evaluate(async ({ dpr, cases }) => {
         const { loadFont, loadRenderer } = await import('/demo/renderer.js');
         const { prepareUpstream } = await import('/scripts/oracle-browser.js');
@@ -52,15 +66,19 @@ export async function checkSubpixelBoundary(browser, url) {
         const result = {};
         for (const fixture of cases) {
           const { name, width = 1, height = 200, x = [0, 1], y, pathStyle, spanGaps, lengths, visible } = fixture;
-          const config = { width: 320, height, dpr, xAxis: axis, yAxis: axis,
+          const thinPlot = fixture.plotHeight !== undefined;
+          const config = { width: 320, height, dpr, xAxis: thinPlot ? { ...axis, size: 4.2 } : axis, yAxis: axis,
             series: [{ color: '#ff0000', width, pathStyle, spanGaps }],
             operations: [
               { kind: 'data', x, series: [y] },
               { kind: 'view', x: [0, 1], y: [0, 100] },
             ] };
-          const edge = y.includes(100) ? 9 : 111;
-          const row = edge === 9 ? 9 : 110;
-          const coverage = width * dpr / 2;
+          const [left, top, plotWidth, plotHeight] = thinPlot ? [52, 12, 256, fixture.plotHeight] : [39, 9, 192, 102];
+          const right = left + plotWidth;
+          const atTop = y.includes(100);
+          const edge = atTop ? top : top + plotHeight;
+          const row = atTop ? top : edge - 1;
+          const coverage = fixture.paints === false ? 0 : width * dpr / 2;
           if (fixture.oracle) {
             const upstream = prepareUpstream(config);
             try {
@@ -100,16 +118,17 @@ export async function checkSubpixelBoundary(browser, url) {
                 continue;
               }
 
-              check(plot.left === 39 && plot.top === 9 && plot.width === 192 && plot.height === 102,
+              check(!thinPlot || (canvas.width === 320 && canvas.height === 29), `${label}: backing size changed`);
+              check(plot.left === left && plot.top === top && plot.width === plotWidth && plot.height === plotHeight,
                 `${label}: plot changed`);
-              const path = [[{ x: 39, y: edge }, { x: fixture.end ?? 231, y: edge }]];
+              const path = [[{ x: left, y: edge }, { x: fixture.end ?? right, y: edge }]];
               check(JSON.stringify(paths[0]) === JSON.stringify(path), `${label}: path changed`);
               check(renderer.setData(x, [x.map(() => null)], { preserveView: true }), `${label}: blank rejected`);
               renderer.draw();
               const blank = frame(canvas);
               // With fully covered X columns and an opaque chart background,
-              // the only difference is one source-over blend on the inside row.
-              for (let col = 39; col < 231; col++) {
+              // any ink is a single source-over blend on the inside row.
+              for (let col = left; coverage > 0 && col < right; col++) {
                 const i = (row * canvas.width + col) * 4;
                 for (const [c, src] of [255, 0, 0].entries()) {
                   blank[i + c] = Math.round(src * coverage + blank[i + c] * (1 - coverage));

@@ -3,6 +3,7 @@ import { loadFont, loadRenderer } from './renderer.js';
 const canvas = document.querySelector('canvas');
 const dragOverlay = document.querySelector('#x-drag');
 const target = document.querySelector('#target');
+const rendererError = document.querySelector('#renderer-error');
 const data = document.querySelector('#data');
 const rangeForm = document.querySelector('#x-range');
 const rangeControls = rangeForm.querySelector('fieldset');
@@ -67,17 +68,31 @@ const font = loadFont();
 function paint({ preserveReadout = false } = {}) {
   cancelDrag();
   renderer.draw();
-  const { x_range, y_range } = renderer.viewRanges();
-  plot = renderer.plotBox();
-  xDomain = x_range;
-  plotCssWidth = renderer.xValToPos(x_range.max);
+  commitFrame(readFrame(renderer, preserveReadout));
+}
+
+function readFrame(source, preserveReadout = false) {
+  const { x_range, y_range } = source.viewRanges();
+  const plot = source.plotBox();
+  const plotCssWidth = source.xValToPos(x_range.max);
   const { x } = chart.operations[dataset];
-  firstSample = sampleBound(x, x_range.min, false);
-  endSample = sampleBound(x, x_range.max, true);
-  if (selected !== null && !(selected >= firstSample && selected < endSample)) clearSelection();
-  if (!preserveReadout) restoreSample();
+  const firstSample = sampleBound(x, x_range.min, false);
+  const endSample = sampleBound(x, x_range.max, true);
+  const visible = selected !== null && selected >= firstSample && selected < endSample;
+  return {
+    plot, plotCssWidth, xDomain: x_range, firstSample, endSample,
+    clearSelected: selected !== null && !visible,
+    readout: preserveReadout ? undefined : visible ? sampleText(selected, source) : samplePrompt,
+    statusText: `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`,
+  };
+}
+
+function commitFrame(frame) {
+  ({ plot, plotCssWidth, xDomain, firstSample, endSample } = frame);
+  if (frame.clearSelected) clearSelection();
+  if (frame.readout !== undefined) showSample(frame.readout);
   syncSampleButtons();
-  status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
+  status.textContent = frame.statusText;
 }
 
 function showRangeError(message = '', invalidFields = []) {
@@ -115,8 +130,8 @@ function sampleBound(x, edge, includeEqual) {
   return low;
 }
 
-function sampleText(index) {
-  const [x, values] = renderer.sampleAt(index);
+function sampleText(index, source = renderer) {
+  const [x, values] = source.sampleAt(index);
   return [`X ${x}`, ...values.map((value, i) => {
     const label = value === null ? 'gap (null)' : value === undefined ? 'gap (undefined)' : value;
     return `${series[i].name} ${label}`;
@@ -309,11 +324,18 @@ new ResizeObserver(([{ contentRect: { width, height } }]) => {
 async function switchRenderer() {
   if (target.disabled) return;
   const requested = target.value;
+  const label = target.selectedOptions[0]?.text ?? 'the selected renderer';
+  let restoreFocus = document.activeElement === target;
+  function trackFocus(event) {
+    if (event.target !== target && event.target !== document.body) restoreFocus = false;
+  }
+  if (restoreFocus) document.addEventListener('focusin', trackFocus);
   cancelDrag();
   target.disabled = data.disabled = rangeControls.disabled = reference.disabled = true;
   syncSampleButtons();
   let candidate;
-  let backup;
+  let frame;
+  let geometry;
   try {
     if (requested !== activeTarget) {
       candidate = await loadRenderer(requested, await font);
@@ -321,14 +343,11 @@ async function switchRenderer() {
         candidate.destroy();
         candidate = undefined;
       } else {
-        if (renderer) {
-          // prepare assigns canvas dimensions and clears the current bitmap.
-          const context = canvas.getContext('2d');
-          backup = {
-            context, pixels: context.getImageData(0, 0, canvas.width, canvas.height),
-            width: canvas.style.width, height: canvas.style.height,
-          };
-        }
+        // prepare can clear the bitmap even when the dimensions stay the same.
+        geometry = {
+          width: canvas.width, height: canvas.height,
+          cssWidth: canvas.style.width, cssHeight: canvas.style.height,
+        };
         candidate.prepare(chart, canvas);
         candidate.create();
         candidate.apply(dataset);
@@ -338,20 +357,26 @@ async function switchRenderer() {
         if (!referenceVisible && !candidate.setSeriesVisible(1, false)) {
           throw new Error('The renderer could not restore Reference visibility.');
         }
+        candidate.draw();
+        frame = readFrame(candidate);
       }
     }
-  } catch (error) {
+  } catch {
     candidate?.destroy();
     candidate = undefined;
-    if (backup) {
-      const { context, pixels, width, height } = backup;
-      if (canvas.width !== pixels.width) canvas.width = pixels.width;
-      if (canvas.height !== pixels.height) canvas.height = pixels.height;
-      canvas.style.width = width;
-      canvas.style.height = height;
-      context.putImageData(pixels, 0, 0);
+    if (geometry) {
+      const { width, height, cssWidth, cssHeight } = geometry;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      if (canvas.style.width !== cssWidth) canvas.style.width = cssWidth;
+      if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
+      renderer?.draw();
     }
-    if (!renderer) status.textContent = error.message;
+    const activeLabel = Array.from(target.options).find(option => option.value === activeTarget)?.text;
+    rendererError.textContent = renderer
+      ? `Could not switch to ${label}. Still using ${activeLabel}.`
+      : `Could not start ${label}. Choose another renderer to try again.`;
+    if (!renderer) status.textContent = 'No chart is loaded.';
   }
   if (candidate) {
     renderer?.destroy();
@@ -363,8 +388,16 @@ async function switchRenderer() {
   reference.checked = referenceVisible;
   target.disabled = false;
   data.disabled = rangeControls.disabled = reference.disabled = !renderer;
-  if (candidate) paint();
-  else syncSampleButtons();
+  if (candidate) {
+    commitFrame(frame);
+    rendererError.textContent = '';
+  } else {
+    syncSampleButtons();
+  }
+  document.removeEventListener('focusin', trackFocus);
+  if (restoreFocus && document.activeElement === document.body && document.hasFocus()) {
+    target.focus({ preventScroll: true });
+  }
 }
 
 target.addEventListener('change', switchRenderer);

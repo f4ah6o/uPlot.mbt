@@ -93,7 +93,7 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   const reset = page.getByRole('button', { name: 'Reset X range' });
   const reference = page.getByRole('checkbox', { name: 'Show reference series' });
   const status = page.getByRole('status');
-  const error = page.getByRole('alert');
+  const error = page.getByRole('alert').and(page.locator('#x-range-error'));
   const canvas = page.getByRole('img');
   const sample = page.locator('#sample');
   const log = await monitor(page);

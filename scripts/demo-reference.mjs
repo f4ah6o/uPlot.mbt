@@ -119,18 +119,36 @@ async function mainDemo(page, url, backend, backends, prompt) {
 }
 
 async function rejectedSwitch(page, url) {
+  const startupFailureUrl = new URL(url);
+  startupFailureUrl.searchParams.set('reject-initial-frame', '1');
+
   // Instrument only this test page, leaving the real load, prepare and paint paths in place.
   await page.route('**/demo/renderer.js', async route => {
     const response = await route.fetch();
     const source = await response.text();
+    const bootstrap = 'return wrapRenderer(target, api, api.new_renderer(transfer(api, font)));';
     assert.match(source, /export async function loadRenderer\(/);
-    await route.fulfill({ contentType: 'text/javascript', body: source.replace(
-      'export async function loadRenderer(', 'async function loadActualRenderer(') + `
+    assert.ok(source.includes(bootstrap));
+    await route.fulfill({ contentType: 'text/javascript', body: source
+      .replace(bootstrap, `
+        if ((target === 'wasm-gc' && window.rejectFrameReadout) ||
+            (target === 'js' && window.rejectInitialFrame)) {
+          api = { ...api, view_ranges_snapshot: undefined };
+        }
+        ${bootstrap}
+      `)
+      .replace('export async function loadRenderer(', 'async function loadActualRenderer(') + `
       export async function loadRenderer(target, font) {
         await window.delayReferenceLoad;
         const candidate = await loadActualRenderer(target, font);
         const { draw, setSeriesVisible } = candidate;
-        candidate.draw = () => { window.referenceDraws++; draw(); };
+        candidate.draw = () => {
+          const switcher = document.querySelector('#target');
+          const phase = !switcher.disabled ? 'normal' :
+            switcher.value === target ? 'candidate' : 'rollback';
+          window.referenceDrawing = phase + ':' + target;
+          try { draw(); } finally { window.referenceDrawing = undefined; }
+        };
         candidate.setSeriesVisible = (index, visible) => {
           window.visibilityCalls++;
           return !window.rejectReference && setSeriesVisible(index, visible);
@@ -146,25 +164,61 @@ async function rejectedSwitch(page, url) {
   await page.route('**/demo/assets/bridge.wasm', async route => {
     arrived();
     await unblock;
-    await route.abort();
+    await route.fulfill({ status: 404, body: 'Missing bridge' });
   }, { times: 1 });
   await page.addInitScript(() => {
-    window.referenceDraws = window.visibilityCalls = 0;
+    window.visibilityCalls = 0;
+    window.referenceWrites = [];
+    window.rejectedReadbacks = 0;
+    window.rejectInitialFrame = new URL(location.href).searchParams.has('reject-initial-frame');
+    CanvasRenderingContext2D.prototype.getImageData = () => {
+      window.rejectedReadbacks++;
+      throw new DOMException('Canvas readback blocked by the test page.', 'SecurityError');
+    };
+    const putImageData = CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData = function (...args) {
+      putImageData.apply(this, args);
+      if (this.canvas === document.querySelector('canvas')) {
+        window.referenceWrites.push(window.referenceDrawing ?? 'untracked');
+      }
+    };
   });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
   await ready(page);
   const input = page.getByRole('checkbox', { name });
   const label = page.locator('label[for="show-reference"]');
   const target = page.getByLabel('Renderer');
+  const rendererError = page.locator('#renderer-error');
+  const rendererAlert = page.getByRole('alert').and(rendererError);
+  const switchError = 'Could not switch to WasmGC. Still using JavaScript.';
   const next = page.getByRole('button', { name: 'Next sample' });
+  const update = page.getByRole('button', { name: 'Update data' });
+  const apply = page.getByRole('button', { name: 'Apply X range' });
+  const focused = locator => locator.evaluate(node => node === document.activeElement);
+  const controlsEnabled = async () => {
+    for (const control of [target, input, update, apply]) assert.ok(await control.isEnabled());
+  };
+  const failureVisible = async message => {
+    await rendererAlert.waitFor({ state: 'visible' });
+    assert.equal(await rendererAlert.innerText(), message);
+  };
+  const samplePrompt = await page.locator('#sample').textContent();
+  assert.equal(await rendererError.textContent(), '');
+  await rendererError.evaluate(node => {
+    window.rendererAlerts = [];
+    new MutationObserver(() => window.rendererAlerts.push(node.textContent))
+      .observe(node, { childList: true });
+  });
   await fillXRange(page, 1, 2);
-  await page.getByRole('button', { name: 'Apply X range' }).click();
+  await apply.click();
   await next.click();
   await label.click();
   const snapshot = () => page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     return {
-      draws: window.referenceDraws, pixels: canvas.toDataURL(),
+      writes: window.referenceWrites, pixels: canvas.toDataURL(),
       size: [canvas.width, canvas.height, canvas.style.width, canvas.style.height],
       text: ['#chart-status', '#sample', '#sample-announcement'].map(
         selector => document.querySelector(selector).textContent),
@@ -172,11 +226,11 @@ async function rejectedSwitch(page, url) {
     };
   });
   const baseline = await snapshot();
-  const unchanged = async (draws = baseline.draws) => {
+  const unchanged = async (extraWrites = [], expectedFrame = baseline) => {
     const { pixels, ...state } = await snapshot();
-    const { pixels: expectedPixels, ...expected } = baseline;
+    const { pixels: expectedPixels, ...expected } = expectedFrame;
     assert.equal(pixels === expectedPixels, true, 'retained canvas pixels');
-    assert.deepEqual(state, { ...expected, draws });
+    assert.deepEqual(state, { ...expected, writes: [...expected.writes, ...extraWrites] });
     assert.equal(await input.isChecked(), false);
   };
   const calls = () => page.evaluate(() => window.visibilityCalls);
@@ -190,6 +244,7 @@ async function rejectedSwitch(page, url) {
   await unchanged();
   assert.equal(await calls(), 2);
 
+  await target.focus();
   await target.selectOption('wasm-gc');
   try {
     await requested;
@@ -207,33 +262,92 @@ async function rejectedSwitch(page, url) {
   await ready(page);
   assert.equal(await target.inputValue(), 'js');
   await unchanged();
+  await failureVisible(switchError);
+  await controlsEnabled();
+  assert.ok(await focused(target));
 
   // Cancel a pending switch and ensure completion also restores the checkbox.
   await page.evaluate(() => {
     window.delayReferenceLoad = new Promise(resolve => { window.resumeReferenceLoad = resolve; });
   });
+  await target.focus();
   await target.selectOption('wasm-gc');
   assert.ok(await input.isDisabled());
+  await next.focus();
   await target.evaluate(select => { select.value = 'js'; });
   await input.evaluate(node => { node.checked = true; });
   await page.evaluate(() => { window.resumeReferenceLoad(); });
   await ready(page);
   await unchanged();
   assert.equal(await calls(), 2);
+  assert.ok(await focused(next));
 
   // Preparation clears the borrowed canvas before visibility restoration rejects.
   await target.selectOption('wasm-gc');
   await ready(page);
   assert.equal(await calls(), 3);
   assert.equal(await target.inputValue(), 'js');
-  await unchanged();
-  await page.evaluate(() => { window.rejectReference = false; });
+  await unchanged(['rollback:js']);
+
+  // A stale bridge can write its first frame but lack the range snapshot export.
+  await page.evaluate(() => {
+    window.rejectReference = false;
+    window.rejectFrameReadout = true;
+  });
+  await next.focus();
+  await target.selectOption('wasm-gc');
+  await ready(page);
+  assert.equal(await target.inputValue(), 'js');
+  await unchanged(['rollback:js', 'candidate:wasm-gc', 'rollback:js']);
+  await failureVisible(switchError);
+  await controlsEnabled();
+  assert.ok(await focused(next));
+
+  const rolledBack = await snapshot();
+  await update.click();
+  const updated = await snapshot();
+  assert.deepEqual(updated.writes, [...rolledBack.writes, 'normal:js']);
+  assert.notEqual(updated.text[0], rolledBack.text[0]);
+  assert.notEqual(updated.pixels, rolledBack.pixels);
+
+  await fillXRange(page, 1, 2);
+  await apply.click();
+  await next.click();
+  const retryFrame = await snapshot();
+  await page.evaluate(() => { window.rejectFrameReadout = false; });
   await target.selectOption('wasm-gc');
   await ready(page);
   assert.equal(await target.inputValue(), 'wasm-gc');
-  await unchanged(baseline.draws + 1);
+  await unchanged(['candidate:wasm-gc'], retryFrame);
+  assert.equal(await rendererError.textContent(), '');
+  assert.equal(await rendererError.isVisible(), false);
   await next.click();
   assert.match(await page.locator('#sample').innerText(), /^X 2 ·/);
+  assert.deepEqual(await page.evaluate(() => window.rendererAlerts), [switchError, switchError, switchError, '']);
+  assert.equal(await page.evaluate(() => window.rejectedReadbacks), 0);
+
+  // A failed first frame must also roll back when there is no incumbent to redraw.
+  await page.goto(startupFailureUrl.href);
+  await failureVisible('Could not start JavaScript. Choose another renderer to try again.');
+  assert.ok(await target.isEnabled());
+  assert.equal(await target.inputValue(), 'js');
+  assert.ok(await input.isChecked());
+  for (const control of [input, update, apply, next]) assert.ok(await control.isDisabled());
+  const failedStartup = await snapshot();
+  assert.deepEqual(failedStartup.writes, ['candidate:js']);
+  assert.deepEqual(failedStartup.size, [300, 150, '', '']);
+  assert.equal(failedStartup.pixels, await page.evaluate(() => document.createElement('canvas').toDataURL()));
+  assert.equal(failedStartup.text[0], 'No chart is loaded.');
+  assert.equal(failedStartup.text[1], samplePrompt);
+  assert.equal(failedStartup.text[2], '');
+  assert.deepEqual(failedStartup.range, ['', '']);
+  await target.selectOption('wasm-gc');
+  await ready(page);
+  await controlsEnabled();
+  assert.equal(await rendererError.textContent(), '');
+  assert.deepEqual((await snapshot()).writes, ['candidate:js', 'candidate:wasm-gc']);
+  assert.equal(await page.evaluate(() => window.rejectedReadbacks), 0);
+  assert.deepEqual(errors, []);
 }
 
 async function touchDemo(page, url) {

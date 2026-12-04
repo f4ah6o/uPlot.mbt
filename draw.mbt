@@ -136,14 +136,12 @@ fn restore_top_spans(
 }
 
 ///|
-fn recover_interior_span(
-  ctx : @canvas.Context,
+fn missing_interior_span(
   points : Array[Point],
-  color : @canvas.Color,
   width : Double,
   plot : PlotBox,
-) -> Bool {
-  guard width > 0.0 && width < 1.0 else { return false }
+) -> (Double, Double)? {
+  guard width > 0.0 && width < 1.0 else { return None }
   let first = points[0]
   let last = points[points.length() - 1]
   let top = first.y - width * 0.5
@@ -157,29 +155,123 @@ fn recover_interior_span(
     top < bottom &&
     (top - 0.5).ceil() == (bottom - 0.5).ceil() &&
     first.y == last.y else {
-    return false
+    return None
   }
   for i in 1..<points.length() {
     let dx = points[i].x - points[i - 1].x
     // These segments give Canvas unit normals, including at miter joins.
     guard points[i].y == first.y && dx > 0.0 && (dx * dx).sqrt() == dx else {
-      return false
+      return None
     }
   }
+  Some((top, bottom))
+}
+
+///|
+fn fill_interior_spans(
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  color : @canvas.Color,
+  top : Double,
+  bottom : Double,
+) -> Unit {
   let { r, g, b, a, } = color
-  // Use the existing AA and clip in X. The full-height fills occupy disjoint
-  // backing rows, with one source-over blend per pixel at the row's coverage.
+  // Batch the disjoint rectangles so Canvas scans the backing width once per
+  // row. Each pixel keeps its standalone X coverage, clip and source-over blend.
   for row in top.floor().to_int()..<bottom.ceil().to_int() {
     let y = row.to_double()
     let coverage = min_num(bottom, y + 1.0) - max_num(top, y)
     let fill = @canvas.Path2D::new()
-    line(fill, first.x, y, last.x, y)
-    fill.line_to(last.x, y + 1.0)
-    fill.line_to(first.x, y + 1.0)
-    fill.close()
+    for points in paths {
+      let start = points[0].x
+      let end = points[points.length() - 1].x
+      line(fill, start, y, end, y)
+      fill.line_to(end, y + 1.0)
+      fill.line_to(start, y + 1.0)
+      fill.close()
+    }
     ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * coverage))
     ctx.fill_path(fill)
   }
+}
+
+///|
+fn recover_interior_spans(
+  target : @canvas.Canvas,
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  color : @canvas.Color,
+  width : Double,
+  plot : PlotBox,
+) -> Bool {
+  let first = paths[0]
+  guard missing_interior_span(first, width, plot) is Some((top, bottom)) else {
+    return false
+  }
+  if paths.length() > 1 {
+    let right = plot.left + plot.width
+    let clip_bottom = plot.top + plot.height
+    let mut clip_samples = 0
+    // A fractional clip row can be dropped at the edge binning step, even
+    // when its sub-row samples would otherwise touch the clip rectangle.
+    for index in top.floor().to_int()..<bottom.ceil().to_int() {
+      let row = index.to_double()
+      if row >= 0.0 &&
+        row < target.height.to_double() &&
+        row >= (plot.top - 0.5).ceil() &&
+        row < (clip_bottom - 0.5).ceil() {
+        let mut samples = 0
+        for i in 0..<4 {
+          let sample = row + (i.to_double() + 0.5) / 4.0
+          if sample >= plot.top && sample < clip_bottom {
+            samples += 1
+          }
+        }
+        if samples > clip_samples {
+          clip_samples = samples
+        }
+      }
+    }
+    guard clip_samples > 0 else { return false }
+    let mut previous_end = first[0].x
+    for index, points in paths {
+      let start = points[0].x
+      let end = points[points.length() - 1].x
+      guard points[0].y == first[0].y &&
+        missing_interior_span(points, width, plot) is Some(_) &&
+        start >= plot.left &&
+        end <= right &&
+        start < end &&
+        start.is_finite() &&
+        end.is_finite() &&
+        (
+          index == 0 ||
+          (start > previous_end && start.floor() >= previous_end.ceil())
+        ) else {
+        return false
+      }
+      // Canvas 0.9.2 accumulates fractional X coverage in floor..ceil
+      // columns. Require some coverage after its AA and clip rounding.
+      // If the first two columns cannot supply it, any later column is
+      // either outside the span/target or no wider than a full second one.
+      let col = max_num(0.0, start.floor()).to_int()
+      let mut covered = false
+      for
+        i in col..<min_num((col + 2).to_double(), target.width.to_double()).to_int() {
+        let x = i.to_double()
+        let fill = min_num(end, x + 1.0) - max_num(start, x)
+        let clip = min_num(right, x + 1.0) - max_num(plot.left, x)
+        if fill > 0.0 {
+          let fill_units = (fill * 64.0 + 0.5).to_int() * 4
+          let mask = (clip * 64.0 + 0.5).to_int() * clip_samples * 255 / 256
+          covered = covered || (fill_units * mask + 127) / 255 > 0
+        }
+      }
+      guard covered else { return false }
+      previous_end = end
+    }
+  }
+  fill_interior_spans(ctx, paths, color, top, bottom)
   true
 }
 
@@ -194,8 +286,7 @@ fn stroke_series(
 ) -> Unit {
   guard !paths.is_empty() else { return }
   let width = style.width * dpr
-  if paths.length() == 1 &&
-    recover_interior_span(ctx, paths[0], style.color, width, plot) {
+  if recover_interior_spans(target, ctx, paths, style.color, width, plot) {
     return
   }
   let path = @canvas.Path2D::new()

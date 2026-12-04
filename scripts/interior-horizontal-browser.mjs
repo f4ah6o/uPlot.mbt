@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { visibleSegments } from './compare.mjs';
 
 // Opaque RGBA control frames at 75ccd5f36cf208253429417955f4df1a6c6e96ca.
 const autoCases = [
@@ -106,4 +107,154 @@ export async function checkInteriorHorizontal(browser, url) {
     }
   }
   console.log('PASS JS and WasmGC: thin interior strokes, resize return, and exact visible controls');
+  await checkGappedInteriorHorizontal(browser, url);
+}
+
+async function checkGappedInteriorHorizontal(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const paths = [
+      [{ x: 48, y: 102 }, { x: 153, y: 102 }],
+      [{ x: 363, y: 102 }, { x: 468, y: 102 }],
+    ];
+    const result = await page.evaluate(async paths => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const { prepareUpstream, recordCanvas } = await import('/scripts/oracle-browser.js');
+      const font = await loadFont();
+      const check = (ok, detail) => { if (!ok) throw new Error(detail); };
+      const axis = { size: 36, title: '', titleSize: 0, spacing: 50, fontSize: 12 };
+      const x = [0, 1, 2, 3, 4];
+      const full = [50, 50, 50, 50, 50];
+      const joint = [50, 50, null, 50, 50];
+      const left = [50, 50, null, null, null];
+      const right = [null, null, null, 50, 50];
+      const empty = [null, null, null, null, null];
+      const config = { width: 480, height: 240, dpr: 1, xAxis: axis, yAxis: axis,
+        series: [{ color: '#ff0000', width: .5 }],
+        operations: [full, joint, left, right, empty].map(y => ({ kind: 'data', x, series: [y] })),
+      };
+      const frame = canvas => canvas.getContext('2d').getImageData(0, 0, 480, 240).data;
+      const redColumns = pixels => {
+        const cols = new Set();
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] > pixels[i + 1] && pixels[i] > pixels[i + 2]) cols.add(i / 4 % 480);
+        }
+        return [...cols].sort((a, b) => a - b);
+      };
+      const columns = (from, to) => Array.from({ length: to - from }, (_, i) => from + i);
+      const checkColumns = (frames, label) => {
+        const a = columns(48, 153);
+        const b = columns(363, 468);
+        const expected = [columns(48, 468), [...a, ...b], a, b, []];
+        check(JSON.stringify(frames.map(redColumns)) === JSON.stringify(expected), `${label}: red columns`);
+      };
+      const equal = (a, b) => a.every((byte, i) => byte === b[i]);
+      const checkComposition = (both, a, b, base, label) => {
+        let changedLeft = false;
+        let changedRight = false;
+        for (let i = 0; i < base.length; i += 4) {
+          const aChanged = [0, 1, 2, 3].some(c => a[i + c] !== base[i + c]);
+          const bChanged = [0, 1, 2, 3].some(c => b[i + c] !== base[i + c]);
+          if (aChanged || bChanged) {
+            const col = i / 4 % 480;
+            const row = Math.floor(i / 4 / 480);
+            check((row === 101 || row === 102) &&
+              (aChanged ? col >= 48 && col <= 153 : col >= 363 && col < 468), `${label}: ink at ${col},${row}`);
+          }
+          check(!(aChanged && bChanged), `${label}: standalone overlap at pixel ${i / 4}`);
+          const expected = aChanged ? a : b;
+          for (let c = 0; c < 4; c++) check(both[i + c] === expected[i + c], `${label}: RGBA byte ${i + c}`);
+          changedLeft ||= aChanged;
+          changedRight ||= bChanged;
+        }
+        check(changedLeft && changedRight, `${label}: missing standalone ink`);
+      };
+
+      const recorder = recordCanvas();
+      const upstream = prepareUpstream(config);
+      let record;
+      try {
+        upstream.create();
+        const frames = [];
+        for (const index of config.operations.keys()) {
+          recorder.clear();
+          upstream.apply(index);
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          frames.push(frame(upstream.canvas));
+          if (index === 1) record = { layout: upstream.snapshot(), strokes: [...recorder.strokes] };
+        }
+        checkColumns(frames, 'pinned upstream');
+      } finally {
+        upstream.destroy();
+        recorder.dispose();
+      }
+
+      const hashes = {};
+      for (const target of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = document.createElement('canvas');
+        hashes[target] = [];
+        const capture = (xs, ys, preserveView = false) => {
+          check(renderer.setData(xs, ys, { preserveView }), `${target}: data rejected`);
+          renderer.draw();
+          return frame(canvas);
+        };
+        const remember = async pixels => hashes[target].push(
+          Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels))));
+        try {
+          renderer.prepare(config, canvas);
+          renderer.create();
+          const frames = config.operations.map((op, index) => {
+            const pixels = capture(op.x, op.series);
+            if (index === 1) check(JSON.stringify(renderer.layout().paths[0]) === JSON.stringify(paths),
+              `${target}: gapped paths changed`);
+            return pixels;
+          });
+          checkColumns(frames, target);
+          checkComposition(...frames.slice(1), `${target} automatic ranges`);
+          await remember(frames[1]);
+
+          for (const width of [.5, 1.5]) {
+            renderer.prepare({ ...config, operations: [], series: [
+              { color: '#275e94b3', width: 2 }, { color: '#c1121f99', width },
+            ] }, canvas);
+            renderer.create();
+            check(renderer.setView([0, 4], [0, 100]), `${target}: view rejected`);
+            const drawOnLayer = (xs, ys) => capture(xs, [full, ys], true);
+            const fractional = [0, 1.002, 2, 3.006, 4];
+            const both = drawOnLayer(fractional, joint);
+            const a = drawOnLayer(fractional, left);
+            const b = drawOnLayer(fractional, right);
+            const base = drawOnLayer(fractional, empty);
+            checkComposition(both, a, b, base, `${target} translucent width ${width}`);
+            check(base[(102 * 480 + 80) * 4] !== 255, `${target}: missing earlier layer`);
+            await remember(both);
+
+            if (width === .5) {
+              const unsafe = [0, 1.002, 1.004, 1.006, 4];
+              const shared = drawOnLayer(unsafe, joint);
+              const [p, q] = renderer.layout().paths[1];
+              check(p[1].x < q[0].x && Math.floor(p[1].x) === Math.floor(q[0].x),
+                `${target}: unsafe fractional fixture`);
+              const unsafeBase = drawOnLayer(unsafe, empty);
+              check(equal(shared, unsafeBase), `${target}: shared column recovered`);
+              check(!equal(drawOnLayer(unsafe, left), unsafeBase) && !equal(drawOnLayer(unsafe, right), unsafeBase),
+                `${target}: unsafe standalone control missing ink`);
+              check(equal(drawOnLayer(fractional, [50, 50, null, 60, 60]), base),
+                `${target}: mixed rows recovered`);
+            }
+          }
+        } finally {
+          renderer.destroy();
+        }
+      }
+      return { hashes, record, series: config.series };
+    }, paths);
+    assert.deepEqual(visibleSegments(result.record, { series: result.series }), [paths]);
+    assert.deepEqual(result.hashes.js, result.hashes['wasm-gc']);
+  } finally {
+    await page.close();
+  }
+  console.log('PASS JS and WasmGC: gapped thin strokes, pinned upstream segments, and disjoint RGBA composition');
 }

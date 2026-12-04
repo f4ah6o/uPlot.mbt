@@ -139,6 +139,7 @@ pub(all) struct ViewRanges {
 pub(all) enum XLabelFormat {
   Numeric
   UtcUnixSeconds
+  UtcUnixSecondsDateTime
 }
 
 pub(all) enum YAutoRange {

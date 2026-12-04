@@ -147,6 +147,10 @@ test "common chart configuration accepts only the named X label formats" {
     parse(",\"xLabelFormat\":\"utcUnixSeconds\"").x_label_format
     is UtcUnixSeconds,
   )
+  assert_true(
+    parse(",\"xLabelFormat\":\"utcUnixSecondsDateTime\"").x_label_format
+    is UtcUnixSecondsDateTime,
+  )
   for value in ["null", "true", "1", "\"UTC\"", "[]", "{}"] {
     let result = try {
       ignore(parse(",\"xLabelFormat\":\{value}"))

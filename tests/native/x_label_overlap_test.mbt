@@ -190,3 +190,41 @@ async test "native JSON UTC X labels preserve geometry and the plot bytes" {
   assert_true(frame.pixels[:split] == baseline.pixels[:split])
   assert_true(frame.pixels[split:] != baseline.pixels[split:])
 }
+
+///|
+async test "native JSON date-time labels preserve the long numeric tick grid" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let axis =
+    #|{"title":"","size":40,"titleSize":0,"spacing":70,"fontSize":12}
+  fn render(format : String) -> (@uplot.Layout, @canvas.Canvas) raise {
+    let config =
+      $|{"width":640,"height":230,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"hideOverlappingXLabels":true,"xLabelFormat":"\{format}","series":[{"color":"#005adc","width":2}],"operations":[{"kind":"data","x":[1795824000,1795910400,1795996800,1796083200,1796169600,1796256000,1796342400,1796428800],"series":[[20,23,25,19,18,22,25,20]]}]}
+    let prepared = @support.Case::parse(config)
+    let chart = prepared.new_chart(font)
+    prepared.apply(chart, 0)
+    (chart.layout(), chart.draw())
+  }
+  let (numeric, baseline) = render("numeric")
+  let (old_clock, old_frame) = render("utcUnixSeconds")
+  assert_eq(@json.ToJson::to_json(old_clock), @json.ToJson::to_json(numeric))
+  assert_true(old_frame.pixels == baseline.pixels)
+  let (formatted, frame) = render("utcUnixSecondsDateTime")
+  assert_eq(formatted.x_ticks.map(tick => (tick.value, tick.label)), [
+    (1795900000, "2026-11-28 21:06:40"),
+    (1796000000, "2026-11-30 00:53:20"),
+    (1796100000, "2026-12-01 04:40:00"),
+    (1796200000, "2026-12-02 08:26:40"),
+    (1796300000, "2026-12-03 12:13:20"),
+    (1796400000, "2026-12-04 16:00:00"),
+  ])
+  assert_eq(
+    formatted.x_ticks.map(tick => (tick.value, tick.position)),
+    numeric.x_ticks.map(tick => (tick.value, tick.position)),
+  )
+  let label_top = (formatted.plot.top + formatted.plot.height + 9)
+    .ceil()
+    .to_int()
+  let split = label_top * 640 * 4
+  assert_true(frame.pixels[:split] == baseline.pixels[:split])
+  assert_true(frame.pixels[split:] != baseline.pixels[split:])
+}

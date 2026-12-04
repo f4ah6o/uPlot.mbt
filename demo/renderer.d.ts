@@ -69,7 +69,7 @@ export interface ChartConfig {
   hideOverlappingXLabels?: boolean;
   /** Draw increasing numeric Y values downward. The default is false. */
   reverseY?: boolean;
-  xLabelFormat?: 'numeric' | 'utcUnixSeconds';
+  xLabelFormat?: 'numeric' | 'utcUnixSeconds' | 'utcUnixSecondsDateTime';
   operations: readonly ChartOperation[];
 }
 

@@ -138,3 +138,41 @@ test "UTC label band matches independently painted clock strings" {
   let split = 161 * 360 * 4
   assert_true(chart.draw().pixels[split:] == expected.pixels[split:])
 }
+
+///|
+test "UTC date-time ticks follow Gregorian day, month and year boundaries" {
+  let cases : Array[(Double, String)] = [
+    (-62167219200, "0000-01-01 00:00:00"),
+    (-62162076304, "0000-02-29 12:34:56"),
+    (-62135596800, "0001-01-01 00:00:00"),
+    (-11670912001, "1600-02-29 23:59:59"),
+    (-2203891201, "1900-02-28 23:59:59"),
+    (-2203891200, "1900-03-01 00:00:00"),
+    (-1, "1969-12-31 23:59:59"),
+    (0, "1970-01-01 00:00:00"),
+    (946684799, "1999-12-31 23:59:59"),
+    (946684800, "2000-01-01 00:00:00"),
+    (951782401, "2000-02-29 00:00:01"),
+    (1709251199, "2024-02-29 23:59:59"),
+    (1709251200, "2024-03-01 00:00:00"),
+    (253402300799, "9999-12-31 23:59:59"),
+  ]
+  let ticks : Array[Tick] = cases.map(pair => { value: pair.0, label: "old", })
+  format_x_ticks_as_utc_date_time(ticks)
+  assert_eq(ticks.map(tick => (tick.value, tick.label)), cases)
+}
+
+///|
+test "UTC date-time fallback never truncates or mixes unsupported ticks" {
+  for
+    invalid in [
+      -62167219201.0, 253402300800.0, -0.5, 0.5, @double.infinity, @double.not_a_number,
+    ] {
+    let ticks : Array[Tick] = [
+      { value: -1, label: "first", },
+      { value: invalid, label: "unchanged", },
+    ]
+    format_x_ticks_as_utc_date_time(ticks)
+    assert_eq(ticks.map(tick => tick.label), ["first", "unchanged"])
+  }
+}

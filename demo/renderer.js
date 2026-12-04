@@ -390,13 +390,12 @@ function wrapRenderer(target, api, renderer) {
           backingSize(op.width, op.height, dpr);
           if (!isCurrent(generation)) return;
         }
+        // Detached chart work can reenter JS. Check ownership before allocating.
+        api.validate_prepared_bars(renderer, parsed);
+        if (!isCurrent(generation)) return;
       }
       const allocation = stageCanvasSize(nextContext, width, height, dpr, generation, clonedWidth, clonedHeight);
       if (!allocation) return;
-      // Detached chart work can reenter JS. Commit only after it finishes
-      // and only if the same lifecycle still owns this prepare attempt.
-      if (bars) api.validate_prepared_bars(renderer, parsed);
-      if (!isCurrent(generation)) return;
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
       config = { series: bars ? barSeries : accepted.series, operations };

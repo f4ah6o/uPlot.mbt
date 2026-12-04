@@ -2132,6 +2132,11 @@ for (const target of ['js', 'wasm-gc']) {
   });
 }
 
+function barFrame(renderer, canvas) {
+  return { layout: renderer.layout(), ranges: renderer.viewRanges(), sample: renderer.sampleAt(0),
+    pixels: canvas.pixels, dimensions: canvas.dimensions() };
+}
+
 for (const target of ['js', 'wasm-gc']) {
   test(`${target}: fixed-width bar domains and atomic chart updates`, async t => {
     mockBridgeFetch(t, target);
@@ -2208,6 +2213,44 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(ranges(), [[-.5, 1.5], [-4.4, 0]]);
   });
 
+  test(`${target}: late scripted bar overlap rejects before ImageData allocation`, async t => {
+    const { renderer, canvas } = await setup(t, target, barConfig(1, [10], [9]));
+    t.after(() => renderer.destroy());
+    const prepared = barFrame(renderer, canvas);
+    assert.equal(renderer.setView([9, 11], [0, 12]), true);
+    renderer.draw();
+    const active = barFrame(renderer, canvas);
+    const candidate = new Canvas();
+    candidate.pixels = Buffer.from([1, 2, 3, 4]);
+    const candidateDimensions = candidate.dimensions();
+    const candidatePixels = candidate.pixels;
+    const invalid = { ...barConfig(1, [20], [3]), width: 2048, height: 2048 };
+    invalid.operations.push(
+      { kind: 'data', x: [30, 32], series: [[4, 5]] },
+      { kind: 'data', x: [40, 40.75], series: [[6, 7]] },
+    );
+
+    assert.throws(() => renderer.prepare(invalid, candidate));
+    assert.equal(candidate.allocations, 0);
+    assert.deepEqual(candidate.dimensions(), candidateDimensions);
+    assert.equal(candidate.pixels, candidatePixels);
+    assert.deepEqual(barFrame(renderer, canvas), active);
+    renderer.draw();
+    assert.deepEqual(barFrame(renderer, canvas), active);
+
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    assert.deepEqual(barFrame(renderer, canvas), prepared);
+
+    renderer.prepare(barConfig(1, [20], [3]), candidate);
+    assert.equal(candidate.allocations, 1);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    assert.deepEqual(renderer.sampleAt(0), [20, [3]]);
+  });
+
   test(`${target}: scripted bars backing caps preserve active and prepared charts`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);
@@ -2246,49 +2289,80 @@ for (const target of ['js', 'wasm-gc']) {
   });
 }
 
-test('js: reentrant detached bars validation preserves the successor', async t => {
-  const renderer = await loadRenderer('js', font);
+function withDetachedBarFloor(prepare, hook) {
+  const floor = Math.floor;
+  const stackTraceLimit = Error.stackTraceLimit;
+  try {
+    Error.stackTraceLimit = 30;
+    Math.floor = value => {
+      // Ignore other Math.floor calls and hook the generated JS bridge's validation.
+      if (/validate__prepared__bars\b.*\/bridge\.js:/.test(new Error().stack)) {
+        Math.floor = floor;
+        hook();
+      }
+      return floor(value);
+    };
+    prepare();
+  } finally {
+    Math.floor = floor;
+    Error.stackTraceLimit = stackTraceLimit;
+  }
+}
+
+test('js: throwing detached bars validation preserves active and prepared charts', async t => {
+  const { renderer, canvas } = await setup(t, 'js', barConfig(1, [10], [9]));
   t.after(() => renderer.destroy());
-  const base = new Canvas();
+  const prepared = barFrame(renderer, canvas);
+  assert.equal(renderer.setView([9, 11], [0, 12]), true);
+  renderer.draw();
+  const active = barFrame(renderer, canvas);
   const candidate = new Canvas();
-  const successor = new Canvas();
-  const outer = barConfig(1, [0], [1]);
-  const inner = { ...barConfig(1, [10], [9]), width: 260 };
-  renderer.prepare(outer, base);
+  const failure = new Error('Injected detached validation failure');
+
+  assert.throws(() => withDetachedBarFloor(
+    () => renderer.prepare(barConfig(1, [0], [1]), candidate),
+    () => { throw failure; },
+  ), error => error === failure);
+  assert.equal(candidate.allocations, 0);
+  assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+  assert.deepEqual(barFrame(renderer, canvas), active);
+  renderer.draw();
+  assert.deepEqual(barFrame(renderer, canvas), active);
   renderer.create();
   renderer.apply(0);
   renderer.draw();
+  assert.deepEqual(barFrame(renderer, canvas), prepared);
+});
 
-  const frame = () => ({ layout: renderer.layout(), sample: renderer.sampleAt(0),
-    pixels: successor.pixels, dimensions: successor.dimensions() });
-  let accepted;
-  const floor = Math.floor;
-  const allocate = candidate.context.createImageData;
-  candidate.context.createImageData = (width, height) => {
-    const image = allocate(width, height);
-    Math.floor = value => {
-      Math.floor = floor;
+for (const throws of [false, true]) {
+  test(`js: reentrant detached bars validation preserves the successor${throws ? ' after throwing' : ''}`, async t => {
+    const { renderer } = await setup(t, 'js', barConfig(1, [0], [1]));
+    t.after(() => renderer.destroy());
+    const candidate = new Canvas();
+    const successor = new Canvas();
+    const outer = barConfig(1, [1], [2]);
+    const inner = { ...barConfig(1, [10], [9]), width: 260 };
+    const failure = new Error('Injected failure after preparing the successor');
+    let accepted;
+    const prepare = () => withDetachedBarFloor(() => renderer.prepare(outer, candidate), () => {
       renderer.prepare(inner, successor);
       renderer.create();
       renderer.apply(0);
       renderer.draw();
-      accepted = frame();
-      return floor(value);
-    };
-    return image;
-  };
-  try {
-    renderer.prepare(outer, candidate);
-  } finally {
-    Math.floor = floor;
-  }
+      accepted = barFrame(renderer, successor);
+      if (throws) throw failure;
+    });
+    if (throws) assert.throws(prepare, error => error === failure);
+    else prepare();
 
-  assert.deepEqual(accepted?.sample, [10, [9]], 'detached validation ran the one-shot hook');
-  assert.ok(accepted.layout && accepted.pixels);
-  assert.deepEqual(frame(), accepted);
-  assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
-  renderer.create();
-  renderer.apply(0);
-  renderer.draw();
-  assert.deepEqual(frame(), accepted);
-});
+    assert.deepEqual(accepted?.sample, [10, [9]], 'detached validation ran the one-shot hook');
+    assert.ok(accepted.layout && accepted.pixels);
+    assert.equal(candidate.allocations, 0);
+    assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+    assert.deepEqual(barFrame(renderer, successor), accepted);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    assert.deepEqual(barFrame(renderer, successor), accepted);
+  });
+}

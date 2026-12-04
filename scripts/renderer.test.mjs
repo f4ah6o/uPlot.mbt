@@ -2200,6 +2200,7 @@ for (const target of ['js', 'wasm-gc']) {
     const badWidths = [undefined, null, 0, -1, NaN, Infinity, '1', new Number(1), Number.MIN_VALUE];
     for (const config of [
       ...badWidths.map(barWidthX => ({ ...base, series: [{ ...base.series[0], barWidthX }] })),
+      { ...base, series: [{ ...base.series[0], width: 0 }] },
       { ...base, series: [{ ...base.series[0], pathStyle: new String('bars'), barWidthX: new Number(1) }] },
       { ...base, series: [...base.series, ...base.series] },
       { ...base, operations: [...base.operations, { kind: 'data', x: [0, .75], series: [[5, null]] }] },

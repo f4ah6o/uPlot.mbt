@@ -344,7 +344,7 @@ fn stroke_series(
   plot : PlotBox,
   dpr : Double,
 ) -> Unit {
-  guard !paths.is_empty() else { return }
+  guard style.width != 0 && !paths.is_empty() else { return }
   let width = style.width * dpr
   if recover_interior_spans(target, ctx, paths, style.color, width, plot) {
     return

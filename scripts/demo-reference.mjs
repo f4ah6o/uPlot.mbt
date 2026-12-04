@@ -157,15 +157,18 @@ async function rejectedSwitch(page, url) {
       }
     ` });
   });
-  let release;
-  let arrived;
-  const unblock = new Promise(resolve => { release = resolve; });
-  const requested = new Promise(resolve => { arrived = resolve; });
-  await page.route('**/demo/assets/bridge.wasm', async route => {
-    arrived();
-    await unblock;
-    await route.fulfill({ status: 404, body: 'Missing bridge' });
-  }, { times: 1 });
+  async function delayMissingBridge() {
+    let release;
+    let arrived;
+    const unblock = new Promise(resolve => { release = resolve; });
+    const requested = new Promise(resolve => { arrived = resolve; });
+    await page.route('**/demo/assets/bridge.wasm', async route => {
+      arrived();
+      await unblock;
+      await route.fulfill({ status: 404, body: 'Missing bridge' });
+    }, { times: 1 });
+    return { requested, release };
+  }
   await page.addInitScript(() => {
     window.visibilityCalls = 0;
     window.referenceWrites = [];
@@ -244,6 +247,30 @@ async function rejectedSwitch(page, url) {
   await unchanged();
   assert.equal(await calls(), 2);
 
+  const cancelled = await delayMissingBridge();
+  await target.focus();
+  await target.selectOption('wasm-gc');
+  try {
+    await cancelled.requested;
+    assert.ok(await target.isDisabled());
+    await target.evaluate(select => {
+      select.value = 'js';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  } finally {
+    cancelled.release();
+  }
+  await ready(page);
+  assert.equal(await target.inputValue(), 'js');
+  await unchanged();
+  assert.equal(await calls(), 2);
+  await controlsEnabled();
+  assert.ok(await focused(target));
+  assert.equal(await rendererError.textContent(), '');
+  assert.equal(await rendererError.isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => window.rendererAlerts), []);
+
+  const { requested, release } = await delayMissingBridge();
   await target.focus();
   await target.selectOption('wasm-gc');
   try {
@@ -350,6 +377,52 @@ async function rejectedSwitch(page, url) {
   assert.deepEqual(errors, []);
 }
 
+async function retryFont(page, url) {
+  let fonts = 0;
+  let wasm = 0;
+  await page.route('**/demo/assets/Cousine-Regular.ttf', route => {
+    if (++fonts === 1) return route.fulfill({ status: 404, body: 'Missing font' });
+    return route.continue();
+  });
+  await page.route('**/demo/assets/bridge.wasm', route => {
+    wasm++;
+    return route.continue();
+  });
+  await watchFrames(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(url);
+  const target = page.getByLabel('Renderer');
+  const reference = page.getByRole('checkbox', { name });
+  const error = page.locator('#renderer-error');
+  const status = page.locator('#chart-status');
+  const frames = () => page.evaluate(() => window.demoReferenceFrames);
+  await error.waitFor({ state: 'visible' });
+  assert.equal(await error.innerText(), 'Could not start JavaScript. Choose another renderer to try again.');
+  assert.equal(await status.innerText(), 'No chart is loaded.');
+  assert.equal(await target.inputValue(), 'js');
+  assert.ok(await target.isEnabled());
+  assert.ok(await reference.isDisabled());
+  assert.deepEqual(await frames(), []);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual([fonts, wasm], [1, 0], 'no background retry after startup failure');
+
+  for (const [backend, writes] of [['wasm-gc', 1], ['js', 2]]) {
+    await target.selectOption(backend);
+    await ready(page);
+    assert.equal(await target.inputValue(), backend);
+    assert.ok(await reference.isChecked());
+    assert.equal(await error.textContent(), '');
+    assert.equal(await error.isVisible(), false);
+    const painted = await frames();
+    assert.equal(painted.length, writes);
+    assert.ok(painted.at(-1).measured > 0);
+    assert.ok(painted.at(-1).reference > 0);
+    assert.deepEqual([fonts, wasm], [2, 1], 'one explicit font retry, then reuse');
+  }
+  assert.deepEqual(errors, []);
+}
+
 async function touchDemo(page, url) {
   await page.goto(url);
   await ready(page);
@@ -437,5 +510,12 @@ export async function checkDemoReference(browser, demoUrl, oracleUrl, backends, 
   } finally {
     await synthetic.close();
   }
+  const transientFont = await browser.newPage();
+  try {
+    await retryFont(transientFont, main);
+  } finally {
+    await transientFont.close();
+  }
+  console.log('PASS renderer recovery: transient font 404 and cancelled WasmGC 404');
   console.log('PASS Reference visibility: touch, rejected changes, backend rollback, responsive and pinned upstream');
 }

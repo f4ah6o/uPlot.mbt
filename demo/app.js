@@ -63,7 +63,14 @@ let endSample = 0;
 let selected = null;
 let dataset = 0;
 let confirmedX = null;
-const font = loadFont();
+let fontPromise;
+
+function getFont() {
+  return fontPromise ??= loadFont().catch(error => {
+    fontPromise = undefined;
+    throw error;
+  });
+}
 
 function paint({ preserveReadout = false } = {}) {
   cancelDrag();
@@ -338,7 +345,7 @@ async function switchRenderer() {
   let geometry;
   try {
     if (requested !== activeTarget) {
-      candidate = await loadRenderer(requested, await font);
+      candidate = await loadRenderer(requested, await getFont());
       if (target.value !== requested) {
         candidate.destroy();
         candidate = undefined;
@@ -372,11 +379,13 @@ async function switchRenderer() {
       if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
       renderer?.draw();
     }
-    const activeLabel = Array.from(target.options).find(option => option.value === activeTarget)?.text;
-    rendererError.textContent = renderer
-      ? `Could not switch to ${label}. Still using ${activeLabel}.`
-      : `Could not start ${label}. Choose another renderer to try again.`;
-    if (!renderer) status.textContent = 'No chart is loaded.';
+    if (target.value === requested) {
+      const activeLabel = Array.from(target.options).find(option => option.value === activeTarget)?.text;
+      rendererError.textContent = renderer
+        ? `Could not switch to ${label}. Still using ${activeLabel}.`
+        : `Could not start ${label}. Choose another renderer to try again.`;
+      if (!renderer) status.textContent = 'No chart is loaded.';
+    }
   }
   if (candidate) {
     renderer?.destroy();

@@ -90,7 +90,7 @@ test "common chart configuration accepts only the named X label formats" {
 }
 
 ///|
-test "common chart configuration requires a linear fill color string" {
+test "common chart configuration requires a fill color string" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
   fn parse(style : String) -> Case raise {
@@ -107,11 +107,15 @@ test "common chart configuration requires a linear fill color string" {
     fail("expected transparent color")
   }
   assert_eq(transparent.a, 0.0)
+  let after = parse(",\"fill\":\"#11c6d277\",\"pathStyle\":\"stepAfter\"")
+  assert_true(after.path_styles is [StepAfter] && after.fills is [Some(_)])
+  let before = parse(",\"fill\":\"#11c6d277\",\"pathStyle\":\"stepBefore\"")
+  assert_true(before.path_styles is [StepBefore] && before.fills is [Some(_)])
   for
     style in [
       ",\"fill\":null", ",\"fill\":true", ",\"fill\":1", ",\"fill\":{}", ",\"fill\":[]",
-      ",\"fill\":\"invalid\"", ",\"fill\":\"#abc\",\"pathStyle\":\"stepAfter\"",
-      ",\"fill\":\"transparent\",\"pathStyle\":\"stepBefore\"",
+      ",\"fill\":\"invalid\"", ",\"fill\":\"invalid\",\"pathStyle\":\"stepAfter\"",
+      ",\"fill\":null,\"pathStyle\":\"stepBefore\"", ",\"fill\":\"transparent\",\"pathStyle\":\"bars\"",
     ] {
     let rejected = try {
       ignore(parse(style))

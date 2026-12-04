@@ -1822,7 +1822,7 @@ for (const target of ['js', 'wasm-gc']) {
     checkResize(renderer, canvas);
   });
 
-  test(`${target}: linear fill preparation is strict and atomic`, async t => {
+  test(`${target}: fill preparation is strict and atomic`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const before = renderer.layout();
     const pixels = canvas.pixels;
@@ -1831,8 +1831,9 @@ for (const target of ['js', 'wasm-gc']) {
     const invalidStyles = [
       ...[undefined, null, true, 1, {}, [], new String('red'), '', 'invalid', '#abcdz']
         .map(fill => ({ fill })),
-      { fill: '#abc', pathStyle: 'stepAfter' },
-      { fill: 'transparent', pathStyle: 'stepBefore' },
+      { fill: 'invalid', pathStyle: 'stepAfter' },
+      { fill: undefined, pathStyle: 'stepBefore' },
+      { fill: '#abc', pathStyle: 'bars' },
     ];
     const withStyle = style => ({
       ...config, series: config.series.map((series, i) => i === 0 ? style : series),

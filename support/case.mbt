@@ -163,9 +163,6 @@ pub fn Case::parse(text : String) -> Case raise {
   let mut fills : Array[@canvas.Color?] = []
   for index, style in styles {
     if optional_field(style, "fill") is Some(value) {
-      guard path_styles[index] is Linear else {
-        raise InvalidFixture("fill requires a linear path")
-      }
       let color = @canvas.Color::parse(str(value))
       if fills.is_empty() {
         fills = Array::make(styles.length(), None)

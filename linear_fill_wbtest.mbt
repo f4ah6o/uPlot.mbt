@@ -305,17 +305,12 @@ test "linear fill keeps forward flat coverage" {
 }
 
 ///|
-test "linear fill validates count and declines both step styles" {
+test "fills validate series count for all path styles" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)
   let series = [{ color: @canvas.Color::black(), width: 2, }]
   let color = @canvas.Color::transparent()
-  for
-    (styles, fills) in [
-      ([Linear], [Some(color), None]),
-      ([StepAfter], [Some(color)]),
-      ([StepBefore], [Some(color)]),
-    ] {
+  for style in [Linear, StepAfter, StepBefore] {
     let rejected = try {
       ignore(
         Chart::new_with_options(
@@ -326,8 +321,8 @@ test "linear fill validates count and declines both step styles" {
           axis,
           series,
           font,
-          fills~,
-          path_styles=styles,
+          fills=[Some(color), None],
+          path_styles=[style],
         ),
       )
       false
@@ -336,5 +331,55 @@ test "linear fill validates count and declines both step styles" {
       _ => false
     }
     assert_true(rejected)
+  }
+}
+
+///|
+test "clipped step fills have the same RGBA as a flat held value" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let series = [{ color: @canvas.Color::transparent(), width: 2, }]
+  let fill = Some(@canvas.Color::rgba(17, 198, 210, 119.0 / 255.0))
+  for (style, held_left) in [(StepAfter, true), (StepBefore, false)] {
+    fn render(
+      path_style : PathStyle,
+      values : Array[Sample],
+      y : Range,
+      color : @canvas.Color?,
+    ) -> @canvas.Canvas raise {
+      let chart = Chart::new_with_options(
+        320,
+        192,
+        1,
+        axis,
+        axis,
+        series,
+        font,
+        path_styles=[path_style],
+        fills=[color],
+      )
+      chart.set_data([0, 4], [values])
+      chart.set_view(Explicit({ min: 0.25, max: 3.9, }), Explicit(y))
+      chart.draw()
+    }
+    // Exercise the forward flat subrow boundary and clipping with all Y
+    // samples outside the view. The exact linear slope correction must
+    // not use the unheld Y value.
+    for
+      (held, other, y) in [
+        (39.875, 39.875 - 1.0 / 70368744177664.0, { min: 0.0, max: 128.0, }),
+        (-49.125, -49.125 - 1.0 / 70368744177664.0, { min: -89.0, max: 39.0, }),
+        (8.0, 9.0, { min: 1.0, max: 5.0, }),
+        (-8.0, -9.0, { min: -5.0, max: -1.0, }),
+      ] {
+      let ys = if held_left {
+        [Value(held), Value(other)]
+      } else {
+        [Value(other), Value(held)]
+      }
+      let flat = render(Linear, [Value(held), Value(held)], y, fill)
+      assert_true(render(style, ys, y, fill).pixels == flat.pixels)
+      assert_true(render(style, ys, y, None).pixels != flat.pixels)
+    }
   }
 }

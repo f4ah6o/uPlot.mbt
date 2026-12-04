@@ -34,6 +34,37 @@ const fixtures = [
     localOnly: true, noArea: true, samples: [] },
 ];
 
+// Interior samples independently checked against pinned uPlot's stepped path.
+// Keep separate expectations for each alignment even where the views clip both ends.
+const stepFixtures = [
+  { name: 'signed step gap', x: [0, 1, 2, 3, 4], y: [5, 2, null, -4, -2], yView: [-6, 6],
+    points: [[0.5, 1.5], [0.5, 4], [0.5, 5.5], [2.5, -1], [3.5, -3], [3.5, -1], [3.5, 1]],
+    after: [1, 1, 0, 0, 1, 1, 0], before: [1, 0, 0, 0, 0, 1, 0] },
+  { name: 'step above the view', x: [0, 1], y: [6, 5], xView: [0.2, 0.8], yView: [1, 4],
+    emptyStroke: true, points: [[0.3, 2], [0.5, 3]], after: [1, 1], before: [1, 1] },
+  { name: 'zoomed step held value', x: [0, 1], y: [1, 5], xView: [0.2, 0.8], yView: [-0.5, 6],
+    runtime: true, points: [[0.3, 3], [0.5, 3], [0.7, 0.5]], after: [0, 0, 1], before: [1, 1, 1] },
+  { name: 'step below the view', x: [0, 1], y: [-6, -5], xView: [0.2, 0.8], yView: [-4, -1],
+    emptyStroke: true, points: [[0.3, -2], [0.5, -3]], after: [1, 1], before: [1, 1] },
+  { name: 'offscreen step across zero', x: [0, 1], y: [8, -8], xView: [0.2, 0.8], yView: [1, 4],
+    emptyStroke: true, points: [[0.3, 2], [0.5, 3]], after: [1, 1], before: [0, 0] },
+  // Raw duplicate ordering and gap rules are checked against our documented contract.
+  { name: 'steps across undefined and a spanned null', x: [0, 1, 2, 3, 3, 4],
+    y: [4, { kind: 'undefined' }, null, 2, -4, -2], yView: [-6, 6], spanGaps: true, localOnly: true,
+    points: [[1.5, 3], [1.5, 1], [1.5, -1], [3.5, -3], [3.5, -1], [3.5, 1]],
+    after: [1, 1, 0, 1, 1, 0], before: [0, 1, 0, 0, 1, 0] },
+  { name: 'separate step runs sharing one pixel column', x: [0, 2.01, 2.01, 2.01, 4],
+    y: [4, 4, null, 4, 4], yView: [-6, 6], localOnly: true,
+    points: [[2.01, 2]], after: [1], before: [1] },
+  { name: 'step duplicate-only run and zero slab', x: [0, 0, 0, 1, 2],
+    y: [4, -4, null, 0, 0], yView: [-6, 6], localOnly: true, noArea: true,
+    points: [], after: [], before: [] },
+].flatMap(({ points, after, before, ...fixture }) =>
+  [[1, 'stepAfter', after], [-1, 'stepBefore', before]].map(([align, pathStyle, expected]) => ({
+    ...fixture, align, pathStyle, samples: points.map(([x, y], i) => [x, y, Boolean(expected[i])]),
+  })),
+);
+
 // SHA-256 of the unfilled control at ed8da2b7388e63cecdaebb078a68e1966ec67de2.
 const unfilledHashes = {
   1: 'd4a1df4b1c7e0cd086db3d88ea6c0285a49712437f9612228be61fb3f9b1fd51',
@@ -234,8 +265,12 @@ export async function checkLinearFill(browser, url) {
           const chart = new uPlot({
             width, height, pxAlign: 0, padding: [12, 12, 12, 12],
             cursor: { show: false }, legend: { show: false },
-            axes: [{ size: 40 }, { size: 40 }], scales: { x: { time: false } },
-            series: [{}, { stroke: color, fill, width: 2, points: { show: false }, spanGaps: f.spanGaps ?? false }],
+            axes: [0, 1].map(() => ({ size: 40, ...(f.pathStyle && { grid: { show: false } }) })),
+            scales: { x: { time: false } },
+            series: [{}, {
+              stroke: color, fill, width: 2, points: { show: false }, spanGaps: f.spanGaps ?? false,
+              ...(f.pathStyle && { paths: uPlot.paths.stepped({ align: f.align }) }),
+            }],
           }, [f.x, data], host);
           try {
             chart.batch(() => {
@@ -244,10 +279,13 @@ export async function checkLinearFill(browser, url) {
             });
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             for (const [x, y, filled] of f.samples) {
-              const [r, g, b] = chart.ctx.getImageData(
+              const rgba = chart.ctx.getImageData(
                 Math.floor(chart.valToPos(x, 'x', true)), Math.floor(chart.valToPos(y, 'y', true)), 1, 1,
               ).data;
-              assert((g > r + 30 && b > r + 30) === filled, `upstream ${f.name} at (${x}, ${y})`);
+              const [r, g, b] = rgba;
+              const label = `upstream ${f.name} ${f.pathStyle ?? 'linear'} at (${x}, ${y})`;
+              assert((g > r + 30 && b > r + 30) === filled, label);
+              if (f.pathStyle && filled) near(rgba, [17, 198, 210, 119], label);
             }
           } finally {
             chart.destroy();
@@ -262,12 +300,13 @@ export async function checkLinearFill(browser, url) {
               await checkUpstream(f, xView, f.y.map(value => value?.kind === 'undefined' ? undefined : value));
             }
             for (const [i, renderer] of renderers.entries()) {
-              const label = `${targets[i]} ${f.name}`;
+              const label = `${targets[i]} ${f.pathStyle ?? 'linear'} ${f.name}`;
               const canvas = document.createElement('canvas');
-              const style = { color, width: 2, spanGaps: f.spanGaps ?? false };
-              function render(series, data = [f.y]) {
+              const style = { color, width: 2, spanGaps: f.spanGaps ?? false,
+                ...(f.pathStyle && { pathStyle: f.pathStyle }) };
+              function render(series, data = [f.y], size = { width, height }) {
                 renderer.prepare({
-                  width, height, dpr, xAxis: axis, yAxis: axis, series,
+                  ...size, dpr, xAxis: axis, yAxis: axis, series,
                   operations: [{ kind: 'data', x: f.x, series: data }],
                 }, canvas);
                 renderer.create();
@@ -309,9 +348,25 @@ export async function checkLinearFill(browser, url) {
                 assert(transparent.rgba.every((value, byte) => value === plain.rgba[byte]),
                   `${label} transparent fill changed pixels`);
               }
-              if (f.name === 'stroke entirely above') {
+              if (f.emptyStroke) {
                 assert(renderer.setSeriesVisible(0, false), `${label} hide series`);
                 assert(frame().rgba.every((value, byte) => value === plain.rgba[byte]), `${label} hidden fill`);
+              }
+              if (f.runtime) {
+                const replacement = [[5, 1]];
+                const size = { width: 352, height: 224 };
+                assert(renderer.setSize(size.width, size.height), `${label} resize`);
+                assert(renderer.setData(f.x, replacement, { preserveView: true }), `${label} replace data`);
+                const updated = frame();
+                const fresh = render([{ ...style, fill }], replacement, size);
+                assert(JSON.stringify(updated.layout) === JSON.stringify(fresh.layout), `${label} updated layout`);
+                assert(updated.rgba.every((value, byte) => value === fresh.rgba[byte]), `${label} updated pixels`);
+                const control = render([style], replacement, size);
+                const prior = at(control, 0.5, 3);
+                near(at(updated, 0.5, 3), f.align === 1 ? blend(prior, fill) : prior, `${label} updated fill`);
+                const transparent = render([{ ...style, fill: 'transparent' }], replacement, size);
+                assert(transparent.rgba.every((value, byte) => value === control.rgba[byte]),
+                  `${label} transparent fill changed pixels`);
               }
               if (f.name === 'baseline below') {
                 const later = { ...style, color: '#d01122', width: 4 };
@@ -331,8 +386,8 @@ export async function checkLinearFill(browser, url) {
         } finally {
           renderers.forEach(renderer => renderer.destroy());
         }
-      }, { fixtures, unfilledHashes });
-      console.log(`PASS JS and WasmGC DPR ${dpr}: linear fills and pinned upstream interior samples`);
+      }, { fixtures: [...fixtures, ...stepFixtures], unfilledHashes });
+      console.log(`PASS JS and WasmGC DPR ${dpr}: linear and step fills with pinned upstream interior samples`);
     } finally {
       await page.close();
     }

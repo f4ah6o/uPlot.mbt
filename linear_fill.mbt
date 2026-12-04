@@ -87,7 +87,7 @@ priv struct FillSubrow {
 }
 
 ///|
-fn Chart::draw_linear_fill(
+fn Chart::draw_series_fill(
   self : Chart,
   target : @canvas.Canvas,
   index : Int32,
@@ -100,6 +100,11 @@ fn Chart::draw_linear_fill(
   let baseline = fill_limit(-y_range.min / y_span)
   let baseline_y = plot.top + plot.height * (1.0 - baseline)
   let span_gaps = !self.span_gaps.is_empty() && self.span_gaps[index]
+  let style = if self.path_styles.is_empty() {
+    Linear
+  } else {
+    self.path_styles[index]
+  }
   let mut previous : Point? = None
   // Slabs arrive in increasing X. Keep coverage for one column so adjoining
   // slabs and separate runs landing in that column composite only once.
@@ -307,7 +312,13 @@ fn Chart::draw_linear_fill(
       Value(y) => {
         let next = { x: self.x[row], y, }
         if previous is Some(last) {
-          segment(last, next)
+          // Use the raw pair before clipping X so both ends of a step
+          // slab use the held value, even when neither sample is visible.
+          match style {
+            Linear => segment(last, next)
+            StepAfter => segment(last, { x: next.x, y: last.y, })
+            StepBefore => segment({ x: last.x, y: next.y, }, next)
+          }
           if last.x >= x_range.max {
             break
           }

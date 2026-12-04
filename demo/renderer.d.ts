@@ -14,7 +14,7 @@ export interface SeriesOptions {
   spanGaps?: boolean | undefined;
   pathStyle?: 'linear' | 'stepAfter' | 'stepBefore' | undefined;
   showIsolatedPoints?: boolean;
-  /** Solid fill between a linear series and the numeric Y baseline 0. */
+  /** Solid fill from the series path to Y=0. `stepAfter` holds the left value and `stepBefore` holds the right. */
   fill?: string;
 }
 

@@ -75,17 +75,21 @@ test "linear fill resolves signed subrow slopes and collinear midpoints" {
   for (min_y, anchor) in [(0.0, 39.875), (-89.0, -49.125), (-128.0, -88.125)] {
     let other = anchor - 1.0 / 70368744177664.0 // 2^-46
     let middle = anchor - 1.0 / 140737488355328.0 // 2^-47
-    fn render(xs : Array[Double], ys : Array[Sample]) -> @canvas.Canvas raise {
+    fn render(
+      xs : Array[Double],
+      ys : Array[Sample],
+      x_max : Double,
+    ) -> @canvas.Canvas raise {
       chart.set_data(xs, [ys])
       chart.set_view(
-        Explicit({ min: 0.0, max: 4.0, }),
+        Explicit({ min: 0.0, max: x_max, }),
         Explicit({ min: min_y, max: min_y + 128.0, }),
       )
       chart.draw()
     }
 
-    let flat = render([0.0, 4.0], [Value(other), Value(other)])
-    let anchor_flat = render([0.0, 4.0], [Value(anchor), Value(anchor)])
+    let flat = render([0.0, 4.0], [Value(other), Value(other)], 4.0)
+    let anchor_flat = render([0.0, 4.0], [Value(anchor), Value(anchor)], 4.0)
     let changed = []
     for pixel in 0..<(flat.width * flat.height) {
       let offset = pixel * 4
@@ -123,21 +127,36 @@ test "linear fill resolves signed subrow slopes and collinear midpoints" {
     // Only the anchor endpoint touches sample 100.125, with zero
     // horizontal coverage there. Inserting a collinear point adds no area.
     for (start, end) in [(anchor, other), (other, anchor)] {
-      let slope = render([0.0, 4.0], [Value(start), Value(end)])
+      let slope = render([0.0, 4.0], [Value(start), Value(end)], 4.0)
       assert_true(
         slope.pixels == flat.pixels,
         msg="slope at Y min \{min_y}, start \{start}",
       )
       // The older negative case cannot represent the exact midpoint.
       if min_y != -128.0 {
-        let split = render([0.0, 2.0, 4.0], [
-          Value(start),
-          Value(middle),
-          Value(end),
-        ])
+        let split = render(
+          [0.0, 2.0, 4.0],
+          [Value(start), Value(middle), Value(end)],
+          4.0,
+        )
         assert_true(
           split.pixels == flat.pixels,
           msg="split slope at Y min \{min_y}, start \{start}",
+        )
+        let clipped_flat = render([0.0, 4.0], [Value(other), Value(other)], 2.0)
+        let clipped = render([0.0, 4.0], [Value(start), Value(end)], 2.0)
+        let clipped_split = render(
+          [0.0, 2.0, 4.0],
+          [Value(start), Value(middle), Value(end)],
+          2.0,
+        )
+        assert_true(
+          clipped.pixels == clipped_flat.pixels,
+          msg="clipped slope at Y min \{min_y}, start \{start}",
+        )
+        assert_true(
+          clipped_split.pixels == clipped_flat.pixels,
+          msg="clipped split at Y min \{min_y}, start \{start}",
         )
       }
     }
@@ -166,9 +185,10 @@ fn render_short_fill(
   xs : Array[Double],
   ys : Array[Double],
   range : Range,
+  x_range~ : Range = { min: 0.0, max: 4.0, },
 ) -> @canvas.Canvas raise {
   chart.set_data(xs, [ys.map(y => Value(y))])
-  chart.set_view(Explicit({ min: 0.0, max: 4.0, }), Explicit(range))
+  chart.set_view(Explicit(x_range), Explicit(range))
   chart.draw()
 }
 
@@ -217,6 +237,47 @@ test "linear fill keeps raw subrow slopes" {
       slope.pixels == expected.pixels,
       msg="crossing from \{direction}",
     )
+  }
+}
+
+///|
+test "linear fill projects exact crossings into the clipped X view" {
+  let chart = short_fill_test_chart()
+  let range = { min: 0.0, max: 100.0, }
+  let anchor = 62.1875
+  for direction in [-1.0, 1.0] {
+    let delta = direction / 70368744177664.0
+    let far = direction * 0.02
+    // The crossing at raw X=1.875 lands inside a pixel, outside either side,
+    // or on either edge. The two flat slabs are an independent RGBA control.
+    for
+      (min, max) in [
+        (0.25, 3.9),
+        (0.0, 1.0),
+        (3.0, 4.0),
+        (0.0, 1.875),
+        (1.875, 4.0),
+      ] {
+      let x_range = { min, max, }
+      let expected = render_short_fill(
+        chart,
+        [0.0, 1.875, 1.875, 4.0],
+        [anchor + far, anchor + far, anchor - far, anchor - far],
+        range,
+        x_range~,
+      )
+      let slope = render_short_fill(
+        chart,
+        [0.0, 4.0],
+        [anchor + 15.0 * delta, anchor - 17.0 * delta],
+        range,
+        x_range~,
+      )
+      assert_true(
+        slope.pixels == expected.pixels,
+        msg="crossing from \{direction} in [\{min}, \{max}]",
+      )
+    }
   }
 }
 

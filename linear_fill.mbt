@@ -132,10 +132,8 @@ fn Chart::draw_linear_fill(
     first : Point,
     last : Point,
   ) -> FillSubrow? {
-    // Leave flat data and clipped segments on the forward projection path.
+    // Leave flat data and segments requiring Y clipping on the forward path.
     guard a.y != b.y &&
-      a.x >= x_range.min &&
-      b.x <= x_range.max &&
       min_num(a.y, b.y) >= y_range.min &&
       max_num(a.y, b.y) <= y_range.max else {
       return None
@@ -165,11 +163,29 @@ fn Chart::draw_linear_fill(
       first.x
     } else if rb == 0N {
       last.x
-    } else {
+    } else if a.x >= x_range.min && b.x <= x_range.max {
       let distance = ra.abs()
       let t = ((distance << 53) / (distance + rb.abs())).to_double() /
         9007199254740992.0
       min_num(last.x, first.x + (last.x - first.x) * t)
+    } else {
+      // Weight the raw X offsets before clipping in visible-range units.
+      let origin = fill_dyadic(x_range.min)
+      let weight_a = rb.abs()
+      let weight_b = ra.abs()
+      let numerator = (fill_dyadic(a.x) - origin) * weight_a +
+        (fill_dyadic(b.x) - origin) * weight_b
+      let denominator = (fill_dyadic(x_range.max) - origin) *
+        (weight_a + weight_b)
+      if numerator <= 0N {
+        first.x
+      } else if numerator >= denominator {
+        last.x
+      } else {
+        let fraction = ((numerator << 53) / denominator).to_double() /
+          9007199254740992.0
+        min_num(last.x, max_num(first.x, plot.left + plot.width * fraction))
+      }
     }
     Some(
       if inside_a {

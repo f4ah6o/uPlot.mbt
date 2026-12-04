@@ -53,12 +53,12 @@ export async function checkLinearFillSubrow(browser, url) {
       for (const target of ['js', 'wasm-gc']) {
         const renderer = await loadRenderer(target, font);
         const canvas = document.createElement('canvas');
-        function render(x, values, height, yRange) {
+        function render(x, values, height, yRange, xRange = [0, 4]) {
           renderer.prepare({
             width: 320, height, dpr: devicePixelRatio, xAxis: axis, yAxis: axis, series,
             operations: [
               { kind: 'data', x, series: [values] },
-              { kind: 'view', x: [0, 4], y: yRange },
+              { kind: 'view', x: xRange, y: yRange },
             ],
           }, canvas);
           renderer.create();
@@ -82,7 +82,7 @@ export async function checkLinearFillSubrow(browser, url) {
             const other = anchor - 2 ** -46;
             const middle = anchor - 2 ** -47;
             const label = `${target} Y min ${minY}`;
-            const renderSigned = (x, values) => render(x, values, 192, [minY, minY + 128]);
+            const renderSigned = (x, values, xRange) => render(x, values, 192, [minY, minY + 128], xRange);
 
             const anchorFlat = renderSigned([0, 4], [anchor, anchor]);
             const flat = renderSigned([0, 4], [other, other]);
@@ -124,6 +124,13 @@ export async function checkLinearFillSubrow(browser, url) {
             for (const [name, x, values] of slopes) {
               assertSameRGBA(flat, renderSigned(x, values), `Y min ${minY} ${name}`);
             }
+            if (minY !== -128) {
+              const xView = [0, 2];
+              const clippedFlat = renderSigned([0, 4], [other, other], xView);
+              for (const [name, x, values] of slopes) {
+                assertSameRGBA(clippedFlat, renderSigned(x, values, xView), `Y min ${minY} clipped ${name}`);
+              }
+            }
           }
           const renderShort = (x, values, range) => render(x, values, 184, range);
           const range = [0, 100];
@@ -136,6 +143,20 @@ export async function checkLinearFillSubrow(browser, url) {
             assertSameRGBA(
               flat, renderShort([0, 2, 4], [start, middle, end], range), `split raw slope from ${start}`,
             );
+          }
+
+          for (const direction of [-1, 1]) {
+            const delta = direction * 2 ** -46;
+            const far = direction * 0.02;
+            for (const xView of [[0.25, 3.9], [0, 1], [3, 4], [0, 1.875], [1.875, 4]]) {
+              // The exact crossing at X=1.875 falls inside a pixel, outside the
+              // view, or on its edge. Flat slabs supply the expected coverage.
+              const expected = render(
+                [0, 1.875, 1.875, 4], [anchor + far, anchor + far, anchor - far, anchor - far], 184, range, xView,
+              );
+              const slope = render([0, 4], [anchor + 15 * delta, anchor - 17 * delta], 184, range, xView);
+              assertSameRGBA(expected, slope, `crossing from ${direction} in [${xView}]`);
+            }
           }
 
           for (const [range, anchor, neighbor] of [

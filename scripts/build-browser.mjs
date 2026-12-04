@@ -11,6 +11,7 @@ const files = [
   ['demo/app.js', 'app.js'],
   ['demo/responsive.html', 'responsive.html'],
   ['demo/renderer.js', 'renderer.js'],
+  ['demo/renderer.d.ts', 'renderer.d.ts'],
   ['_build/js/release/build/bridge/bridge.js', 'assets/bridge.js'],
   ['_build/wasm-gc/release/build/bridge/bridge.wasm', 'assets/bridge.wasm'],
   ['vendor/cousine/Cousine-Regular.ttf', 'assets/Cousine-Regular.ttf'],

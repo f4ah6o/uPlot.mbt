@@ -9,6 +9,7 @@ const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
 const wasmAsset = 'assets/bridge.wasm';
 const runtime = ['renderer.js', 'assets/bridge.js', wasmAsset, 'assets/Cousine-Regular.ttf'];
+const declaration = 'renderer.d.ts';
 const demo = ['index.html', 'app.js', 'demo.css', ...runtime];
 const responsive = 'responsive.html';
 const notices = [
@@ -24,9 +25,10 @@ export async function checkBundleFiles() {
   const entries = await readdir(bundle, { recursive: true, withFileTypes: true });
   assert.ok(entries.every(entry => entry.isFile() || entry.isDirectory()));
   assert.deepEqual(entries.map(entry => relative(bundle, join(entry.parentPath, entry.name))).sort(),
-    [...demo, responsive, ...notices, 'assets', 'licenses'].sort());
+    [...demo, declaration, responsive, ...notices, 'assets', 'licenses'].sort());
   for (const [name, source] of [
     ['renderer.js', 'demo/renderer.js'],
+    [declaration, 'demo/renderer.d.ts'],
     ['assets/bridge.js', '_build/js/release/build/bridge/bridge.js'],
     ['assets/bridge.wasm', '_build/wasm-gc/release/build/bridge/bridge.wasm'],
     ['assets/Cousine-Regular.ttf', 'vendor/cousine/Cousine-Regular.ttf'],
@@ -34,7 +36,7 @@ export async function checkBundleFiles() {
   ]) {
     assert.deepEqual(await readFile(join(bundle, name)), await readFile(source), name);
   }
-  console.log('PASS browser bundle: exact file list, release bridges, font and OFL');
+  console.log('PASS browser bundle: exact file list, renderer declaration, release bridges, font and OFL');
 }
 
 // Serve files and standard directory indexes with optional Wasm test responses.
@@ -517,7 +519,9 @@ async function checkEmbedResize(page, dpr) {
 
 async function checkEmbedData(page, dpr) {
   await page.waitForFunction(() => window.charts);
-  await page.evaluate(dpr => {
+  await page.evaluate(async dpr => {
+    const { loadFont } = await import(new URL('../renderer.js', location.href).href);
+    const face = await new FontFace('Chart', await loadFont()).load();
     const fingerprint = value => JSON.stringify(value, (_, entry) =>
       entry === undefined ? { undefined: true } : entry);
     const equal = (a, b) => fingerprint(a) === fingerprint(b);
@@ -535,6 +539,7 @@ async function checkEmbedData(page, dpr) {
         rows: Array.from({ length: 6 }, (_, i) => renderer.sampleAt(i)),
       };
     }
+    check(face.status === 'loaded', 'FontFace could not load the bundled font');
     check(devicePixelRatio === dpr, 'unexpected browser DPR');
     for (const target of Object.keys(draws)) {
       const ctx = document.getElementById(target).getContext('2d');
@@ -551,7 +556,7 @@ async function checkEmbedData(page, dpr) {
       const x = [20, 21, 21, 23];
       const row = [0, null, undefined, 9];
       const series = [row, [100, 105, 102, 106]];
-      check(renderer.setData(x, series) === true, `${target}: valid data rejected`);
+      check(renderer.setData(x, series, { source: 'cached' }) === true, `${target}: cached data rejected`);
       x.reverse();
       row[0] = 99;
       series[1] = [];
@@ -582,7 +587,7 @@ async function checkEmbedData(page, dpr) {
       const toPreserve = capture(target);
       const nextX = [19, 20, 20.25, 20.5, 21, 22];
       const nextY = [[-900, 0, null, undefined, 20, 900], [900, 10, 15, 20, 30, 900]];
-      const options = { preserveView: true };
+      const options = { preserveView: true, source: 'cached', [Symbol('metadata')]: { hits: 1 } };
       check(renderer.setData(nextX, nextY, options) === true, `${target}: opted-in data rejected`);
       const preserved = capture(target);
       check(equal(preserved.layout.x_range, toPreserve.layout.x_range) &&

@@ -215,6 +215,7 @@ fn check_linear_clip_fractions(
   yr : (Double, Double),
   expected : Array[(Double, Double)],
   legacy~ : Bool = false,
+  at_x~ : (Double, Double)? = None,
 ) -> Unit raise {
   let plot = { left: 48, top: 12, width: 580, height: 300, }
   let x_range = { min: xr.0, max: xr.1, }
@@ -245,6 +246,51 @@ fn check_linear_clip_fractions(
       clip_segment(a, b, x_range, y_range, plot, false),
     )
   }
+  if at_x is Some((fx, fy)) {
+    let start = path[0][0]
+    let stop = path[0][1]
+    let x = plot.left + plot.width * fx
+    assert_true(start.x < x && x < stop.x)
+    let t = (x - start.x) / (stop.x - start.x)
+    let y = start.y + t * (stop.y - start.y)
+    assert_true((y - (plot.top + plot.height * fy)).abs() < 1.0e-10)
+  }
+}
+
+///|
+test "linear clip selects one projection across asymmetric offset limits" {
+  let m = 1.7e15
+  let values = [m, m + 17.25]
+  let wide = (m, m + 2)
+  let narrow = (m + 0.75, m + 1.75)
+  check_linear_clip_fractions(
+    values,
+    values,
+    wide,
+    narrow,
+    [(0.5, 0.75), (0.875, 0)],
+    legacy=true,
+    at_x=Some((0.625, 0.5)),
+  )
+  check_linear_clip_fractions(
+    values,
+    values,
+    narrow,
+    wide,
+    [(0.25, 0.5), (1, 0.125)],
+    legacy=true,
+    at_x=Some((0.625, 0.3125)),
+  )
+  // Offsets are measured from each minimum. Reflecting Y puts both
+  // endpoints back within the allowed number of viewport spans.
+  check_linear_clip_fractions(
+    values,
+    values.map(value => -value),
+    wide,
+    (-narrow.1, -narrow.0),
+    [(0.375, 0), (0.875, 1)],
+    at_x=Some((0.625, 0.5)),
+  )
 }
 
 ///|

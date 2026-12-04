@@ -103,6 +103,10 @@ export async function checkLinearClipPrecision(browser, url) {
         const nearMinNormal = 2.2250738585072000e-308;
         const minNormal = 2 ** -1022;
         const far = -5999999999999999;
+        const m = 1.7e15;
+        const values = [m, m + 17.25];
+        const wide = [m, m + 2];
+        const narrow = [m + 0.75, m + 1.75];
         // Expected points are plot fractions, with browser Y increasing down.
         const checks = [
           ['subnormal span to .75', [u, 3 * u], [0, 1], [2 * u, 3 * u], [lower, 0.75],
@@ -128,11 +132,19 @@ export async function checkLinearClipPrecision(browser, url) {
             [[0.125, 1], [1, 1]]],
           ['rounded exit tie', [0, 4], [2e15, far], [0, 1], [0, 2],
             [[1, 0], [1, 0.875]]],
+          // Both axes need local projection, but the narrower span makes
+          // its far endpoint unsafe. The legacy pair follows the true line.
+          ['asymmetric offset limit', values, values, wide, narrow,
+            [[0.5, 0.75], [0.875, 0]], [0.625, 0.5]],
+          ['asymmetric offset limit with axes swapped', values, values, narrow, wide,
+            [[0.25, 0.5], [1, 0.125]], [0.625, 0.3125]],
+          ['bounded offsets with descending Y', values, values.map(value => -value),
+            wide, [-narrow[1], -narrow[0]], [[0.375, 0], [0.875, 1]], [0.625, 0.5]],
         ];
         const controls = [];
         const config = { width: 640, height: 360, dpr, xAxis: axis, yAxis: axis, series, operations: [] };
         for (const target of ['js', 'wasm-gc']) {
-          for (const [name, x, y, viewX, viewY, expected] of checks) {
+          for (const [name, x, y, viewX, viewY, expected, atX] of checks) {
             const label = `${target}, ${name}, DPR ${dpr}`;
             const renderer = await loadRenderer(target, font);
             const canvas = document.createElement('canvas');
@@ -148,7 +160,7 @@ export async function checkLinearClipPrecision(browser, url) {
               const fractions = path.length === 1 ? path[0].map(point => [
                 (point.x - plot.left) / plot.width, (point.y - plot.top) / plot.height,
               ]) : [];
-              controls.push({ label, expected, fractions });
+              controls.push({ label, expected, fractions, atX });
             } finally {
               renderer.destroy();
             }
@@ -164,14 +176,22 @@ export async function checkLinearClipPrecision(browser, url) {
           compareSegments([segmentPairs(path)], expected, `${target}, ${label}`);
         }
       }
-      for (const { label, expected, fractions } of controls) {
+      for (const { label, expected, fractions, atX } of controls) {
+        if (atX && fractions.length === 2) {
+          const [x, expectedY] = atX;
+          const [[startX, startY], [stopX, stopY]] = fractions;
+          const y = startY + (stopY - startY) * ((x - startX) / (stopX - startX));
+          if (!(startX < x && x < stopX && Math.abs(y - expectedY) < 1e-12)) {
+            failures.push(`${label}: at x=${x} got y=${y}, expected ${expectedY}`);
+          }
+        }
         if (fractions.length !== 2 || fractions.some(([x, y], i) =>
           !(Math.abs(x - expected[i][0]) < 1e-12 && Math.abs(y - expected[i][1]) < 1e-12))) {
           failures.push(`${label}: got ${JSON.stringify(fractions)}, expected ${JSON.stringify(expected)}`);
         }
       }
       if (!failures.length) {
-        console.log(`PASS JS and WasmGC DPR ${dpr}: translation masks and subnormal, wide-range, and tied clipping controls`);
+        console.log(`PASS JS and WasmGC DPR ${dpr}: ${cases.length} translation cases and ${controls.length} clipping controls`);
       }
     } finally {
       await page.close();

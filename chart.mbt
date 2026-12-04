@@ -685,45 +685,39 @@ fn interpolate(a : Double, b : Double, t : Double, range : Range) -> Double {
 }
 
 ///|
-fn clipped_fraction(
+fn needs_relative_projection(
   a : Double,
   b : Double,
+  min : Double,
+  span : Double,
+) -> Bool {
+  // Below a 2^26 origin-to-span ratio, absolute rounding costs only
+  // a few parts in 10^8 of the span.
+  a != b && (span < 2.2250738585072014e-308 || min.abs() / span >= 67_108_864.0)
+}
+
+///|
+fn relative_fraction(
+  fa : Double,
+  fb : Double,
   t : Double,
-  range : Range,
   endpoint : Double,
+  min : Double,
   sole_limit : Bool,
 ) -> Double {
-  let span = range.max - range.min
-  if a == b {
-    return (a - range.min) / span
+  if t == 0 {
+    return fa
   }
-  let subnormal_span = span < 2.2250738585072014e-308
-  // At an origin-to-span ratio below 2^26, absolute rounding costs only
-  // a few parts in 10^8 of the span. Keep the legacy projection there.
-  if !subnormal_span && range.min.abs() / span < 67_108_864.0 {
-    return (interpolate(a, b, t, range) - range.min) / span
+  if t == 1 {
+    return fb
   }
-  let a_offset = a - range.min
-  let b_offset = b - range.min
-  let fa = a_offset / span
-  let fb = b_offset / span
-  // Bound each weighted term to sixteen viewport spans so cancellation
-  // cannot magnify rounding into a visible displacement. The comparisons
-  // also send infinite or NaN ratios through the legacy projection.
-  if !(fa.abs() <= 16 && fb.abs() <= 16) {
-    return (interpolate(a, b, t, range) - range.min) / span
+  if fa == fb {
+    return fa
   }
-  // Equal crossing parameters can be a rounded tie. Snap only when this
-  // axis alone limits the segment.
   if sole_limit {
-    return if endpoint < range.min { 0.0 } else { 1.0 }
+    return if endpoint < min { 0.0 } else { 1.0 }
   }
-  if subnormal_span {
-    // Weighting offsets in subnormal units can discard the entire span.
-    return min_num(1, max_num(0, fa * (1.0 - t) + fb * t))
-  }
-  let offset = a_offset * (1.0 - t) + b_offset * t
-  min_num(span, max_num(0, offset)) / span
+  min_num(1, max_num(0, fa * (1.0 - t) + fb * t))
 }
 
 ///|
@@ -740,35 +734,56 @@ fn clip_segment(
   let start = max_num(x0, y0)
   let stop = min_num(x1, y1)
   guard start < stop else { return None }
-  fn project(t : Double, endpoint : Point, x_limit, y_limit) {
-    if linear && t > 0 && t < 1 {
-      let fx = clipped_fraction(
-        a.x,
-        b.x,
-        t,
-        x,
-        endpoint.x,
-        t == x_limit && t != y_limit,
-      )
-      let fy = clipped_fraction(
-        a.y,
-        b.y,
-        t,
-        y,
-        endpoint.y,
-        t == y_limit && t != x_limit,
-      )
-      return {
-        x: plot.left + plot.width * fx,
-        y: plot.top + plot.height * (1.0 - fy),
+  if linear && (start > 0 || stop < 1) {
+    let x_span = x.max - x.min
+    let y_span = y.max - y.min
+    if needs_relative_projection(a.x, b.x, x.min, x_span) ||
+      needs_relative_projection(a.y, b.y, y.min, y_span) {
+      let ax = (a.x - x.min) / x_span
+      let bx = (b.x - x.min) / x_span
+      let ay = (a.y - y.min) / y_span
+      let by = (b.y - y.min) / y_span
+      // Bound the weighted terms on both axes before choosing one projector
+      // for the segment. These comparisons also reject infinite or NaN offsets.
+      if ax.abs() <= 16 && bx.abs() <= 16 && ay.abs() <= 16 && by.abs() <= 16 {
+        fn project_relative(t : Double, endpoint : Point, x_limit, y_limit) {
+          // Equal parameters can be a rounded tie. Snap only a sole limit.
+          let fx = relative_fraction(
+            ax,
+            bx,
+            t,
+            endpoint.x,
+            x.min,
+            t == x_limit && t != y_limit,
+          )
+          let fy = relative_fraction(
+            ay,
+            by,
+            t,
+            endpoint.y,
+            y.min,
+            t == y_limit && t != x_limit,
+          )
+          {
+            x: plot.left + plot.width * fx,
+            y: plot.top + plot.height * (1.0 - fy),
+          }
+        }
+        return Some(
+          (
+            project_relative(start, a, x0, y0),
+            project_relative(stop, b, x1, y1),
+          ),
+        )
       }
     }
-    // Keep original samples and the existing stepped projection.
+  }
+  fn project(t : Double) {
     let xv = if a.x == b.x { a.x } else { interpolate(a.x, b.x, t, x) }
     let yv = if a.y == b.y { a.y } else { interpolate(a.y, b.y, t, y) }
     { x: x_position(plot, x, xv), y: y_position(plot, y, yv), }
   }
-  Some((project(start, a, x0, y0), project(stop, b, x1, y1)))
+  Some((project(start), project(stop)))
 }
 
 ///|

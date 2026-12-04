@@ -894,7 +894,16 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   ctx.begin_path()
   ctx.rect(left, top, width, height)
   ctx.clip()
-  if self.x.length() == 1 {
+  if self.bar_half_width is Some(_) {
+    if self.series_visible[0] {
+      let color = if !self.fills.is_empty() && self.fills[0] is Some(fill) {
+        fill
+      } else {
+        self.series[0].color
+      }
+      self.draw_series_fill(target, 0, color)
+    }
+  } else if self.x.length() == 1 {
     self.draw_singleton(ctx)
   } else {
     for series_index, paths in layout.paths {

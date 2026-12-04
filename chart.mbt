@@ -128,6 +128,7 @@ pub struct Chart {
   priv x_label_format : XLabelFormat
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
+  priv mut bar_half_width : Double?
   priv fills : Array[@canvas.Color?]
   priv show_isolated_points : Array[Bool]
   priv font : @font.TTFont
@@ -304,6 +305,7 @@ pub fn Chart::new_with_options(
     path_styles,
     auto_y_from_crossing_segments,
     x_label_format,
+    None,
   )
   {
     size,
@@ -322,6 +324,7 @@ pub fn Chart::new_with_options(
     x_label_format,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
+    bar_half_width: None,
     fills: fills.copy(),
     show_isolated_points: show_isolated_points.copy(),
     font,
@@ -331,6 +334,31 @@ pub fn Chart::new_with_options(
     y_view: Auto,
     current,
   }
+}
+
+///|
+/// Draw one series as centered solid bars of the given width in X units.
+/// The fill color overrides the series color when present.
+pub fn Chart::enable_bars(
+  self : Chart,
+  width : Double,
+) -> Unit raise ChartError {
+  let half = width / 2.0
+  guard self.series.length() == 1 && width.is_finite() && half > 0 else {
+    raise InvalidSeries
+  }
+  validate_bands(self.x, half)
+  let next = self.make_layout(
+    self.size,
+    self.x,
+    self.values,
+    self.x_view,
+    self.y_view,
+    self.series_visible,
+    bar_half_width=Some(half),
+  )
+  self.bar_half_width = Some(half)
+  self.current = next
 }
 
 ///|
@@ -390,6 +418,9 @@ fn Chart::replace_data(
         raise InvalidData
       }
     }
+  }
+  if self.bar_half_width is Some(half) {
+    validate_bands(x, half)
   }
   let next = self.make_layout(
     self.size,
@@ -515,6 +546,7 @@ fn Chart::make_layout(
   x_view : Domain,
   y_view : Domain,
   series_visible : Array[Bool],
+  bar_half_width~ : Double? = self.bar_half_width,
 ) -> Layout raise ChartError {
   build_layout(
     size.plot,
@@ -532,6 +564,7 @@ fn Chart::make_layout(
     self.path_styles,
     self.auto_y_from_crossing_segments,
     self.x_label_format,
+    bar_half_width,
   )
 }
 
@@ -570,6 +603,48 @@ fn auto_x(x : Array[Double]) -> Range raise ChartError {
     range_num(min, max, 0.1, true)
   } else {
     { min, max, }
+  }
+}
+
+///|
+fn validate_bands(x : Array[Double], half : Double) -> Unit raise ChartError {
+  let mut previous_right = @double.neg_infinity
+  for center in x {
+    let left = center - half
+    let right = center + half
+    guard left.is_finite() &&
+      right.is_finite() &&
+      left < center &&
+      center < right &&
+      previous_right <= left else {
+      raise InvalidData
+    }
+    previous_right = right
+  }
+}
+
+///|
+fn bar_y_bounds(
+  x : Array[Double],
+  samples : Array[Sample],
+  half : Double,
+  range : Range,
+) -> Range? {
+  let mut min = 0.0
+  let mut max = 0.0
+  for index, center in x {
+    if center - half >= range.max {
+      break
+    }
+    if center + half > range.min && samples[index] is Value(y) && y != 0 {
+      min = min_num(min, y)
+      max = max_num(max, y)
+    }
+  }
+  if min == max {
+    None
+  } else {
+    Some({ min, max, })
   }
 }
 
@@ -674,16 +749,23 @@ fn y_layout(
   span_gaps : Array[Bool],
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
+  bar_half_width : Double?,
 ) -> (Range, Array[Tick]) raise ChartError {
   let range = match y_view {
     Explicit(range) => range
     Auto => {
-      let bounds = match visible_y_bounds(x, values, series_visible, x_range) {
-        None if auto_y_from_crossing_segments =>
-          crossing_y_bounds(
-            x, values, series_visible, x_range, span_gaps, path_styles,
-          )
-        bounds => bounds
+      let bounds = match bar_half_width {
+        Some(half) if series_visible[0] =>
+          bar_y_bounds(x, values[0], half, x_range)
+        Some(_) => None
+        None =>
+          match visible_y_bounds(x, values, series_visible, x_range) {
+            None if auto_y_from_crossing_segments =>
+              crossing_y_bounds(
+                x, values, series_visible, x_range, span_gaps, path_styles,
+              )
+            bounds => bounds
+          }
       }
       match bounds {
         None => { min: 0, max: 100, }
@@ -715,9 +797,15 @@ fn build_layout(
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
   x_label_format : XLabelFormat,
+  bar_half_width : Double?,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
-    Auto => auto_x(x)
+    Auto =>
+      match bar_half_width {
+        Some(half) if !x.is_empty() =>
+          { min: x[0] - half, max: x[x.length() - 1] + half, }
+        _ => auto_x(x)
+      }
     Explicit(range) => range
   }
   guard x_range.valid() else { raise InvalidRange }
@@ -733,6 +821,7 @@ fn build_layout(
     span_gaps,
     path_styles,
     auto_y_from_crossing_segments,
+    bar_half_width,
   )
   let x_values = linear_ticks(x_range, width, x_axis.spacing)
   if x_label_format is UtcUnixSeconds {
@@ -749,7 +838,7 @@ fn build_layout(
     position: y_position(plot, y_range, tick.value),
   })
   let paths = values.mapi((index, samples) => {
-    guard series_visible[index] else { return [] }
+    guard bar_half_width is None && series_visible[index] else { return [] }
     series_paths(
       x,
       samples,

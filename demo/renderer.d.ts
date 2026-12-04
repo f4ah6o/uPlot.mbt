@@ -22,6 +22,14 @@ export interface SeriesOptions {
   fill?: string;
 }
 
+export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle'> {
+  pathStyle: 'bars';
+  /** Required fixed width in data X units. Must be finite and positive. */
+  barWidthX: number;
+  /** Fill color. Defaults to the series color. */
+  fill?: string;
+}
+
 /** A pair of explicit bounds, or null for automatic bounds. */
 export type ViewDomain = readonly [min: number, max: number] | null;
 
@@ -48,6 +56,10 @@ export interface ChartConfig {
   hideOverlappingXLabels?: boolean;
   xLabelFormat?: 'numeric' | 'utcUnixSeconds';
   operations: readonly ChartOperation[];
+}
+
+export interface BarChartConfig extends Omit<ChartConfig, 'series'> {
+  series: readonly [BarSeriesOptions];
 }
 
 export interface SetDataOptions {
@@ -99,6 +111,8 @@ export interface Layout {
 
 export interface Renderer {
   destroy(): void;
+  /** Borrow a canvas and copy the bar chart configuration. */
+  prepare(config: BarChartConfig, canvas: HTMLCanvasElement): void;
   /** Borrow a canvas and copy the configuration. */
   prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
   create(): void;

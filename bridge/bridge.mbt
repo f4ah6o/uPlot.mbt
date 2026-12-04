@@ -60,6 +60,7 @@ pub fn Renderer::commit_prepared(
   self : Renderer,
   parsed : @support.Case,
 ) -> Unit {
+  try! parsed.validate_bars(self.font)
   self.prepared = Some(parsed)
   self.current = None
 }

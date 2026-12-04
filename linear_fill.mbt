@@ -304,6 +304,20 @@ fn Chart::draw_series_fill(
     paint_slab(frontier, last, None)
   }
 
+  if self.bar_half_width is Some(half) {
+    for row, center in self.x {
+      let left = center - half
+      if left >= x_range.max {
+        break
+      }
+      let right = center + half
+      if right > x_range.min && self.values[index][row] is Value(y) && y != 0 {
+        segment({ x: left, y, }, { x: right, y, })
+      }
+    }
+    flush()
+    return
+  }
   for row, sample in self.values[index] {
     match sample {
       Undefined => ()

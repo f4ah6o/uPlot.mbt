@@ -20,6 +20,7 @@ import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
+import { checkBrowserBars, checkNativeBars } from './bars.mjs';
 import { checkLinearFill } from './linear-fill-browser.mjs';
 import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
 import { checkBrowserAxisTicks, checkNativeAxisTicks } from './axis-ticks.mjs';
@@ -490,6 +491,7 @@ if (command === 'demo') {
     await checkBundleFiles();
     checkNativeAxisGrid(nativeExecutable);
     checkNativeAxisTicks(nativeExecutable);
+    checkNativeBars(nativeExecutable);
   }
   const browser = await chromium.launch();
   let server;
@@ -545,6 +547,7 @@ if (command === 'demo') {
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
         await checkLinearFill(browser, server.url);
+        await checkBrowserBars(browser, server.url);
         await checkBrowserAxisGrid(browser, server.url);
         await checkBrowserAxisTicks(browser, server.url);
         await checkTopBoundary(browser, server.url);

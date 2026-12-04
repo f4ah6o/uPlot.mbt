@@ -27,6 +27,7 @@ pub struct Case {
 pub fn Case::apply(Self, @uplot.mbt.Chart, Int32) -> Unit raise
 pub fn Case::new_chart(Self, Bytes) -> @uplot.mbt.Chart raise
 pub fn Case::parse(String) -> Self raise
+pub fn Case::validate_bars(Self, Bytes) -> Unit raise
 
 pub enum Operation {
   Data(Array[Double], Array[Array[@uplot.mbt.Sample]])

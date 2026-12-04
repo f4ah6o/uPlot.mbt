@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { loadRenderer } from '../demo/renderer.js';
+import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
 import { checkTickFrames, tickConfig, tickModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
@@ -2128,5 +2129,82 @@ for (const target of ['js', 'wasm-gc']) {
     assert.ok(renderer.layout().paths[1].length);
     assert.deepEqual(peer.layout(), peerLayout);
     assert.equal(peerCanvas.pixels, peerPixels);
+  });
+}
+
+for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: fixed-width bar domains and atomic chart updates`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const canvas = new Canvas();
+    const base = barConfig(1.25);
+    renderer.prepare(base, canvas);
+    renderer.create();
+    renderer.apply(0);
+
+    const ranges = () => {
+      const { x_range: x, y_range: y } = renderer.viewRanges();
+      return [[x.min, x.max], [y.min, y.max]];
+    };
+    const frame = () => {
+      renderer.draw();
+      return { layout: renderer.layout(), pixels: canvas.pixels, dimensions: canvas.dimensions(),
+        samples: [0, 1, 2, 3, 4].map(index => renderer.sampleAt(index)) };
+    };
+    assert.deepEqual(ranges(), [[-.5, 7.75], [-4.8, 4.8]]);
+    assert.deepEqual(frame().samples, [[0, [4]], [1.25, [0]], [3, [null]], [5, [-4]], [7.25, [undefined]]]);
+    assert.deepEqual(renderer.layout().paths, [[]]);
+
+    assert.equal(renderer.setView([.27, .5], null), true);
+    assert.deepEqual(ranges(), [[.27, .5], [0, 4.4]]);
+    assert.equal(renderer.setView([.5, .75], null), true);
+    assert.deepEqual(ranges(), [[.5, .75], [0, 100]], 'touching a viewport boundary has zero area');
+    assert.equal(renderer.setView([.27, .5], null), true);
+    assert.equal(renderer.setData([0, 1.25, 5], [[2, 0, -40]], { preserveView: true }), true);
+    assert.deepEqual(ranges(), [[.27, .5], [0, 2.2]]);
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    assert.deepEqual(ranges(), [[.27, .5], [0, 100]]);
+    assert.deepEqual(renderer.sampleAt(0), [0, [2]]);
+    assert.equal(renderer.setSeriesVisible(0, true), true);
+    assert.deepEqual(ranges(), [[.27, .5], [0, 2.2]]);
+    assert.equal(renderer.setView([.27, .5], [-1, 3]), true);
+    assert.equal(renderer.setData([0, 1.25, 5], [[3, null, -4]], { preserveView: true }), true);
+    assert.deepEqual(ranges(), [[.27, .5], [-1, 3]]);
+    const visible = frame();
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    const hidden = frame();
+    assert.deepEqual(hidden.layout, visible.layout);
+    assert.notDeepEqual(hidden.pixels, visible.pixels);
+    assert.equal(renderer.setSeriesVisible(0, true), true);
+    assert.deepEqual(frame(), visible);
+    assert.equal(renderer.setSize(352, 224, 2), true);
+    assert.deepEqual(ranges(), [[.27, .5], [-1, 3]]);
+    assert.deepEqual(canvas.dimensions(), [704, 448, '352px', '224px']);
+    const accepted = frame();
+
+    for (const x of [[0, .75], [0, 0], [2 ** 53], [1e308], [1, 0]]) {
+      assert.equal(renderer.setData(x, [x.map(() => 1)], { preserveView: true }), false, String(x));
+      assert.deepEqual(frame(), accepted);
+    }
+    assert.equal(renderer.setView([2, 2], null), false);
+    assert.equal(renderer.setSize(20, 20), false);
+    assert.deepEqual(frame(), accepted);
+
+    const other = new Canvas();
+    const badWidths = [undefined, null, 0, -1, NaN, Infinity, '1', new Number(1), Number.MIN_VALUE];
+    for (const config of [
+      ...badWidths.map(barWidthX => ({ ...base, series: [{ ...base.series[0], barWidthX }] })),
+      { ...base, series: [{ ...base.series[0], pathStyle: new String('bars'), barWidthX: new Number(1) }] },
+      { ...base, series: [...base.series, ...base.series] },
+      { ...base, operations: [...base.operations, { kind: 'data', x: [0, .75], series: [[5, null]] }] },
+      { ...base, operations: [...base.operations, { kind: 'resize', width: 20, height: 20 }] },
+    ]) {
+      assert.throws(() => renderer.prepare(config, other));
+      assert.deepEqual(other.dimensions(), [300, 150, undefined, undefined]);
+      assert.deepEqual(frame(), accepted);
+    }
+    assert.equal(renderer.setData([0, 1], [[-2, -4]]), true);
+    assert.deepEqual(ranges(), [[-.5, 1.5], [-4.4, 0]]);
   });
 }

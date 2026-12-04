@@ -1,5 +1,5 @@
 import { fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
-import type { ChartConfig, Layout, Renderer, ViewRanges } from '../dist/browser/renderer.js';
+import type { BarChartConfig, ChartConfig, Layout, Renderer, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -26,6 +26,8 @@ type BooleanReturns = Assert<Equal<MethodReturns<BooleanMethod>, boolean>>;
 type ReadoutReturns = Assert<Equal<{ [K in keyof Readout]: ReturnType<Renderer[K]> }, Readout>>;
 type LayoutShape = Assert<Equal<keyof Layout, 'plot' | 'x_range' | 'y_range' | 'x_ticks' | 'y_ticks' | 'paths'>>;
 type ViewRangesSignature = Assert<Equal<Renderer['viewRanges'], () => ViewRanges | null>>;
+type ChartSeries = Assert<Equal<ChartConfig['series'], readonly SeriesOptions[]>>;
+type PrepareConfig = Assert<Equal<Parameters<Renderer['prepare']>[0], ChartConfig>>;
 
 const canvas = document.querySelector('#chart');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
@@ -53,6 +55,10 @@ const config = {
   ],
 } as const satisfies ChartConfig;
 renderer.prepare(config, canvas);
+const legacyConfig: ChartConfig = config;
+const legacySeries: readonly SeriesOptions[] = legacyConfig.series;
+const legacyPrepare: (config: ChartConfig, canvas: HTMLCanvasElement) => void = renderer.prepare;
+legacyPrepare({ ...legacyConfig, series: legacySeries }, canvas);
 renderer.prepare({
   ...config, xAxis: { ...axis, grid: { show: false } }, yAxis: { ...axis, grid: {} },
 }, canvas);
@@ -159,6 +165,18 @@ renderer.prepare({ ...config, series: [
   { color: '#005adc', width: 2, pathStyle: 'stepAfter', fill: '#11c6d277' },
   { color: '#005adc', width: 2, pathStyle: 'stepBefore', fill: '#11c6d277' },
 ] }, canvas);
+const bar = { color: '#005adc', width: 2, pathStyle: 'bars', barWidthX: 1.25 } as const;
+const barConfig: BarChartConfig = { ...config, series: [bar] as const };
+renderer.prepare(barConfig, canvas);
+renderer.prepare({ ...config, series: [bar] }, canvas);
+// @ts-expect-error Fixed-width bars require barWidthX.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, pathStyle: 'bars' }] }, canvas);
+// @ts-expect-error Bar width must be numeric.
+renderer.prepare({ ...config, series: [{ ...bar, barWidthX: '1.25' }] }, canvas);
+// @ts-expect-error Bars require exactly one series.
+renderer.prepare({ ...config, series: [bar, bar] }, canvas);
+// @ts-expect-error A bar series cannot be mixed with a line series.
+renderer.prepare({ ...config, series: [bar, { color: 'black', width: 1 }] }, canvas);
 // @ts-expect-error A present fill must be a string.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, fill: undefined }] }, canvas);
 // @ts-expect-error Null is not a fill color.

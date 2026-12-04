@@ -194,6 +194,16 @@ if (plot) {
 }
 ```
 
+### 表示範囲の取得
+
+JS と WasmGC の `renderer.viewRanges()` は、現在のレイアウトで確定した X・Y の範囲を `{ x_range: { min, max }, y_range: { min, max } }` で返します。
+明示指定や自動計算の結果は受理された操作の直後から取得でき、次の `draw()` を待つ必要はありません。
+値はデータの単位です。バッキングストア上の描画領域には `plotBox()`、プロット内の X 方向の CSS px への変換には `xValToPos()` を使います。
+`range(options)` は引数から範囲を計算する別のヘルパーです。
+`create()` 前、再度 `prepare()` に成功してから次の `create()` までの間、および `destroy()` 後は `null` を返します。
+毎回新しいオブジェクトを返し、戻り値を書き換えてもチャートには影響しません。
+取得するのは 4 値だけで、Canvas への描画は行いません。
+
 ### ブラウザレンダラーの破棄
 
 JS と WasmGC の `renderer.destroy()` は、レンダラーが保持する Canvas、描画コンテキスト、描画バッファ、設定、チャート、フォント、描画バックエンドへの参照を解放します。
@@ -203,13 +213,14 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 
 破棄後の `prepare()`、`create()`、`apply()`、`draw()` は何もせず `undefined` を返します。
 `setSize()`、`setData()`、`setView()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
-`layout()`、`plotBox()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
+`layout()`、`plotBox()`、`viewRanges()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
 再描画するには `loadRenderer()` で新しいインスタンスを作成してください。同じ Canvas を渡せます。
 
 ## MoonBit API
 
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
+`Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 
 `Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points` を指定できます。
 

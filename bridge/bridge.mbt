@@ -228,6 +228,14 @@ pub fn Renderer::plot_box_snapshot(self : Renderer) -> Bytes {
 }
 
 ///|
+#export_name("view_ranges_snapshot")
+pub fn Renderer::view_ranges_snapshot(self : Renderer) -> Bytes {
+  @utf8.encode(
+    @json.ToJson::to_json(self.current.unwrap().view_ranges()).stringify(),
+  )
+}
+
+///|
 #export_name("x_val_to_pos")
 pub fn Renderer::x_val_to_pos(self : Renderer, value : Double) -> Double {
   self.current.unwrap().val_to_pos(value, @uplot.X)

@@ -1,5 +1,5 @@
 import { fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
-import type { ChartConfig, Layout, Renderer } from '../dist/browser/renderer.js';
+import type { ChartConfig, Layout, Renderer, ViewRanges } from '../dist/browser/renderer.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -14,6 +14,7 @@ type BooleanMethod = 'setData' | 'setSize' | 'setSeriesVisible' | 'setView' | 's
 type Readout = {
   layout: Layout | null;
   plotBox: { left: number; top: number; width: number; height: number } | null;
+  viewRanges: { x_range: { min: number; max: number }; y_range: { min: number; max: number } } | null;
   xValToPos: number | null;
   nearestXSample: [number, number] | null;
   sampleAt: [number, (number | null | undefined)[]] | null;
@@ -24,6 +25,7 @@ type VoidReturns = Assert<Equal<MethodReturns<VoidMethod>, void>>;
 type BooleanReturns = Assert<Equal<MethodReturns<BooleanMethod>, boolean>>;
 type ReadoutReturns = Assert<Equal<{ [K in keyof Readout]: ReturnType<Renderer[K]> }, Readout>>;
 type LayoutShape = Assert<Equal<keyof Layout, 'plot' | 'x_range' | 'y_range' | 'x_ticks' | 'y_ticks' | 'paths'>>;
+type ViewRangesSignature = Assert<Equal<Renderer['viewRanges'], () => ViewRanges | null>>;
 
 const canvas = document.querySelector('#chart');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
@@ -81,6 +83,13 @@ if (layout) {
   layout.paths.push([[{ x: 0, y: 1 }]]);
 }
 const nearest = renderer.nearestXSample(20);
+const ranges = renderer.viewRanges();
+if (ranges) {
+  ranges.x_range.min = 0;
+  ranges.y_range.max = 4;
+  // @ts-expect-error View ranges carry only axis bounds.
+  ranges.plot;
+}
 if (nearest) nearest[0] = 0;
 const sample = renderer.sampleAt(0);
 if (sample) sample[1].push(null, undefined, 3);
@@ -109,6 +118,8 @@ renderer.setData(x, [[1, 2, 3]], () => true);
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, showIsolatedPoints: undefined }] }, canvas);
 // @ts-expect-error Readouts can be null.
 renderer.plotBox().width;
+// @ts-expect-error Readouts can be null.
+renderer.viewRanges().x_range;
 // @ts-expect-error The renderer borrows a native HTML canvas.
 renderer.prepare(config, new OffscreenCanvas(480, 240));
 renderer.destroy();

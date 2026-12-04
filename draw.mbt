@@ -346,8 +346,7 @@ fn TextOutline::fit_offset(self : TextOutline, ctx : @canvas.Context) -> Double 
 }
 
 ///|
-// The same rounded bounds size the raster mask, so no painted column can
-// escape this interval. Only the visible part of each mask can collide.
+// The rounded mask bounds are used when choosing the edge label placement.
 fn TextOutline::columns(
   self : TextOutline,
   ctx : @canvas.Context,
@@ -392,11 +391,20 @@ fn TextOutline::fit_away_from(
 }
 
 ///|
-fn TextOutline::paint(
+priv struct TextMask {
+  canvas : @canvas.Canvas
+  left : Double
+  top : Double
+  columns : (Double, Double)?
+}
+
+///|
+fn TextOutline::make_mask(
   self : TextOutline,
   ctx : @canvas.Context,
   dx : Double,
-) -> Unit {
+  track_columns~ : Bool = false,
+) -> TextMask? {
   let { path, matrix, left, top, right, bottom, } = self
   // Clip in the original coordinates and shift the finished mask. Integer
   // placement preserves the phase of the outline in the supersampled mask.
@@ -404,7 +412,7 @@ fn TextOutline::paint(
   let top = max_num(0, top.floor())
   let right = min_num(ctx.canvas.width.to_double() - dx, right.ceil())
   let bottom = min_num(ctx.canvas.height.to_double(), bottom.ceil())
-  guard left < right && top < bottom else { return }
+  guard left < right && top < bottom else { return None }
   let width = (right - left).to_int()
   let height = (bottom - top).to_int()
   // Canvas 0.9.2 can drop short edges before its AA pass. Render a small
@@ -427,6 +435,8 @@ fn TextOutline::paint(
   )
   pen.fill_path(path)
   let mask = @canvas.Canvas::new(width, height)
+  let mut first_column = width
+  let mut end_column = 0
   for row in 0..<height {
     for col in 0..<width {
       let mut coverage = 0
@@ -438,11 +448,46 @@ fn TextOutline::paint(
           coverage += high.pixels[index].to_int()
         }
       }
-      mask.pixels[(row * width + col) * 4 + 3] = ((coverage + 8) /
-      (samples * samples)).to_byte()
+      let alpha = ((coverage + 8) / (samples * samples)).to_byte()
+      mask.pixels[(row * width + col) * 4 + 3] = alpha
+      if track_columns && alpha != b'\x00' {
+        if col < first_column {
+          first_column = col
+        }
+        if col >= end_column {
+          end_column = col + 1
+        }
+      }
     }
   }
-  ctx.draw_image(mask.to_image_data(), left + dx, top, smoothing=false)
+  let left = left + dx
+  let columns = if first_column < end_column {
+    Some((left + first_column.to_double(), left + end_column.to_double()))
+  } else {
+    None
+  }
+  Some({ canvas: mask, left, top, columns, })
+}
+
+///|
+fn TextMask::paint(self : TextMask, ctx : @canvas.Context) -> Unit {
+  ctx.draw_image(
+    self.canvas.to_image_data(),
+    self.left,
+    self.top,
+    smoothing=false,
+  )
+}
+
+///|
+fn TextOutline::paint(
+  self : TextOutline,
+  ctx : @canvas.Context,
+  dx : Double,
+) -> Unit {
+  if self.make_mask(ctx, dx) is Some(mask) {
+    mask.paint(ctx)
+  }
 }
 
 ///|
@@ -467,10 +512,26 @@ fn Chart::draw_x_labels(
       false,
     )
   }
+  let mut last_right = -1.0 // The first occupied column may start at 0.
+  fn paint_label(label : TextOutline, dx : Double) -> Unit {
+    if !self.hide_overlapping_x_labels {
+      label.paint(ctx, dx)
+      return
+    }
+    guard label.make_mask(ctx, dx, track_columns=true) is Some(mask) else {
+      return
+    }
+    guard mask.columns is Some((left, right)) && left >= last_right + 1 else {
+      return
+    }
+    // Tick order wins even if a later label extends farther left.
+    last_right = right
+    mask.paint(ctx)
+  }
   let first = outline(ticks[0])
   let last_index = ticks.length() - 1
   guard last_index > 0 else {
-    first.paint(ctx, first.fit_offset(ctx))
+    paint_label(first, first.fit_offset(ctx))
     return
   }
   let last = outline(ticks[last_index])
@@ -507,11 +568,11 @@ fn Chart::draw_x_labels(
       last_dx = 0
     }
   }
-  first.paint(ctx, first_dx)
+  paint_label(first, first_dx)
   for index in 1..<last_index {
-    outline(ticks[index]).paint(ctx, 0)
+    paint_label(outline(ticks[index]), 0)
   }
-  last.paint(ctx, last_dx)
+  paint_label(last, last_dx)
 }
 
 ///|

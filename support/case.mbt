@@ -8,6 +8,7 @@ pub struct Case {
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
   priv auto_y_from_crossing_segments : Bool
+  priv hide_overlapping_x_labels : Bool
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
   show_isolated_points : Array[Bool]
@@ -157,6 +158,7 @@ pub fn Case::parse(text : String) -> Case raise {
     auto_y_from_crossing_segments: optional_bool(
       config, "autoYFromCrossingSegments",
     ),
+    hide_overlapping_x_labels: optional_bool(config, "hideOverlappingXLabels"),
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles: styles.map(style => {
       match optional_field(style, "pathStyle") {
@@ -188,6 +190,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     path_styles=self.path_styles,
     show_isolated_points=self.show_isolated_points,
     auto_y_from_crossing_segments=self.auto_y_from_crossing_segments,
+    hide_overlapping_x_labels=self.hide_overlapping_x_labels,
   )
 }
 

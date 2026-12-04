@@ -28,7 +28,7 @@ test "common chart configuration requires boolean showIsolatedPoints" {
 }
 
 ///|
-test "common chart configuration requires boolean autoYFromCrossingSegments" {
+test "common chart configuration requires boolean top-level drawing options" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
   fn config(option : String) -> String {
@@ -36,25 +36,28 @@ test "common chart configuration requires boolean autoYFromCrossingSegments" {
       $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[],"operations":[]\{option}}
     json
   }
-  for
-    (option, expected) in [
-      ("", false),
-      (",\"autoYFromCrossingSegments\":false", false),
-      (",\"autoYFromCrossingSegments\":true", true),
-    ] {
-    assert_eq(
-      Case::parse(config(option)).auto_y_from_crossing_segments,
-      expected,
-    )
-  }
-  for value in ["null", "0", "1", "\"true\"", "[]", "{}"] {
-    let result = try {
-      ignore(Case::parse(config(",\"autoYFromCrossingSegments\":\{value}")))
-      false
-    } catch {
-      InvalidFixture("invalid autoYFromCrossingSegments") => true
-      _ => false
+  let omitted = Case::parse(config(""))
+  assert_false(omitted.auto_y_from_crossing_segments)
+  assert_false(omitted.hide_overlapping_x_labels)
+  for name in ["autoYFromCrossingSegments", "hideOverlappingXLabels"] {
+    for value in [false, true] {
+      let prepared = Case::parse(config(",\"\{name}\":\{value}"))
+      let actual = if name == "autoYFromCrossingSegments" {
+        prepared.auto_y_from_crossing_segments
+      } else {
+        prepared.hide_overlapping_x_labels
+      }
+      assert_eq(actual, value, msg=name)
     }
-    assert_true(result, msg=value)
+    for value in ["null", "0", "1", "\"true\"", "[]", "{}"] {
+      let result = try {
+        ignore(Case::parse(config(",\"\{name}\":\{value}")))
+        false
+      } catch {
+        InvalidFixture(message) => message == "invalid " + name
+        _ => false
+      }
+      assert_true(result, msg="\{name}: \{value}")
+    }
   }
 }

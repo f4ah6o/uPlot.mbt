@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { createServer } from 'node:http';
 import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
+import { checkXLabelOverlap } from './x-label-overlap-browser.mjs';
 import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
 
 const bundle = 'dist/browser';
@@ -1107,6 +1108,11 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         checkEmbedLiveDpr, { fixture });
       console.log(`PASS detached browser bundle at ${prefix}: live DPR, exact fresh RGBA/layout and observer reuse`);
       for (const dpr of [1, 2, 1.25]) {
+        if (index === 0) {
+          await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
+            page => checkXLabelOverlap(page, dpr), { fixture, dpr });
+          console.log(`PASS detached browser bundle: JS/WasmGC X label overlap, exact RGBA at DPR ${dpr}`);
+        }
         await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });
         await checkPage(browser, origin, prefix, 'host/embed.html', runtime,

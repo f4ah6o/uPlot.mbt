@@ -43,6 +43,7 @@ const config = {
   yAxis: axis,
   yAutoRange: 'tickAware',
   autoYFromCrossingSegments: true,
+  hideOverlappingXLabels: true,
   series: [{ color: '#005adc', width: 2, spanGaps: false, pathStyle: 'stepAfter', showIsolatedPoints: true }],
   operations: [
     { kind: 'data', x, series: [[1, { kind: 'undefined' }, null]] },
@@ -107,6 +108,10 @@ renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[{ kind: 
 renderer.prepare({ ...config, autoYFromCrossingSegments: 'true' }, canvas);
 // @ts-expect-error Present undefined is rejected by prepare.
 renderer.prepare({ ...config, autoYFromCrossingSegments: undefined }, canvas);
+// @ts-expect-error X label overlap suppression accepts only booleans when present.
+renderer.prepare({ ...config, hideOverlappingXLabels: 'true' }, canvas);
+// @ts-expect-error Present undefined is rejected by prepare.
+renderer.prepare({ ...config, hideOverlappingXLabels: undefined }, canvas);
 // @ts-expect-error Prepared data uses a JSON gap marker.
 renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[undefined]] }] }, canvas);
 // @ts-expect-error Live data uses JavaScript undefined.

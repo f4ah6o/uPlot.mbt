@@ -54,6 +54,24 @@ export type NumericTypedArray =
   | Int32Array | Uint32Array | Float32Array | Float64Array
   | (typeof globalThis extends { Float16Array: { prototype: infer View } } ? View : never);
 
+export interface UnalignedSeries {
+  readonly x: readonly number[] | NumericTypedArray;
+  readonly y: readonly RuntimeSample[] | NumericTypedArray;
+}
+
+export interface AlignedSeries {
+  x: number[];
+  series: RuntimeSample[][];
+}
+
+/**
+ * Align up to 64 independently sampled series at their sorted timestamps.
+ * X values must be finite and strictly increasing. Absent timestamps become
+ * undefined; null and zero remain unchanged. The owned result includes at
+ * most 1,000,000 cells (including X). Invalid input or excess size throws.
+ */
+export function alignSeries(inputs: readonly UnalignedSeries[]): AlignedSeries;
+
 export type ChartOperation =
   | { kind: 'data'; x: readonly number[]; series: readonly (readonly ScriptSample[])[] }
   | { kind: 'view'; x: ViewDomain; y: ViewDomain }

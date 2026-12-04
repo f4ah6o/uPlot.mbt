@@ -39,6 +39,7 @@ export interface ChartConfig {
   series: readonly SeriesOptions[];
   yAutoRange?: 'padded' | 'tickAware' | undefined;
   autoYFromCrossingSegments?: boolean;
+  hideOverlappingXLabels?: boolean;
   operations: readonly ChartOperation[];
 }
 

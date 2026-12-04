@@ -42,9 +42,11 @@ fn check_x_label_placements(
   labels : Array[(String, Double, Double)],
   font_path~ : String = "vendor/cousine/Cousine-Regular.ttf",
   font_size~ : Double = 12,
+  hide_overlapping~ : Bool = false,
+  omitted~ : Array[Int32] = [],
 ) -> Unit raise {
   let x_axis = Axis::new("Horizontal", 36, 50)
-  let chart = Chart::new(
+  let chart = Chart::new_with_options(
     pixel_width.to_double() / 1.25,
     160,
     1.25,
@@ -52,6 +54,7 @@ fn check_x_label_placements(
     Axis::new("Vertical", 32, 30),
     [{ color: @canvas.Color::rgb(0, 90, 220), width: 2, }],
     @test_fs.read_file_to_bytes(font_path),
+    hide_overlapping_x_labels=hide_overlapping,
   )
   chart.set_data([0, 5, 10], [[Value(1), Value(3), Value(2)]])
   let layout = chart.layout()
@@ -75,7 +78,8 @@ fn check_x_label_placements(
     pixel(TICK_SIZE * 1.25) +
     pixel(TICK_GAP * 1.25)
   let pen = expected.context()
-  for entry in labels {
+  for index, entry in labels {
+    guard !omitted.contains(index) else { continue }
     let (label, _, expected_x) = entry
     text(
       pen,
@@ -155,4 +159,56 @@ test "sole labels and inkless neighbors allow independent fit" {
   check_x_label_placements(200, [(label, 5.5, 57.5), (" ", 60.5, 60.5)])
   check_x_label_placements(200, [("", 140.5, 140.5), (label, 189.5, 141.5)])
   check_x_label_placements(200, [])
+}
+
+///|
+test "X label suppression requires one empty backing column" {
+  // At DPR 1.25 and 32 CSS px, 9 occupies four backing columns.
+  // [38, 42) wins, [42, 46) touches, and [43, 47) leaves a column.
+  check_x_label_placements(
+    134,
+    [("9", 40, 40), ("9", 44, 44), ("9", 45, 45)],
+    font_path="fixtures/x-edge-labels.ttf",
+    font_size=32,
+    hide_overlapping=true,
+    omitted=[1],
+  )
+}
+
+///|
+test "only forward visible X labels can reserve columns" {
+  check_x_label_placements(
+    300,
+    [
+      (" ", -100, -100),
+      ("1", -50, -50),
+      ("1", 0, 0),
+      ("          ", 119, 119),
+      ("1", 120, 120),
+      ("1                   ", 121, 121),
+      ("1", 200, 200),
+    ],
+    hide_overlapping=true,
+    omitted=[5],
+  )
+}
+
+///|
+test "suppression leaves original edge fitting in place" {
+  let label = "1,700,000,100"
+  // The interior outline vetoes the left fit before it is suppressed.
+  check_x_label_placements(
+    400,
+    [(label, 5.5, 5.5), (label, 100.5, 100.5), (label, 389.5, 341.5)],
+    hide_overlapping=true,
+    omitted=[1],
+  )
+  check_x_label_placements(
+    200,
+    [(label, 5.5, 5.5), (label, 65.5, 65.5)],
+    hide_overlapping=true,
+    omitted=[1],
+  )
+  check_x_label_placements(200, [(label, 5.5, 57.5)], hide_overlapping=true)
+  check_x_label_placements(200, [], hide_overlapping=true)
 }

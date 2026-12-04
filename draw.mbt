@@ -507,11 +507,23 @@ fn Chart::draw_x_labels(
       last_dx = 0
     }
   }
-  first.paint(ctx, first_dx)
-  for index in 1..<last_index {
-    outline(ticks[index]).paint(ctx, 0)
+  let mut last_right = -1.0 // The first visible envelope may start at 0.
+  fn paint_label(label : TextOutline, dx : Double) -> Unit {
+    if self.hide_overlapping_x_labels {
+      guard label.columns(ctx, dx) is Some((left, right)) &&
+        left >= last_right + 1 else {
+        return
+      }
+      // Tick order wins even if a later outline extends farther left.
+      last_right = right
+    }
+    label.paint(ctx, dx)
   }
-  last.paint(ctx, last_dx)
+  paint_label(first, first_dx)
+  for index in 1..<last_index {
+    paint_label(outline(ticks[index]), 0)
+  }
+  paint_label(last, last_dx)
 }
 
 ///|

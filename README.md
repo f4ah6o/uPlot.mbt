@@ -115,6 +115,17 @@ Verify では、両側を `null` で囲んだ点の選択と中心位置を固�
 固定 upstream は `closestIdx` で範囲計算の対象行を選ぶため、選ばれる値が一致するケースで比較できます。
 たとえば同じ直線を X の `[10, 20]` にズームすると、固定 upstream の `padded` 比較設定は左側の点だけを使い、Y は `[0, 2000]` になります。
 
+### 重なる X 軸ラベルの非表示
+
+ブラウザ（JS・WasmGC）の `ChartConfig` と native の JSON 設定では、トップレベルに `"hideOverlappingXLabels": true` を指定できます。
+設定値は真偽値で、省略時は `false` です。
+
+既存の端ラベルの配置を決めた後、X 軸の目盛を左から右へ順にたどります。
+キャンバス内に見える最初のラベルを描画し、以後は直前に描画したラベルの右端から 1 バッキングピクセル以上の空きがあるラベルを描画します。
+判定にはキャンバスの内側にある字形の整数画素範囲を使います。空白や画面外のラベルは間隔に影響しません。
+この順序では右端のラベルも省略される場合があります。
+目盛とグリッド線、Y 軸ラベル、数値の書式は従来どおりです。`layout().x_ticks` は文字を省略した目盛も返します。
+
 ### ブラウザのデータ差し替え
 
 JS と WasmGC の両方で、`create()` 後に `renderer.setData(x, series)` を呼べます。
@@ -241,7 +252,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
@@ -249,6 +260,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `auto_y_from_crossing_segments=true` は、[X 表示区間をまたぐ線分からの Y 自動範囲](#x-表示区間をまたぐ線分からの-y-自動範囲)を有効にします。既定値は `false` です。
+- `hide_overlapping_x_labels=true` は、[重なる X 軸ラベルの非表示](#重なる-x-軸ラベルの非表示)を有効にします。既定値は `false` です。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
 Y の自動範囲には、X の表示区間内にある表示中の系列の数値を使います。

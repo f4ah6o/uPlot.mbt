@@ -301,6 +301,10 @@ function wrapRenderer(target, api, renderer) {
           typeof accepted.autoYFromCrossingSegments !== 'boolean') {
         throw new TypeError('autoYFromCrossingSegments must be a boolean.');
       }
+      if (accepted != null && hasOwn(accepted, 'hideOverlappingXLabels') &&
+          typeof accepted.hideOverlappingXLabels !== 'boolean') {
+        throw new TypeError('hideOverlappingXLabels must be a boolean.');
+      }
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
           if (style != null && hasOwn(style, 'showIsolatedPoints') &&

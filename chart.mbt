@@ -113,6 +113,7 @@ pub struct Chart {
   priv mut series_visible : Array[Bool]
   priv y_auto_range : YAutoRange
   priv auto_y_from_crossing_segments : Bool
+  priv hide_overlapping_x_labels : Bool
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv show_isolated_points : Array[Bool]
@@ -234,7 +235,7 @@ pub fn Chart::new(
 }
 
 ///|
-/// Configure the automatic Y range and per-series drawing options.
+/// Configure the automatic Y range, X labels and per-series drawing options.
 /// Empty arrays default to false for both flags and Linear for path_styles.
 pub fn Chart::new_with_options(
   width : Double,
@@ -249,6 +250,7 @@ pub fn Chart::new_with_options(
   path_styles~ : Array[PathStyle] = [],
   show_isolated_points~ : Array[Bool] = [],
   auto_y_from_crossing_segments~ : Bool = false,
+  hide_overlapping_x_labels~ : Bool = false,
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -292,6 +294,7 @@ pub fn Chart::new_with_options(
     series_visible,
     y_auto_range,
     auto_y_from_crossing_segments,
+    hide_overlapping_x_labels,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     show_isolated_points: show_isolated_points.copy(),

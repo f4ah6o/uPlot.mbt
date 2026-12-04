@@ -1681,19 +1681,21 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.destroy();
   });
 
-  test(`${target}: prepare requires a boolean autoYFromCrossingSegments when present`, async t => {
-    const { renderer, canvas, config } = await setup(t, target);
-    const candidate = new Canvas();
-    const before = renderer.layout();
-    const pixels = canvas.pixels;
-    for (const value of [null, undefined, 0, 1, 'true', [], {}, new Boolean(true)]) {
-      assert.throws(() => renderer.prepare({ ...config, autoYFromCrossingSegments: value }, candidate), TypeError);
-      assert.equal(candidate.allocations, 0);
-      assert.deepEqual(renderer.layout(), before);
-      assert.equal(canvas.pixels, pixels);
-    }
-    renderer.destroy();
-  });
+  for (const name of ['autoYFromCrossingSegments', 'hideOverlappingXLabels']) {
+    test(`${target}: prepare requires a boolean ${name} when present`, async t => {
+      const { renderer, canvas, config } = await setup(t, target);
+      const candidate = new Canvas();
+      const before = renderer.layout();
+      const pixels = canvas.pixels;
+      for (const value of [null, undefined, 0, 1, 'true', [], {}, new Boolean(true)]) {
+        assert.throws(() => renderer.prepare({ ...config, [name]: value }, candidate), TypeError);
+        assert.equal(candidate.allocations, 0);
+        assert.deepEqual(renderer.layout(), before);
+        assert.equal(canvas.pixels, pixels);
+      }
+      renderer.destroy();
+    });
+  }
 
   test(`${target}: renderer owns the prepared configuration`, async t => {
     const { renderer, canvas, config } = await setup(t, target);

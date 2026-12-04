@@ -8,12 +8,29 @@ const controlHashes = new Map([
   [2, '49e2d4ae1d55fd1efeae04d491dd6bac4541078c576ef98cfdaf763bb5704373'],
 ]);
 
+// Opaque e64d5f5 bridge frames. For the three missing spans, mask only
+// their exact columns on the first plot row before hashing the whole frame.
+const mixedCases = [
+  { name: 'duplicate-x', width: 1, x: [0, .25, .5, .75, .75], y: [100, 100, null, 100, 99.75],
+    recover: [52, 116], hash: '61d7cd5d8bcca5b5f2c04456ac130b285341e306dabc5e9434c702615d5524c5' },
+  { name: 'narrow', width: .5, y: [100, 100, null, 75, 50], ordinary: [276, 63],
+    recover: [52, 116], hash: 'd187f8c06018a90dc981a9186e12eab613ffc9d978838c82ab4657adf2e9a191' },
+  { name: 'previous', width: .5, y: [75, 50, null, 100, 100], ordinary: [84, 63],
+    recover: [244, 308], hash: '81c91e7c35c3667b9cb74e4dc9c5ffc16b9cb13bf2600a8eff1aab249855ed64' },
+  { name: 'lower-flat', width: 1, y: [100, 100, null, 50, 50], ordinary: [280, 79],
+    hash: 'b545deba2c4abeb58ebdae6a58c7ef50c4494d06b108c2ab91f85465fe471639' },
+  { name: 'lower-diagonal', width: 1, y: [100, 100, null, 75, 50], ordinary: [276, 63],
+    hash: 'ebe634a0fd246ea4fd8059fc5f001afd128dcd82da9bd60b2969b13263c31804' },
+  { name: 'shallow', width: 1, y: [100, 100, null, 100, 99.75], ordinary: [280, 12],
+    hash: '7aa2d412f479d3c74c1942a9b694951299768a96960a5479a08ae6c005d88812' },
+];
+
 export async function checkTopBoundary(browser, url) {
   for (const [dpr, controlHash] of controlHashes) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
-      const hashes = await page.evaluate(async dpr => {
+      const hashes = await page.evaluate(async ({ dpr, mixedCases }) => {
         const { loadFont, loadRenderer } = await import('/demo/renderer.js');
         const { prepareUpstream } = await import('/scripts/oracle-browser.js');
         const check = (ok, detail) => { if (!ok) throw new Error(detail); };
@@ -49,6 +66,57 @@ export async function checkTopBoundary(browser, url) {
             }
           } finally {
             upstream.destroy();
+          }
+        }
+
+        async function sha256(bytes) {
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+          return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+        }
+
+        async function checkMixed(target, fixture) {
+          const { name, width, x = [0, .25, .5, .75, 1], y, ordinary, recover, hash } = fixture;
+          const label = `${target} DPR 1 ${name}`;
+          const renderer = await loadRenderer(target, font);
+          const canvas = document.createElement('canvas');
+          try {
+            renderer.prepare(makeConfig(width, x, y), canvas);
+            renderer.create();
+            renderer.apply(0);
+            renderer.apply(1);
+            renderer.draw();
+            const layout = renderer.layout();
+            check(samePlot(layout.plot), `${label}: clip differs`);
+            const [start, end] = recover ?? [52, 116];
+            const topIndex = name === 'previous' ? 1 : 0;
+            const path = [{ x: start, y: 12 }, { x: end, y: 12 }];
+            check(layout.paths[0].length === 2 &&
+              JSON.stringify(layout.paths[0][topIndex]) === JSON.stringify(path),
+              `${label}: top subpath differs`);
+
+            const pixels = frame(canvas);
+            const offset = (x, y) => (y * canvas.width + x) * 4;
+            check(!isRed(pixels, offset(160, 12)), `${label}: red in null gap`);
+            if (ordinary) check(isRed(pixels, offset(...ordinary)), `${label}: missing ordinary ink`);
+            for (let col = start; col < end; col++) {
+              check(isRed(pixels, offset(col, 12)), `${label}: missing top ink at x=${col}`);
+            }
+            if (recover) {
+              // With the ordinary subpath absent, the established all-top
+              // fallback must have the same color across the recovered span.
+              check(renderer.setData(x, [y.map((value, i) => {
+                return (topIndex === 0 ? i < 2 : i > 2) ? value : null;
+              })], { preserveView: true }), `${label}: top-only data rejected`);
+              renderer.draw();
+              const topOnly = frame(canvas);
+              for (let i = offset(start, 12); i < offset(end, 12); i++) {
+                check(pixels[i] === topOnly[i], `${label}: recovered color differs at byte ${i}`);
+              }
+              pixels.fill(0, offset(start, 12), offset(end, 12));
+            }
+            check(await sha256(pixels) === hash, `${label}: legacy pixels changed`);
+          } finally {
+            renderer.destroy();
           }
         }
 
@@ -107,13 +175,13 @@ export async function checkTopBoundary(browser, url) {
             await run(0.25, [0.25, 0.75], [100, 100], 12, [[116, 244]], true);
             await run(1, [-0.25, 0.25, 0.5, 0.75, 1.25], [100, 100, null, 100, 100],
               12, [[52, 116], [244, 308]], true);
+            for (const fixture of mixedCases) await checkMixed(target, fixture);
           }
           check(offset === controls.length, `${target}: wrong control frame size`);
-          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', controls));
-          hashes[target] = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+          hashes[target] = await sha256(controls);
         }
         return hashes;
-      }, dpr);
+      }, { dpr, mixedCases });
       for (const [target, hash] of Object.entries(hashes)) {
         assert.equal(hash, controlHash, `${target} DPR ${dpr}: control frames changed`);
       }

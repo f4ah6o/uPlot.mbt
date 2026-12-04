@@ -210,3 +210,130 @@ test "thin horizontal strokes retain only their inside coverage at the plot top"
     }
   }
 }
+
+///|
+test "mixed thin strokes recover only missing self-contained top spans" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let unique = [0.0, 0.25, 0.5, 0.75, 1.0]
+  for
+    (width, x, y, top_spans, recover) in [
+      (
+        1.0,
+        [0.0, 0.25, 0.5, 0.75, 0.75],
+        [Value(100), Value(100), Null, Value(100), Value(99.75)],
+        1,
+        true,
+      ),
+      (
+        0.5,
+        unique,
+        [Value(100), Value(100), Null, Value(75), Value(50)],
+        1,
+        true,
+      ),
+      (
+        0.5,
+        unique,
+        [Value(75), Value(50), Null, Value(100), Value(100)],
+        1,
+        true,
+      ),
+      (
+        1.0,
+        unique,
+        [Value(100), Value(100), Null, Value(50), Value(50)],
+        1,
+        false,
+      ),
+      (
+        1.0,
+        unique,
+        [Value(100), Value(100), Null, Value(75), Value(50)],
+        1,
+        false,
+      ),
+      (
+        1.0,
+        unique,
+        [Value(100), Value(100), Null, Value(100), Value(99.75)],
+        1,
+        false,
+      ),
+      (
+        0.5,
+        [
+          -0.25, 0.125, 0.125, 0.125, 0.2505, 0.2505, 0.2515, 0.375, 0.5, 0.75, 1.0,
+        ],
+        [
+          Value(100),
+          Value(100),
+          Null,
+          Value(100),
+          Value(100),
+          Null,
+          Value(100),
+          Value(100),
+          Null,
+          Value(75),
+          Value(50),
+        ],
+        3,
+        true,
+      ),
+      // The duplicate-X ordinary path shares the first span's end column.
+      (
+        1.0,
+        [0.0, 0.25, 0.25, 0.25, 0.25],
+        [Value(100), Value(100), Null, Value(100), Value(99.75)],
+        1,
+        false,
+      ),
+    ] {
+    let color = @canvas.Color::rgba(255, 0, 0, 0.6)
+    let chart = Chart::new(320, 200, 1, axis, axis, [{ color, width, }], font)
+    chart.set_data(x, [y])
+    chart.set_view(
+      Explicit({ min: 0, max: 1, }),
+      Explicit({ min: 0, max: 100, }),
+    )
+    let { plot, paths, .. } = chart.layout()
+    assert_eq(paths[0].length(), top_spans + 1)
+    let actual = chart.draw().pixels
+
+    // The all-top rendering supplies the expected color and fractional
+    // coverage, including adjacent spans and a subpixel gap in one column.
+    chart.set_data_preserving_view(x, [
+      y.map(sample => if sample == Value(100) { sample } else { Null }),
+    ])
+    let top_only = chart.draw().pixels
+    chart.set_data_preserving_view(x, [x.map(_ => Null)])
+    let control = chart.draw()
+    let blank = control.pixels.copy()
+    let ctx = control.context()
+    ctx.rect(plot.left, plot.top, plot.width, plot.height)
+    ctx.clip()
+    let path = @canvas.Path2D::new()
+    for points in paths[0] {
+      assert_eq(points.length(), 2)
+      line(path, points[0].x, points[0].y, points[1].x, points[1].y)
+    }
+    stroke(ctx, path, color, width)
+    let mut changed = false
+    for i in 0..<actual.length() {
+      if recover && top_only[i] != blank[i] {
+        assert_eq(control.pixels[i], blank[i])
+        assert_eq(actual[i], top_only[i])
+        changed = true
+      } else {
+        assert_eq(actual[i], control.pixels[i])
+      }
+    }
+    assert_eq(changed, recover)
+    if top_spans == 3 {
+      let gap = (12 * 320 + 116) * 4 + 1
+      assert_true(actual[gap] > actual[gap - 1 * 4])
+      assert_true(actual[gap] < blank[gap])
+    }
+  }
+}

@@ -16,6 +16,7 @@ pub struct Case {
   priv x_label_format : @uplot.XLabelFormat
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
+  priv bar_width_x : Double?
   priv fills : Array[@canvas.Color?]
   show_isolated_points : Array[Bool]
   operations : Array[Operation]
@@ -170,14 +171,30 @@ pub fn Case::parse(text : String) -> Case raise {
     Some(String("utcUnixSeconds")) => UtcUnixSeconds
     _ => raise InvalidFixture("invalid xLabelFormat")
   }
-  let path_styles : Array[@uplot.PathStyle] = styles.map(style => {
-    match optional_field(style, "pathStyle") {
-      None | Some(String("linear")) => Linear
-      Some(String("stepAfter")) => StepAfter
-      Some(String("stepBefore")) => StepBefore
-      _ => raise InvalidFixture("invalid pathStyle")
+  let bar_width_x = match styles {
+    [style] if optional_field(style, "pathStyle") is Some(String("bars")) => {
+      let width = number(field(style, "barWidthX"))
+      guard width.is_finite() && width / 2.0 > 0 else {
+        raise InvalidFixture("invalid barWidthX")
+      }
+      Some(width)
     }
-  })
+    _ => None
+  }
+  let path_styles : Array[@uplot.PathStyle] = if bar_width_x is Some(_) {
+    []
+  } else {
+    styles.map(style => {
+      match optional_field(style, "pathStyle") {
+        None | Some(String("linear")) => Linear
+        Some(String("stepAfter")) => StepAfter
+        Some(String("stepBefore")) => StepBefore
+        Some(String("bars")) =>
+          raise InvalidFixture("bars require exactly one series")
+        _ => raise InvalidFixture("invalid pathStyle")
+      }
+    })
+  }
   let mut fills : Array[@canvas.Color?] = []
   for index, style in styles {
     if optional_field(style, "fill") is Some(value) {
@@ -217,6 +234,7 @@ pub fn Case::parse(text : String) -> Case raise {
     x_label_format,
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles,
+    bar_width_x,
     fills,
     show_isolated_points: styles.map(style => {
       optional_bool(style, "showIsolatedPoints")
@@ -244,9 +262,22 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     x_label_format=self.x_label_format,
     fills=self.fills,
   )
+  if self.bar_width_x is Some(width) {
+    chart.enable_bars(width)
+  }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
   chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)
   chart
+}
+
+///|
+/// Check a scripted bar case before replacing a chart or writing output.
+pub fn Case::validate_bars(self : Case, font : Bytes) -> Unit raise {
+  guard self.bar_width_x is Some(_) else { return }
+  let chart = self.new_chart(font)
+  for index in 0..<self.operations.length() {
+    self.apply(chart, index)
+  }
 }
 
 ///|

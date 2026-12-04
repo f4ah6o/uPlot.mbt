@@ -55,6 +55,15 @@ pub fn prepared_dpr(parsed : @support.Case) -> Double {
 }
 
 ///|
+#export_name("validate_prepared_bars")
+pub fn Renderer::validate_prepared_bars(
+  self : Renderer,
+  parsed : @support.Case,
+) -> Unit {
+  try! parsed.validate_bars(self.font)
+}
+
+///|
 #export_name("commit_prepared")
 pub fn Renderer::commit_prepared(
   self : Renderer,

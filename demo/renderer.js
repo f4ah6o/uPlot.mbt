@@ -355,9 +355,21 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return;
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
+      const serializedConfig = JSON.parse(serialized);
+      // Require a primitive bar width in the cloned input as well as in JSON.
+      const serializedStyle = serializedConfig.series[0];
+      const bars = serializedStyle != null && hasOwn(serializedStyle, 'pathStyle') && serializedStyle.pathStyle === 'bars';
+      let barSeries;
+      if (bars) {
+        barSeries = accepted.series;
+        const sourceStyle = barSeries?.[0];
+        if (sourceStyle == null || !hasOwn(sourceStyle, 'barWidthX') || !Number.isFinite(sourceStyle.barWidthX)) {
+          throw new TypeError('barWidthX must be a finite positive number.');
+        }
+      }
       // The bridge applies the serialized operations. Keep the cloned resize
       // inputs only for their legacy CSS coercion at apply time.
-      const operations = JSON.parse(serialized).operations.map((op, index) => {
+      const operations = serializedConfig.operations.map((op, index) => {
         if (op.kind !== 'resize') return null;
         const source = accepted.operations?.[index];
         return {
@@ -372,11 +384,21 @@ function wrapRenderer(target, api, renderer) {
         dpr: api.prepared_dpr(parsed),
       };
       const { width, height, dpr } = size;
+      if (bars) {
+        for (const op of operations) {
+          if (op === null) continue;
+          backingSize(op.width, op.height, dpr);
+          if (!isCurrent(generation)) return;
+        }
+        // Detached chart work can reenter JS. Check ownership before allocating.
+        api.validate_prepared_bars(renderer, parsed);
+        if (!isCurrent(generation)) return;
+      }
       const allocation = stageCanvasSize(nextContext, width, height, dpr, generation, clonedWidth, clonedHeight);
       if (!allocation) return;
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
-      config = { series: accepted.series, operations };
+      config = { series: bars ? barSeries : accepted.series, operations };
       preparedSize = size;
       canvas = nextCanvas;
       context = nextContext;

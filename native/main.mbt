@@ -18,6 +18,7 @@ async fn main {
   }
   let prepared = @support.Case::parse(text)
   let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  prepared.validate_bars(font)
   let chart = prepared.new_chart(font)
   let layouts = []
   for index in 0..<prepared.operations.length() {

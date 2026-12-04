@@ -154,21 +154,35 @@ function transfer(api, bytes) {
   return input;
 }
 
-async function loadWasmBridge() {
+let wasmModulePromise;
+
+async function compileWasmBridge() {
   const response = await fetch(new URL('./assets/bridge.wasm', import.meta.url));
   if (!response.ok) throw new Error(`WasmGC bridge request failed (HTTP ${response.status}).`);
 
-  const { instance } = response.headers.get('Content-Type')?.toLowerCase() === 'application/wasm'
-    ? await WebAssembly.instantiateStreaming(response)
-    : await WebAssembly.instantiate(await response.arrayBuffer());
-  return instance.exports;
+  return response.headers.get('Content-Type')?.toLowerCase() === 'application/wasm'
+    ? WebAssembly.compileStreaming(response)
+    : WebAssembly.compile(await response.arrayBuffer());
+}
+
+function bootstrapRenderer(target, api, font) {
+  return wrapRenderer(target, api, api.new_renderer(transfer(api, font)));
 }
 
 export async function loadRenderer(target, font) {
   if (!['js', 'wasm-gc'].includes(target)) throw new Error('Unknown render target.');
-  const api = target === 'js' ? await import('./assets/bridge.js') : await loadWasmBridge();
+  if (target === 'js') return bootstrapRenderer(target, await import('./assets/bridge.js'), font);
 
-  return wrapRenderer(target, api, api.new_renderer(transfer(api, font)));
+  // Publish the shared attempt before a custom fetch can start another load.
+  const pending = wasmModulePromise ??= Promise.resolve().then(compileWasmBridge);
+  try {
+    const instance = await WebAssembly.instantiate(await pending);
+    return bootstrapRenderer(target, instance.exports, font);
+  } catch (error) {
+    // Another load may already have replaced the module after a peer failed.
+    if (wasmModulePromise === pending) wasmModulePromise = undefined;
+    throw error;
+  }
 }
 
 function wrapRenderer(target, api, renderer) {

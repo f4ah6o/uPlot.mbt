@@ -731,6 +731,19 @@ fn Chart::draw_x_labels(
 }
 
 ///|
+fn Chart::append_sample_circle(
+  self : Chart,
+  path : @canvas.Path2D,
+  center_x : Double,
+  center_y : Double,
+) -> Unit {
+  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
+  let radius = max_num(1.5, 3.0 * self.dpr)
+  // mizchi/canvas starts a fresh subpath for each arc.
+  path.arc(center_x, center_y, radius, 0, 2.0 * @math.PI)
+}
+
+///|
 fn Chart::paint_sample_dot(
   self : Chart,
   ctx : @canvas.Context,
@@ -738,12 +751,39 @@ fn Chart::paint_sample_dot(
   center_x : Double,
   center_y : Double,
 ) -> Unit {
-  // Subpixel arcs can lose all coverage in the backing-store rasterizer.
-  let radius = max_num(1.5, 3.0 * self.dpr)
   let point = @canvas.Path2D::new()
-  point.arc(center_x, center_y, radius, 0, 2.0 * @math.PI)
+  self.append_sample_circle(point, center_x, center_y)
   ctx.set_fill_style(self.series[series_index].color)
   ctx.fill_path(point)
+}
+
+///|
+fn Chart::draw_series_points(
+  self : Chart,
+  ctx : @canvas.Context,
+  series_index : Int32,
+) -> Unit {
+  let { plot, x_range, y_range, .. } = self.current
+  let end = self.x.length()
+  let first = x_bound(self.x, 0, end, x_range.min)
+  let until = x_bound(self.x, first, end, x_range.max, upper=true)
+  let points = @canvas.Path2D::new()
+  let samples = self.values[series_index]
+  // Accepted X and Value samples are finite. Search the closed X range,
+  // including all rows at either edge, then check Y on the original rows.
+  for index in first..<until {
+    if samples[index] is Value(y) && y >= y_range.min && y <= y_range.max {
+      self.append_sample_circle(
+        points,
+        x_position(plot, x_range, self.x[index]),
+        y_position(plot, y_range, y),
+      )
+      points.close()
+    }
+  }
+  // A single nonzero-winding fill composites the geometric union.
+  ctx.set_fill_style(self.series[series_index].color)
+  ctx.fill_path(points)
 }
 
 ///|
@@ -920,10 +960,13 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
         layout.plot,
         dpr,
       )
-      if self.x.length() >= 2 &&
-        !self.show_isolated_points.is_empty() &&
+      guard self.x.length() >= 2 && self.series_visible[series_index] else {
+        continue
+      }
+      if self.show_points[series_index] {
+        self.draw_series_points(ctx, series_index)
+      } else if !self.show_isolated_points.is_empty() &&
         self.show_isolated_points[series_index] &&
-        self.series_visible[series_index] &&
         (self.span_gaps.is_empty() || !self.span_gaps[series_index]) {
         self.draw_isolated_points(ctx, series_index)
       }

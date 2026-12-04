@@ -199,6 +199,20 @@ function validateAxisVisibility(config, name, part) {
   }
 }
 
+function validateLinePoints(style) {
+  if (style == null || !hasOwn(style, 'points')) return;
+  const { points } = style;
+  if (points == null || typeof points !== 'object' || getPrototypeOf(points) !== objectPrototype) {
+    throw new TypeError('points must be an object.');
+  }
+  if (hasOwn(points, 'show') && typeof points.show !== 'boolean') {
+    throw new TypeError('points.show must be a boolean.');
+  }
+  if (Object.keys(points).some(key => key !== 'show')) {
+    throw new TypeError('points accepts only show.');
+  }
+}
+
 function wrapRenderer(target, api, renderer) {
   const decoder = new TextDecoder();
   function snapshot(data) {
@@ -356,16 +370,20 @@ function wrapRenderer(target, api, renderer) {
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
       const serializedConfig = JSON.parse(serialized);
-      // Require a primitive bar width in the cloned input as well as in JSON.
+      if (!isCurrent(generation)) return;
       const serializedStyle = serializedConfig.series[0];
       const bars = serializedStyle != null && hasOwn(serializedStyle, 'pathStyle') && serializedStyle.pathStyle === 'bars';
       let barSeries;
       if (bars) {
+        // Require a primitive bar width in the cloned input as well as in JSON.
         barSeries = accepted.series;
         const sourceStyle = barSeries?.[0];
         if (sourceStyle == null || !hasOwn(sourceStyle, 'barWidthX') || !Number.isFinite(sourceStyle.barWidthX)) {
           throw new TypeError('barWidthX must be a finite positive number.');
         }
+      } else if (Array.isArray(accepted.series)) {
+        // Check the cloned points fields that JSON can drop or unbox.
+        for (const style of accepted.series) validateLinePoints(style);
       }
       // The bridge applies the serialized operations. Keep the cloned resize
       // inputs only for their legacy CSS coercion at apply time.

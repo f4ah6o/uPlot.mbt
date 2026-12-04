@@ -18,11 +18,13 @@ export interface SeriesOptions {
   spanGaps?: boolean | undefined;
   pathStyle?: 'linear' | 'stepAfter' | 'stepBefore' | undefined;
   showIsolatedPoints?: boolean;
+  /** Draw a round mark at each visible sample. Defaults to false. */
+  points?: { show?: boolean };
   /** Solid fill from the series path to Y=0. `stepAfter` holds the left value and `stepBefore` holds the right. */
   fill?: string;
 }
 
-export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle'> {
+export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle' | 'points'> {
   pathStyle: 'bars';
   /** Required fixed width in data X units. Must be finite and positive. */
   barWidthX: number;

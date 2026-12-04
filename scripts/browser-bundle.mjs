@@ -892,7 +892,7 @@ async function checkResponsive(page) {
   assert.equal((await counts()).draws, disconnected.draws + 6);
 }
 
-async function checkEmbedIsolatedPoints(page) {
+async function checkEmbedPointOptions(page) {
   await page.waitForFunction(() => window.charts);
   await page.evaluate(async () => {
     const { loadFont, loadRenderer } = await import(new URL('../renderer.js', location.href).href);
@@ -901,12 +901,17 @@ async function checkEmbedIsolatedPoints(page) {
     for (const target of ['js', 'wasm-gc']) {
       const renderer = await loadRenderer(target, font);
       const canvas = document.createElement('canvas');
-      for (const showIsolatedPoints of [false, true]) {
+      for (const [style, samples, enabled] of [
+        [{ showIsolatedPoints: false }, [0, null], false],
+        [{ showIsolatedPoints: true }, [0, null], true],
+        [{ points: {} }, [0, { kind: 'undefined' }], false],
+        [{ points: { show: true } }, [0, { kind: 'undefined' }], true],
+      ]) {
         renderer.prepare({
           width: 320, height: 200, dpr: devicePixelRatio, xAxis: axis, yAxis: axis,
-          series: [{ color: '#ff0000', width: 2, showIsolatedPoints }],
+          series: [{ color: '#ff0000', width: 2, ...style }],
           operations: [
-            { kind: 'data', x: [0, 1], series: [[0, null]] },
+            { kind: 'data', x: [0, 1], series: [samples] },
             { kind: 'view', x: [-1, 2], y: [-1, 1] },
           ],
         }, canvas);
@@ -916,7 +921,7 @@ async function checkEmbedIsolatedPoints(page) {
         renderer.draw();
         const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
         const marker = data.some((value, i) => i % 4 === 0 && value > data[i + 2]);
-        if (marker !== showIsolatedPoints) throw new Error(`${target}: static bundle isolated marker`);
+        if (marker !== enabled) throw new Error(`${target}: static bundle point option`);
       }
       renderer.destroy();
     }
@@ -1103,7 +1108,7 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedReadouts, { fixture, dpr: 1.25 });
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
-        checkEmbedIsolatedPoints, { fixture });
+        checkEmbedPointOptions, { fixture });
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedLiveDpr, { fixture });
       console.log(`PASS detached browser bundle at ${prefix}: live DPR, exact fresh RGBA/layout and observer reuse`);

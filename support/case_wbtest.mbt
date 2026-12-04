@@ -28,6 +28,49 @@ test "common chart configuration requires boolean showIsolatedPoints" {
 }
 
 ///|
+test "points use a strict nested boolean on lines" {
+  let axis =
+    #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
+  fn config(style : String) -> String {
+    let json =
+      $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[{"color":"#ff0000","width":2\{style}}],"operations":[]}
+    json
+  }
+  for
+    (style, expected) in [
+      ("", false),
+      (",\"points\":{}", false),
+      (",\"points\":{\"show\":false}", false),
+      (",\"points\":{\"show\":true}", true),
+    ] {
+    assert_eq(Case::parse(config(style)).show_points, [expected])
+  }
+  for
+    value in [
+      "null", "true", "0", "[]", "{\"show\":null}", "{\"show\":\"true\"}", "{\"radius\":3}",
+    ] {
+    let rejected = try {
+      ignore(Case::parse(config(",\"points\":\{value}")))
+      false
+    } catch {
+      InvalidFixture(_) => true
+      _ => false
+    }
+    assert_true(rejected, msg=value)
+  }
+  for
+    value in [
+      "{}", "{\"show\":false}", "{\"show\":true}", "true", "null", "[]", "{\"show\":\"true\",\"radius\":3}",
+    ] {
+    let parsed = Case::parse(
+      config(",\"pathStyle\":\"bars\",\"barWidthX\":1,\"points\":\{value}"),
+    )
+    assert_eq(parsed.bar_width_x, Some(1.0))
+    assert_true(parsed.show_points.is_empty(), msg=value)
+  }
+}
+
+///|
 test "common chart configuration requires boolean top-level drawing options" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}

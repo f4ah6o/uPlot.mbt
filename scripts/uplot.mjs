@@ -17,6 +17,7 @@ import { checkDragZoom } from './demo-drag.mjs';
 import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
+import { checkBrowserSeriesPoints, checkNativeSeriesPoints } from './series-points.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
@@ -429,7 +430,7 @@ async function mutationCheck(browser, url, config) {
   const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
   const files = [
     'moon.mod', 'moon.pkg', 'numeric.mbt', 'range_y.mbt', 'chart.mbt', 'coordinates.mbt',
-    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'bridge', 'support',
+    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'sample_union.mbt', 'bridge', 'support',
   ];
   let server;
   try {
@@ -492,6 +493,7 @@ if (command === 'demo') {
     checkNativeAxisGrid(nativeExecutable);
     checkNativeAxisTicks(nativeExecutable);
     checkNativeBars(nativeExecutable);
+    checkNativeSeriesPoints(nativeExecutable);
   }
   const browser = await chromium.launch();
   let server;
@@ -542,6 +544,7 @@ if (command === 'demo') {
         await checkSeriesVisibility(browser, server.url, configs[0]);
         await checkSingletons(browser, server.url, configs[0]);
         await checkIsolatedPoints(browser, server.url, configs[0]);
+        await checkBrowserSeriesPoints(browser, server.url);
         await checkLinearDuplicates(browser, server.url);
         await checkAutoYFromCrossingSegments(browser, server.url);
         await checkConstantClip(browser, server.url);

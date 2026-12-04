@@ -131,6 +131,7 @@ pub struct Chart {
   priv mut bar_half_width : Double?
   priv fills : Array[@canvas.Color?]
   priv show_isolated_points : Array[Bool]
+  priv show_points : Array[Bool]
   priv font : @font.TTFont
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
@@ -327,6 +328,7 @@ pub fn Chart::new_with_options(
     bar_half_width: None,
     fills: fills.copy(),
     show_isolated_points: show_isolated_points.copy(),
+    show_points: Array::make(series.length(), false),
     font,
     x: [],
     values,
@@ -373,6 +375,23 @@ pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
 pub fn Chart::set_tick_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
   self.x_ticks_visible = x
   self.y_ticks_visible = y
+}
+
+///|
+/// Toggle marks for actual samples of a line series. Returns false for an
+/// invalid series index or a bar chart.
+pub fn Chart::set_series_points(
+  self : Chart,
+  index : Int32,
+  show : Bool,
+) -> Bool {
+  guard self.bar_half_width is None &&
+    index >= 0 &&
+    index < self.show_points.length() else {
+    return false
+  }
+  self.show_points[index] = show
+  true
 }
 
 ///|

@@ -1,5 +1,5 @@
 import { fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
-import type { BarChartConfig, BarRenderer, ChartConfig, Layout, Renderer, RenderTarget, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
+import type { BarChartConfig, BarRenderer, BarSeriesOptions, ChartConfig, Layout, Renderer, RenderTarget, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -31,6 +31,22 @@ type LegacyPrepare = (config: ChartConfig, canvas: HTMLCanvasElement) => void;
 type PrepareSignature = Assert<Equal<Renderer['prepare'], LegacyPrepare>>;
 type BarPrepareConfig = Assert<Equal<Parameters<BarRenderer['prepare']>, Parameters<LegacyPrepare>>>;
 type LoaderReturn = Assert<Equal<ReturnType<typeof loadRenderer>, Promise<BarRenderer>>>;
+interface LegacyBarSeriesOptions {
+  color: string;
+  width: number;
+  spanGaps?: boolean | undefined;
+  showIsolatedPoints?: boolean;
+  pathStyle: 'bars';
+  barWidthX: number;
+  fill?: string;
+}
+type BarSeriesKeys = Assert<Equal<keyof BarSeriesOptions, keyof LegacyBarSeriesOptions>>;
+type BarSeriesFields = Assert<Equal<Pick<BarSeriesOptions, keyof LegacyBarSeriesOptions>, LegacyBarSeriesOptions>>;
+type LegacyBarChartConfig = Omit<ChartConfig, 'series'> & { series: readonly [LegacyBarSeriesOptions] };
+type LegacyBarRenderer = Omit<Renderer, 'prepare'> & {
+  prepare(config: LegacyBarChartConfig, canvas: HTMLCanvasElement): void;
+  prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
+};
 
 const canvas = document.querySelector('#chart');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
@@ -179,6 +195,29 @@ renderer.prepare({ ...config, series: [
 ] }, canvas);
 const bar = { color: '#005adc', width: 2, pathStyle: 'bars', barWidthX: 1.25 } as const;
 const barConfig: BarChartConfig = { ...config, series: [bar] as const };
+const legacyBarConfig: LegacyBarChartConfig = { ...config, series: [bar] };
+const legacyBarMock: LegacyBarRenderer = {
+  ...renderer,
+  prepare(config: ChartConfig | LegacyBarChartConfig, canvas: HTMLCanvasElement) {},
+};
+const barMock: BarRenderer = legacyBarMock;
+barMock.prepare(legacyBarConfig, canvas);
+legacyBarMock.prepare(barConfig, canvas);
+const legacyBarLoader: (target: RenderTarget, font: Uint8Array) => Promise<LegacyBarRenderer> = loadRenderer;
+(await legacyBarLoader('js', font)).prepare(legacyBarConfig, canvas);
+renderer.prepare({ ...config, series: [
+  { color: '#005adc', width: 2, points: {} },
+  { color: '#005adc', width: 2, pathStyle: 'stepAfter', points: { show: true } },
+  { color: '#005adc', width: 2, pathStyle: 'stepBefore', points: { show: false } },
+] }, canvas);
+// @ts-expect-error A present points option must be an object.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: undefined }] }, canvas);
+// @ts-expect-error A present show value must be boolean.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: undefined } }] }, canvas);
+// @ts-expect-error Point radius is fixed.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: true, radius: 3 } }] }, canvas);
+// @ts-expect-error Bars do not expose line point settings.
+renderer.prepare({ ...config, series: [{ ...bar, points: { show: true } }] }, canvas);
 renderer.prepare(barConfig, canvas);
 renderer.prepare({ ...config, series: [bar] }, canvas);
 // @ts-expect-error The legacy adapter still accepts only ChartConfig.

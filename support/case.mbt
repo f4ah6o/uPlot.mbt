@@ -19,6 +19,7 @@ pub struct Case {
   priv bar_width_x : Double?
   priv fills : Array[@canvas.Color?]
   show_isolated_points : Array[Bool]
+  priv show_points : Array[Bool]
   operations : Array[Operation]
 }
 
@@ -102,6 +103,25 @@ fn axis_part_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
         _ => raise InvalidFixture("invalid " + name + ".show")
       }
     _ => raise InvalidFixture("invalid " + name)
+  }
+}
+
+///|
+fn series_points_visible(style : Json) -> Bool raise InvalidFixture {
+  match optional_field(style, "points") {
+    None => false
+    Some(Object(part)) => {
+      let show = part.get("show")
+      if part.length() != (if show is Some(_) { 1 } else { 0 }) {
+        raise InvalidFixture("invalid points field")
+      }
+      match show {
+        None | Some(False) => false
+        Some(True) => true
+        _ => raise InvalidFixture("invalid points.show")
+      }
+    }
+    _ => raise InvalidFixture("invalid points")
   }
 }
 
@@ -195,6 +215,11 @@ pub fn Case::parse(text : String) -> Case raise {
       }
     })
   }
+  let show_points = if bar_width_x is Some(_) {
+    []
+  } else {
+    styles.map(series_points_visible)
+  }
   let mut fills : Array[@canvas.Color?] = []
   for index, style in styles {
     if optional_field(style, "fill") is Some(value) {
@@ -239,6 +264,7 @@ pub fn Case::parse(text : String) -> Case raise {
     show_isolated_points: styles.map(style => {
       optional_bool(style, "showIsolatedPoints")
     }),
+    show_points,
     operations: items(field(config, "operations")).map(operation),
   }
 }
@@ -264,6 +290,12 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
   )
   if self.bar_width_x is Some(width) {
     chart.enable_bars(width)
+  } else {
+    for index, show in self.show_points {
+      if show {
+        ignore(chart.set_series_points(index, true))
+      }
+    }
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
   chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)

@@ -53,6 +53,26 @@ export async function checkLinearFillSubrow(browser, url) {
       for (const target of ['js', 'wasm-gc']) {
         const renderer = await loadRenderer(target, font);
         const canvas = document.createElement('canvas');
+        function render(x, values, height, yRange) {
+          renderer.prepare({
+            width: 320, height, dpr: devicePixelRatio, xAxis: axis, yAxis: axis, series,
+            operations: [
+              { kind: 'data', x, series: [values] },
+              { kind: 'view', x: [0, 4], y: yRange },
+            ],
+          }, canvas);
+          renderer.create();
+          renderer.apply(0);
+          renderer.apply(1);
+          renderer.draw();
+          return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        }
+        function assertSameRGBA(expected, actual, label) {
+          const mismatch = expected.findIndex((byte, i) => byte !== actual[i]);
+          if (expected.length !== actual.length || mismatch !== -1) {
+            throw new Error(`${target} ${label}: full RGBA mismatch at byte ${mismatch}`);
+          }
+        }
         try {
           for (const [minY, anchor, flatRGBA] of [
             [0, 39.875, [[144, 228, 234, 255], [172, 235, 239, 255]]],
@@ -62,23 +82,10 @@ export async function checkLinearFillSubrow(browser, url) {
             const other = anchor - 2 ** -46;
             const middle = anchor - 2 ** -47;
             const label = `${target} Y min ${minY}`;
-            function render(x, values) {
-              renderer.prepare({
-                width: 320, height: 192, dpr: devicePixelRatio, xAxis: axis, yAxis: axis, series,
-                operations: [
-                  { kind: 'data', x, series: [values] },
-                  { kind: 'view', x: [0, 4], y: [minY, minY + 128] },
-                ],
-              }, canvas);
-              renderer.create();
-              renderer.apply(0);
-              renderer.apply(1);
-              renderer.draw();
-              return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-            }
+            const renderSigned = (x, values) => render(x, values, 192, [minY, minY + 128]);
 
-            const anchorFlat = render([0, 4], [anchor, anchor]);
-            const flat = render([0, 4], [other, other]);
+            const anchorFlat = renderSigned([0, 4], [anchor, anchor]);
+            const flat = renderSigned([0, 4], [other, other]);
             for (let offset = 0; offset < flat.length; offset += 4) {
               const pixel = offset / 4;
               const x = pixel % canvas.width;
@@ -115,19 +122,37 @@ export async function checkLinearFillSubrow(browser, url) {
               );
             }
             for (const [name, x, values] of slopes) {
-              const actual = render(x, values);
-              const mismatch = flat.findIndex((byte, i) => byte !== actual[i]);
-              if (actual.length !== flat.length || mismatch !== -1) {
-                throw new Error(`${label} ${name}: full RGBA mismatch at byte ${mismatch}`);
-              }
+              assertSameRGBA(flat, renderSigned(x, values), `Y min ${minY} ${name}`);
             }
+          }
+          const renderShort = (x, values, range) => render(x, values, 184, range);
+          const range = [0, 100];
+          const anchor = 62.1875;
+          const other = anchor - 2 ** -46;
+          const middle = anchor - 2 ** -47;
+          const flat = renderShort([0, 4], [other, other], range);
+          for (const [start, end] of [[anchor, other], [other, anchor]]) {
+            assertSameRGBA(flat, renderShort([0, 4], [start, end], range), `raw slope from ${start}`);
+            assertSameRGBA(
+              flat, renderShort([0, 2, 4], [start, middle, end], range), `split raw slope from ${start}`,
+            );
+          }
+
+          for (const [range, anchor, neighbor] of [
+            [[-0.5, 1.1], 0.445, 0.445 - 2 ** -40],
+            [[-1.1, 0.5], -0.445, -0.445 + 2 ** -40],
+            [[-0.5, 1.1], 0.4050000000000001, 0.4050000000000001 + 2 ** -40],
+            [[-1.1, 0.5], -0.4050000000000001, -0.4050000000000001 + 2 ** -40],
+          ]) {
+            const flat = renderShort([0, 4], [anchor, anchor], range);
+            assertSameRGBA(flat, renderShort([0, 4], [neighbor, neighbor], range), `flat at ${anchor}`);
           }
         } finally {
           renderer.destroy();
         }
       }
     });
-    console.log('PASS Chromium JS and WasmGC DPR 1: signed linear fill subrow coverage with collinear midpoints');
+    console.log('PASS Chromium JS and WasmGC DPR 1: linear fill subrow coverage, collinear midpoints, and forward flat coverage');
   } finally {
     await page.close();
   }

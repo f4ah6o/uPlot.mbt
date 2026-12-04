@@ -145,6 +145,105 @@ test "linear fill resolves signed subrow slopes and collinear midpoints" {
 }
 
 ///|
+fn short_fill_test_chart() -> Chart raise {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  Chart::new_with_options(
+    320,
+    184,
+    1,
+    axis,
+    axis,
+    [{ color: @canvas.Color::transparent(), width: 2, }],
+    font,
+    fills=[Some(@canvas.Color::rgba(17, 198, 210, 119.0 / 255.0))],
+  )
+}
+
+///|
+fn render_short_fill(
+  chart : Chart,
+  xs : Array[Double],
+  ys : Array[Double],
+  range : Range,
+) -> @canvas.Canvas raise {
+  chart.set_data(xs, [ys.map(y => Value(y))])
+  chart.set_view(Explicit({ min: 0.0, max: 4.0, }), Explicit(range))
+  chart.draw()
+}
+
+///|
+test "linear fill keeps raw subrow slopes" {
+  let chart = short_fill_test_chart()
+  // Plot row 57, AA sample 57.375, corresponds exactly to the raw anchor.
+  let range = { min: 0.0, max: 100.0, }
+  let anchor = 62.1875
+  let delta = 1.0 / 70368744177664.0 // 2^-46
+  let other = anchor - delta
+  let middle = anchor - delta / 2.0
+  let flat = render_short_fill(chart, [0.0, 4.0], [other, other], range)
+  for (start, end) in [(anchor, other), (other, anchor)] {
+    let slope = render_short_fill(chart, [0.0, 4.0], [start, end], range)
+    let split = render_short_fill(
+      chart,
+      [0.0, 2.0, 4.0],
+      [start, middle, end],
+      range,
+    )
+    assert_true(slope.pixels == flat.pixels, msg="unsplit from \{start}")
+    assert_true(split.pixels == flat.pixels, msg="split from \{start}")
+  }
+
+  // Straddle the sample and cross halfway through one pixel. The reference
+  // has the same subrow coverage from two ordinary flat slabs.
+  let stop = 1.984375
+  let midpoint = stop / 2.0
+  for direction in [-1.0, 1.0] {
+    let delta = direction * delta
+    let far = direction * 0.02
+    let expected = render_short_fill(
+      chart,
+      [0.0, midpoint, midpoint, stop],
+      [anchor + far, anchor + far, anchor - far, anchor - far],
+      range,
+    )
+    let slope = render_short_fill(
+      chart,
+      [0.0, stop],
+      [anchor + delta, anchor - delta],
+      range,
+    )
+    assert_true(
+      slope.pixels == expected.pixels,
+      msg="crossing from \{direction}",
+    )
+  }
+}
+
+///|
+test "linear fill keeps forward flat coverage" {
+  let chart = short_fill_test_chart()
+  let step = 1.0 / 1099511627776.0 // 2^-40
+  for
+    (min_y, max_y, anchor, offset) in [
+      (-0.5, 1.1, 0.445, -step),
+      (-1.1, 0.5, -0.445, step),
+      (-0.5, 1.1, 0.4050000000000001, step),
+      (-1.1, 0.5, -0.4050000000000001, step),
+    ] {
+    let range = { min: min_y, max: max_y, }
+    let flat = render_short_fill(chart, [0.0, 4.0], [anchor, anchor], range)
+    let beside = render_short_fill(
+      chart,
+      [0.0, 4.0],
+      [anchor + offset, anchor + offset],
+      range,
+    )
+    assert_true(flat.pixels == beside.pixels, msg="flat at \{anchor}")
+  }
+}
+
+///|
 test "linear fill validates count and declines both step styles" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)

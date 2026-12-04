@@ -80,10 +80,10 @@ fn fill_limit(value : Double) -> Double {
 }
 
 ///|
-priv struct FillPoint {
-  x : Double
+priv struct FillSubrow {
   y : Double
-  fraction : Double
+  left : Double
+  right : Double
 }
 
 ///|
@@ -99,18 +99,6 @@ fn Chart::draw_linear_fill(
   let y_span = y_range.max - y_range.min
   let baseline = fill_limit(-y_range.min / y_span)
   let baseline_y = plot.top + plot.height * (1.0 - baseline)
-  let plot_bottom = plot.top + plot.height
-  let plot_first_row = max_num(0.0, plot.top.floor())
-  let plot_end_row = min_num(target.height.to_double(), plot_bottom.ceil())
-  let sample_start = plot_first_row.to_int()
-  // Share the four normalized samples per plot row across columns.
-  let sample_fractions = FixedArray::makei(
-    (plot_end_row - plot_first_row).to_int() * 4,
-    i => {
-      let y = plot_first_row + i.to_double() * 0.25 + 0.125
-      (plot_bottom - y) / plot.height
-    },
-  )
   let span_gaps = !self.span_gaps.is_empty() && self.span_gaps[index]
   let mut previous : Point? = None
   // Slabs arrive in increasing X. Keep coverage for one column so adjoining
@@ -138,13 +126,67 @@ fn Chart::draw_linear_fill(
     end_row = 0
   }
 
-  fn paint_slab(a : FillPoint, b : FillPoint) {
+  fn exact_subrow(
+    a : Point,
+    b : Point,
+    first : Point,
+    last : Point,
+  ) -> FillSubrow? {
+    // Leave flat data and clipped segments on the forward projection path.
+    guard a.y != b.y &&
+      a.x >= x_range.min &&
+      b.x <= x_range.max &&
+      min_num(a.y, b.y) >= y_range.min &&
+      max_num(a.y, b.y) <= y_range.max else {
+      return None
+    }
+    let y = (first.y * 4.0).floor() * 0.25 + 0.125
+    // Both ends must be near the same sample, well within the 0.25 spacing.
+    guard (first.y - y).abs() <= 1.0e-8 && (last.y - y).abs() <= 1.0e-8 else {
+      return None
+    }
+    let height = fill_dyadic(plot.height)
+    let ymax = fill_dyadic(y_range.max)
+    let sample_offset = (fill_dyadic(y) - fill_dyadic(plot.top)) *
+      (ymax - fill_dyadic(y_range.min))
+    let ra = height * (ymax - fill_dyadic(a.y)) - sample_offset
+    let rb = height * (ymax - fill_dyadic(b.y)) - sample_offset
+    // A positive residual puts the frontier below the sample.
+    let above_baseline = y < baseline_y
+    let inside_a = if above_baseline { ra <= 0N } else { ra > 0N }
+    let inside_b = if above_baseline { rb <= 0N } else { rb > 0N }
+    if inside_a == inside_b {
+      let right = if inside_a { last.x } else { first.x }
+      return Some({ y, left: first.x, right, })
+    }
+    // Scale the exact ratio before converting to Double. An endpoint tie
+    // gives a zero-width interval on its side of the crossing.
+    let crossing = if ra == 0N {
+      first.x
+    } else if rb == 0N {
+      last.x
+    } else {
+      let distance = ra.abs()
+      let t = ((distance << 53) / (distance + rb.abs())).to_double() /
+        9007199254740992.0
+      min_num(last.x, first.x + (last.x - first.x) * t)
+    }
+    Some(
+      if inside_a {
+        { y, left: first.x, right: crossing, }
+      } else {
+        { y, left: crossing, right: last.x, }
+      },
+    )
+  }
+
+  fn paint_slab(a : Point, b : Point, subrow : FillSubrow?) {
     let dx = b.x - a.x
-    guard dx > 0 && (a.fraction != baseline || b.fraction != baseline) else {
+    guard dx > 0 &&
+      (a.y != baseline_y || b.y != baseline_y || subrow is Some(_)) else {
       return
     }
     let dy = b.y - a.y
-    let fraction_delta = b.fraction - a.fraction
     let start = a.x.floor().to_int()
     let stop = min_num(b.x.ceil(), target.width.to_double()).to_int()
     for px in start..<stop {
@@ -154,16 +196,12 @@ fn Chart::draw_linear_fill(
       }
       let left = max_num(px.to_double(), a.x)
       let right = min_num(px.to_double() + 1.0, b.x)
-      let tl = (left - a.x) / dx
-      let tr = (right - a.x) / dx
-      let yl = a.y + dy * tl
-      let yr = a.y + dy * tr
-      let left_offset = fraction_delta * tl
-      let right_offset = fraction_delta * tr
+      let yl = a.y + dy * ((left - a.x) / dx)
+      let yr = a.y + dy * ((right - a.x) / dx)
       let top = min_num(baseline_y, min_num(yl, yr))
       let bottom = max_num(baseline_y, max_num(yl, yr))
-      let first = max_num(plot_first_row, top.floor()).to_int()
-      let end = min_num(plot_end_row, bottom.ceil()).to_int()
+      let first = max_num(0.0, top.floor()).to_int()
+      let end = min_num(target.height.to_double(), bottom.ceil()).to_int()
       if first < first_row {
         first_row = first
       }
@@ -172,23 +210,26 @@ fn Chart::draw_linear_fill(
       }
       for row in first..<end {
         let mut covered = 0.0
-        let sample_index = (row - sample_start) * 4
         // Use Canvas's four vertical sample positions and integrate the
         // horizontal intervals without dropping edges within a scanline.
         for sub in 0..<4 {
           let y = row.to_double() + (sub.to_double() + 0.5) * 0.25
-          // Distinct fractions can project to the same backing Y. Compare
-          // offsets in fraction space so adding the origin cannot erase a slope.
-          let relative_y = sample_fractions[sample_index + sub] - a.fraction
+          if subrow is Some(exact) && y == exact.y {
+            covered += max_num(
+              0.0,
+              min_num(right, exact.right) - max_num(left, exact.left),
+            )
+            continue
+          }
           let (inside_left, inside_right) = if y < baseline_y {
-            (left_offset >= relative_y, right_offset >= relative_y)
+            (yl <= y, yr <= y)
           } else {
-            (left_offset < relative_y, right_offset < relative_y)
+            (yl > y, yr > y)
           }
           if inside_left && inside_right {
             covered += right - left
           } else if inside_left != inside_right {
-            let t = (relative_y - left_offset) / (right_offset - left_offset)
+            let t = (y - yl) / (yr - yl)
             covered += (right - left) * (if inside_left { t } else { 1.0 - t })
           }
         }
@@ -197,12 +238,10 @@ fn Chart::draw_linear_fill(
     }
   }
 
-  fn project(fx : Double, fy : Double) -> FillPoint {
-    let fraction = fill_limit(fy)
+  fn project(fx : Double, fy : Double) -> Point {
     {
       x: plot.left + plot.width * fx,
-      y: plot.top + plot.height * (1.0 - fraction),
-      fraction,
+      y: plot.top + plot.height * (1.0 - fill_limit(fy)),
     }
   }
 
@@ -215,6 +254,11 @@ fn Chart::draw_linear_fill(
     let y0 = fill_intersection_fraction(left, a.x, b.x, a.y, b.y, y_range)
     let y1 = fill_intersection_fraction(right, a.x, b.x, a.y, b.y, y_range)
     let mut frontier = project(x0, y0)
+    let last = project(x1, y1)
+    if exact_subrow(a, b, frontier, last) is Some(exact) {
+      paint_slab(frontier, last, Some(exact))
+      return
+    }
     // Add bends where the frontier meets either horizontal clip edge.
     // Keeping these intersections in X order also handles an entire segment
     // outside Y: its clipped frontier can still enclose visible area.
@@ -225,7 +269,7 @@ fn Chart::draw_linear_fill(
         fraction < max_num(y0, y1) {
         let fx = fill_intersection_fraction(y, a.y, b.y, a.x, b.x, x_range)
         let next = project(min_num(x1, max_num(x0, fx)), fraction)
-        paint_slab(frontier, next)
+        paint_slab(frontier, next, None)
         frontier = next
       }
     }
@@ -236,7 +280,7 @@ fn Chart::draw_linear_fill(
       bend(y_range.max, 1.0)
       bend(y_range.min, 0.0)
     }
-    paint_slab(frontier, project(x1, y1))
+    paint_slab(frontier, last, None)
   }
 
   for row, sample in self.values[index] {

@@ -2,6 +2,7 @@ import {
   "mizchi/canvas",
   "mizchi/font",
   "mizchi/svg",
+  "moonbitlang/core/double",
   "moonbitlang/core/math",
   "moonbitlang/core/json",
 }

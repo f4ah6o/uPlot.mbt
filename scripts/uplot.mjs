@@ -20,6 +20,7 @@ import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
+import { checkLinearFill } from './linear-fill-browser.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
 import { checkTopBoundary } from './top-boundary-browser.mjs';
 import { checkSubpixelBoundary } from './subpixel-boundary-browser.mjs';
@@ -425,7 +426,7 @@ async function mutationCheck(browser, url, config) {
   const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
   const files = [
     'moon.mod', 'moon.pkg', 'numeric.mbt', 'range_y.mbt', 'chart.mbt', 'coordinates.mbt',
-    'draw.mbt', 'x_label_format.mbt', 'bridge', 'support',
+    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'bridge', 'support',
   ];
   let server;
   try {
@@ -537,6 +538,7 @@ if (command === 'demo') {
         await checkAutoYFromCrossingSegments(browser, server.url);
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
+        await checkLinearFill(browser, server.url);
         await checkTopBoundary(browser, server.url);
         await checkSubpixelBoundary(browser, server.url);
         await checkInteriorHorizontal(browser, server.url);

@@ -1749,6 +1749,21 @@ for (const target of ['js', 'wasm-gc']) {
     ]) {
       assert.deepEqual(render('utcUnixSeconds', { view }), render('numeric', { view }), JSON.stringify(view));
     }
+    for (const min of [-43199.999999999985, -43199.99999999999, -43200, -43200.00000000001]) {
+      const view = [min, 43200];
+      const frame = render('utcUnixSeconds', { view });
+      const baseline = render('numeric', { view });
+      assert.deepEqual(frame.layout.x_range, { min, max: 43200 });
+      assert.deepEqual(frame.layout.x_ticks.map(tick => tick.value), [-40000, -20000, 0, 20000, 40000]);
+      if (min > -43200) {
+        assert.deepEqual(labels(frame), ['12:53:20', '18:26:40', '00:00:00', '05:33:20', '11:06:40'], String(min));
+        assert.ok(frame.pixels.subarray(0, split).equals(baseline.pixels.subarray(0, split)));
+        assert.ok(!frame.pixels.subarray(split).equals(baseline.pixels.subarray(split)));
+      } else {
+        assert.deepEqual(labels(frame), ['-40,000', '-20,000', '0', '20,000', '40,000'], String(min));
+        assert.deepEqual(frame, baseline, String(min));
+      }
+    }
     for (const view of [[-86402, -86398], [1700000000, 1700000004]]) {
       const frame = render('utcUnixSeconds', { view });
       assert.ok(frame.layout.x_ticks.length >= 3);

@@ -39,6 +39,68 @@ test "UTC tick validation preserves all original strings on fallback" {
 }
 
 ///|
+test "UTC tick helper distinguishes neighboring Double widths at one day" {
+  for
+    (min, width, expected) in [
+      (-43199.999999999985, 86399.99999999999, "00:00:00"),
+      (-43199.99999999999, 86400.0, "00:00:00"),
+      (-43200.0, 86400.0, "0"),
+      (-43200.00000000001, 86400.0, "0"),
+    ] {
+    assert_eq(43200.0 - min, width)
+    let ticks : Array[Tick] = [{ value: 0, label: "0", }]
+    format_x_ticks_as_utc({ min, max: 43200, }, ticks)
+    assert_eq(ticks[0].label, expected)
+  }
+}
+
+///|
+test "UTC X day threshold uses the generated ticks after set_view" {
+  let axis = { ..Axis::new("", 36, 50), title_size: 0, }
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let series = [{ color: @canvas.Color::rgb(0, 90, 220), width: 2, }]
+  let numeric = Chart::new(360, 200, 1, axis, axis, series, font)
+  let utc = Chart::new_with_options(
+    360,
+    200,
+    1,
+    axis,
+    axis,
+    series,
+    font,
+    x_label_format=UtcUnixSeconds,
+  )
+  for
+    (min, use_utc) in [
+      (-43199.999999999985, true),
+      (-43199.99999999999, true),
+      (-43200.0, false),
+      (-43200.00000000001, false),
+    ] {
+    let x = Explicit({ min, max: 43200, })
+    let y = Explicit({ min: 0, max: 4, })
+    numeric.set_view(x, y)
+    utc.set_view(x, y)
+    let ticks = utc.layout().x_ticks
+    let numeric_ticks = numeric.layout().x_ticks
+    assert_eq(ticks.map(tick => tick.value), [-40000, -20000, 0, 20000, 40000])
+    assert_eq(
+      ticks.map(tick => tick.position),
+      numeric_ticks.map(tick => tick.position),
+    )
+    let labels = if use_utc {
+      ["12:53:20", "18:26:40", "00:00:00", "05:33:20", "11:06:40"]
+    } else {
+      ["-40,000", "-20,000", "0", "20,000", "40,000"]
+    }
+    assert_eq(ticks.map(tick => tick.label), labels)
+    if !use_utc {
+      assert_true(utc.draw().pixels == numeric.draw().pixels)
+    }
+  }
+}
+
+///|
 test "UTC label band matches independently painted clock strings" {
   let axis = { ..Axis::new("", 36, 50), title_size: 0, }
   let chart = Chart::new_with_options(

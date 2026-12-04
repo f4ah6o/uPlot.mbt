@@ -1,6 +1,15 @@
 ///|
 fn format_x_ticks_as_utc(range : Range, ticks : Array[Tick]) -> Unit {
-  guard range.max - range.min < 86400 else { return }
+  let width = range.max - range.min
+  if width == 86400 {
+    // TwoDiff recovers the rounding residual for the strict day boundary.
+    let min_virtual = range.max - width
+    let max_virtual = width + min_virtual
+    let err = range.max - max_virtual + (min_virtual - range.min)
+    guard err < 0 else { return }
+  } else {
+    guard width < 86400 else { return }
+  }
   // Validate the whole viewport before changing any label.
   for tick in ticks {
     let value = tick.value

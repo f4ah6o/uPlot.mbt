@@ -202,6 +202,7 @@ pub fn Case::parse(text : String) -> Case raise {
     optional_field(config, "xLabelFormat") {
     None | Some(String("numeric")) => Numeric
     Some(String("utcUnixSeconds")) => UtcUnixSeconds
+    Some(String("utcUnixSecondsDateTime")) => UtcUnixSecondsDateTime
     _ => raise InvalidFixture("invalid xLabelFormat")
   }
   let bar_width_x = match styles {

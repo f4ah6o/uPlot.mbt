@@ -369,8 +369,9 @@ function wrapRenderer(target, api, renderer) {
         throw new TypeError('reverseY must be a boolean.');
       }
       if (accepted != null && hasOwn(accepted, 'xLabelFormat') &&
-          accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
-        throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');
+          accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds' &&
+          accepted.xLabelFormat !== 'utcUnixSecondsDateTime') {
+        throw new TypeError('xLabelFormat must be "numeric", "utcUnixSeconds", or "utcUnixSecondsDateTime".');
       }
       for (const name of ['xAxis', 'yAxis']) {
         const axis = accepted?.[name];

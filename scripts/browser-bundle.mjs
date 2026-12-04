@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { createServer } from 'node:http';
 import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
-import { checkUtcXLabels, checkXLabelOverlap } from './x-label-overlap-browser.mjs';
+import { checkUtcDateTimeXLabels, checkUtcXLabels, checkXLabelOverlap } from './x-label-overlap-browser.mjs';
 import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
 import { checkDemoTouchReadout, setupTouchClickVariants } from './demo-touch-readout.mjs';
 
@@ -1301,7 +1301,10 @@ export async function checkStaticBundle(browser, checkIntegrity) {
           const utcFrames = [];
           for (const timezoneId of ['UTC', 'Asia/Tokyo']) {
             await checkPage(browser, origin, prefix, 'host/embed.html', runtime, async page => {
-              utcFrames.push(await checkUtcXLabels(page, dpr, timezoneId));
+              utcFrames.push([
+                await checkUtcXLabels(page, dpr, timezoneId),
+                await checkUtcDateTimeXLabels(page, dpr, timezoneId),
+              ]);
             }, { fixture, dpr, timezoneId });
           }
           assert.deepEqual(utcFrames[0], utcFrames[1], 'UTC X label RGBA across host timezones');

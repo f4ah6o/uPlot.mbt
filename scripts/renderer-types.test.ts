@@ -77,6 +77,7 @@ const config = {
   ],
 } as const satisfies ChartConfig;
 renderer.prepare(config, canvas);
+renderer.prepare({ ...config, xLabelFormat: 'utcUnixSecondsDateTime' }, canvas);
 const legacyConfig: ChartConfig = config;
 const legacySeries: readonly SeriesOptions[] = legacyConfig.series;
 const legacyPrepare: LegacyPrepare = renderer.prepare;
@@ -198,7 +199,7 @@ renderer.prepare({ ...config, reverseY: false }, canvas);
 renderer.prepare({ ...config, reverseY: -1 }, canvas);
 // @ts-expect-error Present undefined is rejected by prepare.
 renderer.prepare({ ...config, reverseY: undefined }, canvas);
-// @ts-expect-error Only the two named X label formats are accepted.
+// @ts-expect-error Only named X label formats are accepted.
 renderer.prepare({ ...config, xLabelFormat: 'UTC' }, canvas);
 // @ts-expect-error A present xLabelFormat must name a format.
 renderer.prepare({ ...config, xLabelFormat: undefined }, canvas);

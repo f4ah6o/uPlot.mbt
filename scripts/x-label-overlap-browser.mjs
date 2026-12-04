@@ -248,3 +248,110 @@ export async function checkUtcXLabels(page, dpr, timezoneId) {
   assert.deepEqual(results[0].ticks, results[1].ticks, 'JS and WasmGC UTC positioned ticks');
   return results[0].digest;
 }
+
+export async function checkUtcDateTimeXLabels(page, dpr, timezoneId, rendererPath = '../renderer.js') {
+  const result = await page.evaluate(async ({ dpr, rendererPath }) => {
+    const { loadFont, loadRenderer } = await import(new URL(rendererPath, location.href).href);
+    const font = await loadFont();
+    const start = Date.UTC(2026, 10, 28) / 1000;
+    const x = Array.from({ length: 8 }, (_, i) => start + i * 86400);
+    const axis = { size: 40, title: '', titleSize: 0, spacing: 70, fontSize: 12 };
+    const config = {
+      width: 640, height: 230, dpr, xAxis: axis, yAxis: axis,
+      hideOverlappingXLabels: true,
+      series: [{ color: '#005adc', width: 2 }],
+      operations: [{ kind: 'data', x, series: [[20, 23, 25, 19, 18, 22, 25, 20]] }],
+    };
+    const results = [];
+    for (const target of ['js', 'wasm-gc']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      const render = (xLabelFormat, thin, view) => {
+        renderer.prepare({ ...config, xLabelFormat, hideOverlappingXLabels: thin }, canvas);
+        renderer.create();
+        renderer.apply(0);
+        if (view && !renderer.setView(view, [0, 26])) throw new Error('UTC date-time view rejected');
+        renderer.draw();
+        return {
+          layout: renderer.layout(),
+          pixels: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data,
+        };
+      };
+      try {
+        const numeric = render('numeric', true);
+        const legacy = render('utcUnixSeconds', true);
+        const utc = render('utcUnixSecondsDateTime', true);
+        const dense = render('utcUnixSecondsDateTime', false);
+        const ticks = utc.layout.x_ticks;
+        const { plot } = utc.layout;
+        const labelTop = Math.ceil(plot.top + plot.height + Math.round(5 * dpr) + Math.round(4 * dpr));
+        const split = labelTop * canvas.width * 4;
+        const labels = utc.pixels.subarray(split);
+        const runs = [];
+        // Long empty spans separate whole date/time labels, rather than
+        // the narrow spaces between their individual characters.
+        for (let column = 0; column < canvas.width; column++) {
+          let ink = false;
+          for (let row = labelTop; row < canvas.height; row++) {
+            const index = (row * canvas.width + column) * 4;
+            if (utc.pixels[index] !== 255) {
+              ink = true;
+              break;
+            }
+          }
+          if (ink) {
+            const last = runs.at(-1);
+            if (!last || column - last[1] > 10 * dpr) runs.push([column, column]);
+            else last[1] = column;
+          }
+        }
+        const views = [[-4, 4], [-0.95, -0.01], [-0.35, 0.35], [1798761596, 1798761604]];
+        const ranges = views.map(view => {
+          const base = render('numeric', true, view);
+          const frame = render('utcUnixSecondsDateTime', true, view);
+          return {
+            ticks: frame.layout.x_ticks,
+            expected: base.layout.x_ticks,
+            samePixels: frame.pixels.every((byte, i) => byte === base.pixels[i]),
+          };
+        });
+        results.push({
+          target, ticks, ranges, runs,
+          digest: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', utc.pixels))),
+          samePositions: JSON.stringify(ticks.map(({ value, position }) => [value, position])) ===
+            JSON.stringify(numeric.layout.x_ticks.map(({ value, position }) => [value, position])),
+          sameLegacy: legacy.pixels.every((byte, i) => byte === numeric.pixels[i]),
+          samePlot: utc.pixels.subarray(0, split).every((byte, i) => byte === numeric.pixels[i]),
+          thinned: labels.some((byte, i) => byte !== dense.pixels[split + i]),
+        });
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, results };
+  }, { dpr, rendererPath });
+  assert.equal(result.timezone, timezoneId);
+  const dateLabel = seconds => new Date(seconds * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  for (const { target, ticks, ranges, runs, samePositions, sameLegacy, samePlot, thinned } of result.results) {
+    const where = `${target} ${timezoneId} DPR ${dpr}`;
+    assert.deepEqual(ticks.map(({ value }) => value),
+      [1795900000, 1796000000, 1796100000, 1796200000, 1796300000, 1796400000], where);
+    assert.deepEqual(ticks.map(({ label }) => label), ticks.map(({ value }) => dateLabel(value)), where);
+    assert.ok(samePositions && sameLegacy && samePlot && thinned, where);
+    assert.ok(runs.length >= 3 && runs.every(([lo, hi]) => hi - lo >= 105 * dpr),
+      `${where}: the practical-width chart should paint separately readable date labels: ${JSON.stringify(runs)}`);
+    for (const [i, { ticks: viewTicks, expected, samePixels }] of ranges.entries()) {
+      if (i === 1 || i === 2) {
+        assert.ok(viewTicks.some(({ value }) => value < 0 && !Number.isInteger(value)), where);
+        assert.deepEqual(viewTicks, expected, where + ': fractional ticks must stay numeric');
+        assert.ok(samePixels, where + ': fractional viewport must stay pixel-identical');
+      } else {
+        assert.ok(viewTicks.some(({ label }) => i === 0 ? label.startsWith('1969-12-31') : label.startsWith('2027-01-01')), where);
+        assert.deepEqual(viewTicks, expected.map(tick => ({ ...tick, label: dateLabel(tick.value) })), where);
+      }
+    }
+  }
+  const [{ target: _, ...js }, { target: __, ...gc }] = result.results;
+  assert.deepEqual(js, gc, 'JS and WasmGC date-time labels, layout and RGBA');
+  return { digest: js.digest, runs: js.runs };
+}

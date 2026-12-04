@@ -198,13 +198,15 @@ Verify では、両側を `null` で囲んだ点の選択と中心位置を固�
 ### X 軸の UTC 時刻ラベル
 
 ブラウザ（JS・WasmGC）の `ChartConfig` と native の JSON 設定では、トップレベルの `"xLabelFormat": "utcUnixSeconds"` で、Unix 秒の X 目盛を UTC の `HH:mm:ss` で表示できます。
-`"numeric"` または省略時は従来の数値表示です。指定できる文字列はこの 2 つです。
+`"numeric"` または省略時は従来の数値表示です。
 
 表示中の X 範囲の幅が 86,400 秒未満で、生成済みの X 目盛がすべて安全な整数（絶対値が 9,007,199,254,740,991 以下）の場合に時刻表示を使います。
 範囲の端が小数でも、目盛が整数なら時刻表示になります。
-範囲の幅が 86,400 秒以上、または小数や安全整数の範囲外の目盛が一つでもある場合は、X 軸全体を従来の数値書式で表示します。
+この時刻のみの書式では、範囲の幅が 86,400 秒以上、または小数や安全整数の範囲外の目盛が一つでもある場合は、X 軸全体を従来の数値書式で表示します。
 
-UTC の深夜では `23:59:59` から `00:00:00` に進みます。ラベルには日付を含まないため、時刻だけで日付を特定できません。
+UTC の深夜では `23:59:59` から `00:00:00` に進みます。日付を含めたい場合は `"xLabelFormat": "utcUnixSecondsDateTime"` を使うと、UTC の `YYYY-MM-DD HH:mm:ss` で表示できます。
+この書式には表示範囲の日数制限はありません。すべての目盛が整数の Unix 秒で、UTC の年が 0000〜9999 の範囲（グレゴリオ暦）にある場合に適用し、それ以外は X 軸全体を数値表示に戻します。小数秒を切り捨てて時刻表示することはありません。
+日付付きラベルは長いため、小さなグラフでは `hideOverlappingXLabels: true` が役立ちます。
 `hideOverlappingXLabels` を有効にすると、整形後のラベルで重なりを判定します。目盛値と配置には既存の数値軸を使います。
 
 ### スパークライン向けの軸の非表示
@@ -379,7 +381,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 - `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `auto_y_from_crossing_segments=true` は、[X 表示区間をまたぐ線分からの Y 自動範囲](#x-表示区間をまたぐ線分からの-y-自動範囲)を有効にします。既定値は `false` です。
 - `hide_overlapping_x_labels=true` は、[重なる X 軸ラベルの非表示](#重なる-x-軸ラベルの非表示)を有効にします。既定値は `false` です。
-- `x_label_format=XLabelFormat::UtcUnixSeconds` は、[X 軸の UTC 時刻ラベル](#x-軸の-utc-時刻ラベル)を有効にします。既定値は `XLabelFormat::Numeric` です。
+- `x_label_format` の `XLabelFormat::UtcUnixSeconds` と `XLabelFormat::UtcUnixSecondsDateTime` は、[X 軸の UTC 時刻ラベル](#x-軸の-utc-時刻ラベル)を有効にします。既定値は `XLabelFormat::Numeric` です。
 
 `Chart::enable_bars(width)` は、単一系列のチャートを[固定幅の棒グラフ](#固定幅の棒グラフ)に切り替えます。既にデータがあれば、現在の表示範囲の指定でレイアウトを計算し直します。
 

@@ -53,6 +53,7 @@ pub(all) enum YAutoRange {
 pub(all) enum XLabelFormat {
   Numeric
   UtcUnixSeconds
+  UtcUnixSecondsDateTime
 }
 
 ///|
@@ -982,8 +983,10 @@ fn build_layout(
   )
   let x_ticks = if x_axis_visible {
     let x_values = linear_ticks(x_range, width, x_axis.spacing)
-    if x_label_format is UtcUnixSeconds {
-      format_x_ticks_as_utc(x_range, x_values)
+    match x_label_format {
+      Numeric => ()
+      UtcUnixSeconds => format_x_ticks_as_utc(x_range, x_values)
+      UtcUnixSecondsDateTime => format_x_ticks_as_utc_date_time(x_values)
     }
     x_values.map(tick => {
       value: tick.value,

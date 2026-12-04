@@ -22,6 +22,7 @@ import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
 import { checkTopBoundary } from './top-boundary-browser.mjs';
+import { checkSubpixelBoundary } from './subpixel-boundary-browser.mjs';
 import { checkInteriorHorizontal } from './interior-horizontal-browser.mjs';
 import { checkXEdgeLabels } from './x-edge-labels-browser.mjs';
 import {
@@ -537,6 +538,7 @@ if (command === 'demo') {
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
         await checkTopBoundary(browser, server.url);
+        await checkSubpixelBoundary(browser, server.url);
         await checkInteriorHorizontal(browser, server.url);
         await checkXEdgeLabels(browser, server.url);
       }

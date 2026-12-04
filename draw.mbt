@@ -168,6 +168,28 @@ fn missing_interior_span(
 }
 
 ///|
+fn fill_span_row(
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  color : @canvas.Color,
+  y : Double,
+  coverage : Double,
+) -> Unit {
+  let { r, g, b, a, } = color
+  let fill = @canvas.Path2D::new()
+  for points in paths {
+    let start = points[0].x
+    let end = points[points.length() - 1].x
+    line(fill, start, y, end, y)
+    fill.line_to(end, y + 1.0)
+    fill.line_to(start, y + 1.0)
+    fill.close()
+  }
+  ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * coverage))
+  ctx.fill_path(fill)
+}
+
+///|
 fn fill_interior_spans(
   ctx : @canvas.Context,
   paths : Array[Array[Point]],
@@ -175,23 +197,12 @@ fn fill_interior_spans(
   top : Double,
   bottom : Double,
 ) -> Unit {
-  let { r, g, b, a, } = color
   // Batch the disjoint rectangles so Canvas scans the backing width once per
   // row. Each pixel keeps its standalone X coverage, clip and source-over blend.
   for row in top.floor().to_int()..<bottom.ceil().to_int() {
     let y = row.to_double()
     let coverage = min_num(bottom, y + 1.0) - max_num(top, y)
-    let fill = @canvas.Path2D::new()
-    for points in paths {
-      let start = points[0].x
-      let end = points[points.length() - 1].x
-      line(fill, start, y, end, y)
-      fill.line_to(end, y + 1.0)
-      fill.line_to(start, y + 1.0)
-      fill.close()
-    }
-    ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * coverage))
-    ctx.fill_path(fill)
+    fill_span_row(ctx, paths, color, y, coverage)
   }
 }
 
@@ -276,6 +287,55 @@ fn recover_interior_spans(
 }
 
 ///|
+fn recover_boundary_span(
+  target : @canvas.Canvas,
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  color : @canvas.Color,
+  width : Double,
+  plot : PlotBox,
+) -> Bool {
+  guard width > 0.0 && width < 1.0 && paths is [[first, last]] else {
+    return false
+  }
+  // The rounded bottom can appear a full row below the top of a shorter plot.
+  guard plot.height >= 1.0 else { return false }
+  let y = first.y
+  let bottom = plot.top + plot.height
+  guard y.is_finite() &&
+    y == y.floor() &&
+    y == last.y &&
+    (y == plot.top || y == bottom) else {
+    return false
+  }
+  let row = if y == plot.top { y } else { y - 1.0 }
+  guard row >= 0.0 &&
+    row + 1.0 <= target.height.to_double() &&
+    row >= plot.top &&
+    row + 1.0 <= bottom else {
+    return false
+  }
+  let dx = last.x - first.x
+  guard dx > 0.0 &&
+    dx.is_finite() &&
+    (dx * dx).sqrt() == dx &&
+    max_num(first.x, max_num(0.0, plot.left)) <
+    min_num(last.x, min_num(target.width.to_double(), plot.left + plot.width)) else {
+    return false
+  }
+  let half = width * 0.5
+  // With unit normals the butt outline has only two non-horizontal edges.
+  // Canvas drops both before AA when their start and end bins coincide.
+  guard half > 0.0 && (y - half - 0.5).ceil() == (y + half - 0.5).ceil() else {
+    return false
+  }
+  // Only the inside half fits the clip. Keep its coverage directly, even
+  // when adding half to y would round back to y.
+  fill_span_row(ctx, paths, color, row, half)
+  true
+}
+
+///|
 fn stroke_series(
   target : @canvas.Canvas,
   ctx : @canvas.Context,
@@ -289,11 +349,15 @@ fn stroke_series(
   if recover_interior_spans(target, ctx, paths, style.color, width, plot) {
     return
   }
-  let path = @canvas.Path2D::new()
   let recover_top = dpr == 1.0 &&
     style.width <= 1.0 &&
     plot.height >= 1.0 &&
     paths.any(points => is_top_span(points, plot.top))
+  if !recover_top &&
+    recover_boundary_span(target, ctx, paths, style.color, width, plot) {
+    return
+  }
+  let path = @canvas.Path2D::new()
   if recover_top && paths.all(points => is_top_span(points, plot.top)) {
     // Canvas bins stroke edges with ceil(y - 0.5) before AA. With only
     // these horizontal edges it misses the inside half of the stroke.

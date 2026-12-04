@@ -36,6 +36,147 @@ fn stroke(
 }
 
 ///|
+fn is_top_span(points : Array[Point], top : Double) -> Bool {
+  points[0].y == top &&
+  points[points.length() - 1].y == top &&
+  points.all(point => point.y == top)
+}
+
+///|
+fn fill_top_spans(
+  ctx : @canvas.Context,
+  path : @canvas.Path2D,
+  style : Series,
+) -> Unit {
+  let { r, g, b, a, } = style.color
+  ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * style.width * 0.5))
+  ctx.fill_path(path)
+}
+
+///|
+fn restore_top_spans(
+  target : @canvas.Canvas,
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  path : @canvas.Path2D,
+  style : Series,
+  plot : PlotBox,
+) -> Unit {
+  let left = plot.left.floor().to_int()
+  let right = (plot.left + plot.width).ceil().to_int()
+  let spans : Array[(Double, Double)] = []
+  let ordinary = FixedArray::make(right - left, false)
+  for points in paths {
+    // The projected paths run in increasing X. Canvas 0.9.2's miter
+    // offset is bounded by ten half-widths. Include an extra pixel for
+    // rounding at the clip and decline columns another path could reach.
+    let start = points[0].x
+    let end = points[points.length() - 1].x
+    if is_top_span(points, plot.top) {
+      if spans.last() is Some((first, last)) && start <= last {
+        spans[spans.length() - 1] = (first, max_num(last, end))
+      } else {
+        spans.push((start, end))
+      }
+    } else {
+      let pad = 5.0 * style.width + 1.0
+      let from = max_num(left.to_double(), (start - pad).floor()).to_int()
+      let to = min_num(right.to_double(), (end + pad).ceil()).to_int()
+      for x in from..<to {
+        ordinary[x - left] = true
+      }
+    }
+  }
+  let offset = (plot.top.to_int() * target.width + left) * 4
+  let before = FixedArray::makei((right - left) * 4, i => {
+    target.pixels[offset + i]
+  })
+  // Keep Canvas's combined stroke and its global edge bins. In particular
+  // a width-one top span can already have ink when another path opens the
+  // first scanline. Only recover complete spans whose columns are untouched.
+  stroke(ctx, path, style.color, style.width)
+  let recovered = @canvas.Path2D::new()
+  let mut added = false
+  let mut index = 0
+  while index < spans.length() {
+    let first = index
+    let (start, end) = spans[index]
+    let mut last_col = end.ceil().to_int()
+    index += 1
+    // Keep separate fractional spans as separate rectangles, but decide
+    // coverage together if they share a pixel column.
+    while index < spans.length() && spans[index].0.floor().to_int() < last_col {
+      last_col = spans[index].1.ceil().to_int()
+      index += 1
+    }
+    let mut untouched = true
+    for x in start.floor().to_int()..<last_col {
+      let col = x - left
+      let i = col * 4
+      if ordinary[col] ||
+        before[i] != target.pixels[offset + i] ||
+        before[i + 1] != target.pixels[offset + i + 1] ||
+        before[i + 2] != target.pixels[offset + i + 2] ||
+        before[i + 3] != target.pixels[offset + i + 3] {
+        untouched = false
+        break
+      }
+    }
+    if untouched {
+      for i in first..<index {
+        let (start, end) = spans[i]
+        recovered.rect(start, plot.top, end - start, 1)
+      }
+      added = true
+    }
+  }
+  if added {
+    fill_top_spans(ctx, recovered, style)
+  }
+}
+
+///|
+fn stroke_series(
+  target : @canvas.Canvas,
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  style : Series,
+  plot : PlotBox,
+  dpr : Double,
+) -> Unit {
+  guard !paths.is_empty() else { return }
+  let path = @canvas.Path2D::new()
+  let recover_top = dpr == 1.0 &&
+    style.width <= 1.0 &&
+    plot.height >= 1.0 &&
+    paths.any(points => is_top_span(points, plot.top))
+  if recover_top && paths.all(points => is_top_span(points, plot.top)) {
+    // Canvas bins stroke edges with ceil(y - 0.5) before AA. With only
+    // these horizontal edges it misses the inside half of the stroke.
+    for points in paths {
+      let start = points[0].x
+      let end = points[points.length() - 1].x
+      path.rect(start, plot.top, end - start, 1)
+    }
+    fill_top_spans(ctx, path, style)
+    return
+  }
+  for points in paths {
+    let first = points[0]
+    path.move_to(first.x, first.y)
+    for index in 1..<points.length() {
+      let point = points[index]
+      path.line_to(point.x, point.y)
+    }
+  }
+  if recover_top {
+    restore_top_spans(target, ctx, paths, path, style, plot)
+  } else {
+    stroke(ctx, path, style.color, style.width * dpr)
+  }
+}
+
+///|
 fn pixel(value : Double) -> Double {
   (value + 0.5).floor()
 }
@@ -478,17 +619,14 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     self.draw_singleton(ctx)
   } else {
     for series_index, paths in layout.paths {
-      let path = @canvas.Path2D::new()
-      for points in paths {
-        let first = points[0]
-        path.move_to(first.x, first.y)
-        for index in 1..<points.length() {
-          let point = points[index]
-          path.line_to(point.x, point.y)
-        }
-      }
-      let style = self.series[series_index]
-      stroke(ctx, path, style.color, style.width * dpr)
+      stroke_series(
+        target,
+        ctx,
+        paths,
+        self.series[series_index],
+        layout.plot,
+        dpr,
+      )
       if self.x.length() >= 2 &&
         !self.show_isolated_points.is_empty() &&
         self.show_isolated_points[series_index] &&

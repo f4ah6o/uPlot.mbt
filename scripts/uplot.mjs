@@ -430,7 +430,7 @@ async function mutationCheck(browser, url, config) {
   const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
   const files = [
     'moon.mod', 'moon.pkg', 'numeric.mbt', 'range_y.mbt', 'chart.mbt', 'coordinates.mbt',
-    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'bridge', 'support',
+    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'sample_union.mbt', 'bridge', 'support',
   ];
   let server;
   try {

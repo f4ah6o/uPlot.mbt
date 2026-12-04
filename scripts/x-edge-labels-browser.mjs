@@ -129,8 +129,117 @@ export async function checkXEdgeLabels(browser, url) {
       }
       assert.deepEqual(js.map(frame => frame.mask), wasm.map(frame => frame.mask));
       console.log(`PASS JS and WasmGC DPR ${dpr}: both full X edge label masks and pinned upstream geometry`);
+      checkCollisionMasks(await page.evaluate(captureXEdgeCollisions, dpr), dpr);
+      console.log(`PASS JS and WasmGC DPR ${dpr}: both tight X edges preserve clipped masks and adjacent ink`);
     } finally {
       await page.close();
     }
+  }
+}
+
+async function captureXEdgeCollisions(dpr) {
+  const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+  const font = await loadFont();
+  const stamp = 1_700_000_100;
+  const axis = { title: '', size: 36, titleSize: 0, spacing: 140, fontSize: 12 };
+  const rows = [];
+  for (const target of ['js', 'wasm-gc']) {
+    const renderer = await loadRenderer(target, font);
+    const canvas = document.createElement('canvas');
+    try {
+      function prepare(width, spacing) {
+        renderer.prepare({
+          width, height: 240, dpr,
+          xAxis: { ...axis, spacing }, yAxis: { ...axis, size: 14 },
+          series: [{ color: '#005adc', width: 2 }], operations: [],
+        }, canvas);
+        renderer.create();
+        if (!renderer.setData(
+          Array.from({ length: 9 }, (_, i) => stamp + (i - 4) * 25),
+          [[1, 2, 3, 2, 1, 2, 3, 2, 1]],
+        )) throw new Error('Expected collision fixture data');
+      }
+
+      function capture(domain) {
+        if (!renderer.setView(domain, [0, 4])) throw new Error('Expected collision fixture view');
+        renderer.draw();
+        const { plot, x_ticks: ticks } = renderer.layout();
+        const { width, height } = canvas;
+        const y0 = Math.ceil(plot.top + plot.height + 9 * dpr);
+        const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+        function mask(left, right) {
+          const pixels = [];
+          for (let y = y0; y < height; y++) {
+            for (let x = left; x < right; x++) {
+              const coverage = 255 - data[(y * width + x) * 4];
+              if (coverage) pixels.push([x, y - y0, coverage]);
+            }
+          }
+          return pixels;
+        }
+        return { ticks, width, mask };
+      }
+
+      for (const side of ['left', 'right']) {
+        const left = side === 'left';
+        // Use Astra's exact right-hand fixture. The slightly narrower left
+        // fixture makes the proposed movement intersect painted columns too.
+        const width = left ? 470 : 486;
+        prepare(width, 95);
+        const edge = capture(left ? [stamp, stamp + 100] : [stamp - 100, stamp]);
+        const fromEdge = left ? edge.ticks : edge.ticks.toReversed();
+        const [outer, neighbor, next] = fromEdge;
+        if (outer?.value !== stamp || neighbor?.value !== stamp + (left ? 25 : -25) || !next) {
+          throw new Error('Expected outer label and immediate X neighbor');
+        }
+        const split = Math.ceil((neighbor.position + next.position) / 2);
+        const actual = left ? edge.mask(0, split) : edge.mask(split, edge.width);
+
+        prepare(width, 190);
+        function centered(tick) {
+          const ref = capture([tick.value - 25, tick.value + 25]);
+          const [first, center, last] = ref.ticks;
+          if (ref.ticks.length !== 3 || center?.value !== tick.value || center.label !== tick.label) {
+            throw new Error('Expected independent centered reference label');
+          }
+          const lo = Math.ceil((first.position + center.position) / 2);
+          const hi = Math.ceil((center.position + last.position) / 2);
+          const shift = tick.position - center.position;
+          const mask = ref.mask(lo, hi);
+          if (!Number.isInteger(shift) || !mask.length || mask.some(([x]) => x <= lo || x >= hi - 1)) {
+            throw new Error('Expected uncut same-phase reference ink');
+          }
+          return mask.map(([x, y, coverage]) => [x + shift, y, coverage]);
+        }
+
+        rows.push({ target, side, width: edge.width, actual,
+          outer: centered(outer), neighbor: centered(neighbor) });
+      }
+    } finally {
+      renderer.destroy();
+    }
+  }
+  return rows;
+}
+
+function checkCollisionMasks(rows, dpr) {
+  const bounds = mask => [Math.min(...mask.map(([x]) => x)), Math.max(...mask.map(([x]) => x))];
+  for (const { target, side, width, actual, outer, neighbor } of rows) {
+    const name = `${target} ${side} collision DPR ${dpr}`;
+    const left = side === 'left';
+    const [lo, hi] = bounds(outer);
+    const [nearLo, nearHi] = bounds(neighbor);
+    const shift = left ? -lo : width - 1 - hi;
+    const visible = outer.filter(([x]) => x >= 0 && x < width);
+    assert.ok(visible.length > 0 && visible.length < outer.length, `${name} clips`);
+    assert.ok(left ? hi < nearLo : lo > nearHi, `${name} starts separated`);
+    const neighborPixels = new Set(neighbor.map(([x, y]) => `${x},${y}`));
+    assert.ok(outer.some(([x, y]) => neighborPixels.has(`${x + shift},${y}`)),
+      `${name} an inward fit would overlay painted pixels`);
+
+    // Compare every pixel in the pair's region. The references are separated
+    // at their original locations, so coverage needs no compositing.
+    const expected = [...visible, ...neighbor].sort(([ax, ay], [bx, by]) => ay - by || ax - bx);
+    assert.deepEqual(actual, expected, `${name} preserves clipped edge and unchanged neighbor`);
   }
 }

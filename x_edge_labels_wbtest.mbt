@@ -18,16 +18,31 @@ test "text without ink or a whole-pixel fit preserves the old mask" {
     let old = @canvas.Canvas::new(40, 26)
     let fit = @canvas.Canvas::new(40, 26)
     text(old.context(), font, 12, label, 10.25, 0, Center, Top)
-    text(fit.context(), font, 12, label, 10.25, 0, Center, Top, fit_x=true)
+    let pen = fit.context()
+    let outline = text_outline(
+      pen,
+      font,
+      12,
+      label,
+      10.25,
+      0,
+      Center,
+      Top,
+      false,
+    )
+    outline.paint(pen, outline.fit_offset(pen))
     assert_true(fit.pixels == old.pixels, msg=label)
     assert_eq(old.pixels.any(byte => byte != b'\x00'), label.length() > 1)
   }
 }
 
 ///|
-test "only the outside X labels can move while the tick geometry stays put" {
+fn check_x_label_placements(
+  pixel_width : Int32,
+  labels : Array[(String, Double, Double)],
+) -> Unit raise {
   let chart = Chart::new(
-    240,
+    pixel_width.to_double() / 1.25,
     160,
     1.25,
     Axis::new("Horizontal", 36, 50),
@@ -36,33 +51,77 @@ test "only the outside X labels can move while the tick geometry stays put" {
     @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
   )
   chart.set_data([0, 5, 10], [[Value(1), Value(3), Value(2)]])
-  let label = "1,700,000,100"
   let layout = chart.layout()
   let ticks = layout.x_ticks
-  // Put the same string at three separated positions, including an interior
-  // tick close enough to clip. Only the first and last entries are eligible.
   ticks.clear()
-  ticks.push({ value: 0, label, position: 5.5, })
-  ticks.push({ value: 1, label, position: 47.5, })
-  ticks.push({ value: 2, label, position: 289.5, })
-  let { plot, .. } = layout
+  for index, entry in labels {
+    let (label, original_x, _) = entry
+    ticks.push({ value: index.to_double(), label, position: original_x, })
+  }
   chart.current = layout
   let before = @json.ToJson::to_json(chart.layout())
   let actual = chart.draw()
   assert_eq(@json.ToJson::to_json(chart.layout()), before)
-  for i, tick in ticks {
-    ticks[i] = { ..tick, label: "", }
+  for index, tick in ticks {
+    ticks[index] = { ..tick, label: "", }
   }
   let expected = chart.draw()
+  let { plot, .. } = layout
   let y = plot.top +
     plot.height +
     pixel(TICK_SIZE * 1.25) +
     pixel(TICK_GAP * 1.25)
   let pen = expected.context()
-  // These positions put the measured Cousine ink against each backing edge
-  // and keep the same half-pixel phase as the original tick centers.
-  for x in [57.5, 47.5, 241.5] {
-    text(pen, chart.font, 15, label, x, y, Center, Top)
+  for entry in labels {
+    let (label, _, expected_x) = entry
+    text(pen, chart.font, 15, label, expected_x, y, Center, Top)
   }
   assert_true(actual.pixels == expected.pixels)
+}
+
+///|
+test "outer labels move only when their adjacent label leaves room" {
+  let label = "1,700,000,100"
+  // The tight left pair has separate original masks. A fitted left label
+  // reaches the interior label, while the right label still has room.
+  check_x_label_placements(400, [
+    (label, 5.5, 5.5),
+    (label, 124.5, 124.5),
+    (label, 389.5, 341.5),
+  ])
+  check_x_label_placements(400, [
+    (label, 5.5, 57.5),
+    (label, 270.5, 270.5),
+    (label, 389.5, 389.5),
+  ])
+  check_x_label_placements(400, [
+    (label, 5.5, 57.5),
+    (label, 200.5, 200.5),
+    (label, 389.5, 341.5),
+  ])
+  // Even an interior tick close enough to clip stays centered.
+  check_x_label_placements(400, [
+    ("", 4.5, 4.5),
+    (label, 5.5, 5.5),
+    (label, 389.5, 341.5),
+  ])
+}
+
+///|
+test "two outer labels check their proposed placements together" {
+  let label = "1,700,000,100"
+  // Each move fits beside the other's original mask, but the two full
+  // masks cannot fit together on this backing store.
+  check_x_label_placements(200, [(label, 5.5, 5.5), (label, 189.5, 189.5)])
+  check_x_label_placements(300, [(label, 5.5, 57.5), (label, 289.5, 241.5)])
+}
+
+///|
+test "sole labels and inkless neighbors allow independent fit" {
+  let label = "1,700,000,100"
+  check_x_label_placements(200, [(label, 5.5, 57.5)])
+  check_x_label_placements(200, [(label, 189.5, 141.5)])
+  check_x_label_placements(200, [(label, 5.5, 57.5), (" ", 60.5, 60.5)])
+  check_x_label_placements(200, [("", 140.5, 140.5), (label, 189.5, 141.5)])
+  check_x_label_placements(200, [])
 }

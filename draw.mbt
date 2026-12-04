@@ -51,8 +51,34 @@ fn text(
   align : TextAlign,
   baseline : TextBaseline,
   vertical~ : Bool = false,
-  fit_x~ : Bool = false,
 ) -> Unit {
+  text_outline(ctx, font, size, label, x, y, align, baseline, vertical).paint(
+    ctx, 0,
+  )
+}
+
+///|
+priv struct TextOutline {
+  path : @canvas.Path2D
+  matrix : @canvas.Matrix2D
+  left : Double
+  top : Double
+  right : Double
+  bottom : Double
+}
+
+///|
+fn text_outline(
+  ctx : @canvas.Context,
+  font : @font.TTFont,
+  size : Double,
+  label : String,
+  x : Double,
+  y : Double,
+  align : TextAlign,
+  baseline : TextBaseline,
+  vertical : Bool,
+) -> TextOutline {
   ctx.set_font(font, size)
   let metrics = ctx.measure_text(label)
   let left = match align {
@@ -95,26 +121,6 @@ fn text(
   } else {
     @canvas.Matrix2D::of(1, 0, 0, 1, x, y)
   }
-  paint_text_outline(ctx, outline, matrix, fit_x)
-}
-
-///|
-fn text_fit_offset(left : Double, right : Double, width : Double) -> Double {
-  guard left < right else { return 0 }
-  let min_offset = -left.floor()
-  let max_offset = width - right.ceil()
-  guard min_offset <= max_offset else { return 0 }
-  min_num(max_num(0, min_offset), max_offset)
-}
-
-///|
-fn paint_text_outline(
-  ctx : @canvas.Context,
-  outline : @canvas.Path2D,
-  matrix : @canvas.Matrix2D,
-  fit_x : Bool,
-) -> Unit {
-  let canvas_width = ctx.canvas.width.to_double()
   let mut left = @double.infinity
   let mut top = ctx.canvas.height.to_double()
   let mut right = @double.neg_infinity
@@ -127,13 +133,82 @@ fn paint_text_outline(
       bottom = max_num(bottom, y)
     }
   }
+  { path: outline, matrix, left, top, right, bottom, }
+}
+
+///|
+fn text_fit_offset(left : Double, right : Double, width : Double) -> Double {
+  guard left < right else { return 0 }
+  let min_offset = -left.floor()
+  let max_offset = width - right.ceil()
+  guard min_offset <= max_offset else { return 0 }
+  min_num(max_num(0, min_offset), max_offset)
+}
+
+///|
+fn TextOutline::fit_offset(self : TextOutline, ctx : @canvas.Context) -> Double {
+  guard self.top < self.bottom else { return 0 }
+  text_fit_offset(self.left, self.right, ctx.canvas.width.to_double())
+}
+
+///|
+// The same rounded bounds size the raster mask, so no painted column can
+// escape this interval. Only the visible part of each mask can collide.
+fn TextOutline::columns(
+  self : TextOutline,
+  ctx : @canvas.Context,
+  dx : Double,
+) -> (Double, Double)? {
+  guard self.left < self.right &&
+    max_num(0, self.top.floor()) <
+    min_num(ctx.canvas.height.to_double(), self.bottom.ceil()) else {
+    return None
+  }
+  let left = max_num(0, self.left.floor() + dx)
+  let right = min_num(ctx.canvas.width.to_double(), self.right.ceil() + dx)
+  if left < right {
+    Some((left, right))
+  } else {
+    None
+  }
+}
+
+///|
+fn columns_touch(a : (Double, Double)?, b : (Double, Double)?) -> Bool {
+  match (a, b) {
+    (Some((left_a, right_a)), Some((left_b, right_b))) =>
+      left_a <= right_b && left_b <= right_a
+    _ => false
+  }
+}
+
+///|
+fn TextOutline::fit_away_from(
+  self : TextOutline,
+  ctx : @canvas.Context,
+  neighbor : (Double, Double)?,
+) -> Double {
+  let dx = self.fit_offset(ctx)
+  if dx != 0 && columns_touch(self.columns(ctx, dx), neighbor) {
+    0
+  } else {
+    dx
+  }
+}
+
+///|
+fn TextOutline::paint(
+  self : TextOutline,
+  ctx : @canvas.Context,
+  dx : Double,
+) -> Unit {
+  let { path, matrix, left, top, right, bottom, } = self
   // Clip in the original coordinates and shift the finished mask. Integer
   // placement preserves the phase of the outline in the supersampled mask.
-  let dx = if fit_x { text_fit_offset(left, right, canvas_width) } else { 0 }
-  left = max_num(-dx, left.floor())
-  top = max_num(0, top.floor())
-  right = min_num(canvas_width - dx, right.ceil())
-  bottom = min_num(ctx.canvas.height.to_double(), bottom.ceil())
+  let left = max_num(-dx, left.floor())
+  let top = max_num(0, top.floor())
+  let right = min_num(ctx.canvas.width.to_double() - dx, right.ceil())
+  let bottom = min_num(ctx.canvas.height.to_double(), bottom.ceil())
   guard left < right && top < bottom else { return }
   let width = (right - left).to_int()
   let height = (bottom - top).to_int()
@@ -155,7 +230,7 @@ fn paint_text_outline(
     (matrix.e - left) * scale,
     (matrix.f - top) * scale,
   )
-  pen.fill_path(outline)
+  pen.fill_path(path)
   let mask = @canvas.Canvas::new(width, height)
   for row in 0..<height {
     for col in 0..<width {
@@ -173,6 +248,69 @@ fn paint_text_outline(
     }
   }
   ctx.draw_image(mask.to_image_data(), left + dx, top, smoothing=false)
+}
+
+///|
+fn Chart::draw_x_labels(
+  self : Chart,
+  ctx : @canvas.Context,
+  size : Double,
+  y : Double,
+) -> Unit {
+  let ticks = self.current.x_ticks
+  guard !ticks.is_empty() else { return }
+  fn outline(tick : PositionedTick) -> TextOutline {
+    text_outline(
+      ctx,
+      self.font,
+      size,
+      tick.label,
+      tick.position,
+      y,
+      Center,
+      Top,
+      false,
+    )
+  }
+  // Keep the first outline until its neighbor is known. After the first
+  // pair is painted, only the preceding label's columns are needed.
+  let mut previous = {
+    let first = outline(ticks[0])
+    guard ticks.length() > 1 else {
+      first.paint(ctx, first.fit_offset(ctx))
+      return
+    }
+    let second = outline(ticks[1])
+    let second_columns = second.columns(ctx, 0)
+    let first_dx = first.fit_away_from(ctx, second_columns)
+    if ticks.length() == 2 {
+      let second_dx = second.fit_away_from(ctx, first.columns(ctx, 0))
+      // Both moves can be safe against the original positions yet collide
+      // together. In that case keep both original placements.
+      if columns_touch(
+          first.columns(ctx, first_dx),
+          second.columns(ctx, second_dx),
+        ) {
+        first.paint(ctx, 0)
+        second.paint(ctx, 0)
+      } else {
+        first.paint(ctx, first_dx)
+        second.paint(ctx, second_dx)
+      }
+      return
+    }
+    first.paint(ctx, first_dx)
+    second.paint(ctx, 0)
+    second_columns
+  }
+  let last = ticks.length() - 1
+  for index in 2..<last {
+    let current = outline(ticks[index])
+    current.paint(ctx, 0)
+    previous = current.columns(ctx, 0)
+  }
+  let outer = outline(ticks[last])
+  outer.paint(ctx, outer.fit_away_from(ctx, previous))
 }
 
 ///|
@@ -276,22 +414,12 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let black = @canvas.Color::black()
   ctx.set_fill_style(black)
   let x_font = pixel(self.x_axis.font_size * dpr)
-  for index, tick in layout.x_ticks {
+  for tick in layout.x_ticks {
     let x = tick.position
     line(grid, x, top, x, bottom)
     line(marks, x, bottom, x, bottom + mark_size)
-    text(
-      ctx,
-      self.font,
-      x_font,
-      tick.label,
-      x,
-      bottom + mark_size + gap,
-      Center,
-      Top,
-      fit_x=index == 0 || index == layout.x_ticks.length() - 1,
-    )
   }
+  self.draw_x_labels(ctx, x_font, bottom + mark_size + gap)
   if !self.x_axis.title.is_empty() {
     text(
       ctx,

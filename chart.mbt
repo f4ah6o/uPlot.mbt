@@ -685,27 +685,65 @@ fn interpolate(a : Double, b : Double, t : Double, range : Range) -> Double {
 }
 
 ///|
+fn clipped_fraction(
+  a : Double,
+  b : Double,
+  t : Double,
+  range : Range,
+  endpoint : Double,
+  limit : Double,
+) -> Double {
+  let span = range.max - range.min
+  if a == b {
+    return (a - range.min) / span
+  }
+  // The limiting axis meets the boundary on the side of the outside endpoint.
+  if t == limit {
+    return if endpoint < range.min { 0.0 } else { 1.0 }
+  }
+  // Keep the interpolation relative to the visible minimum. A rounded
+  // absolute value can lose a substantial part of a narrow visible span.
+  let a_offset = a - range.min
+  let b_offset = b - range.min
+  let (offset, scaled_span) = if a_offset.is_finite() && b_offset.is_finite() {
+    (a_offset * (1.0 - t) + b_offset * t, span)
+  } else {
+    let base = range.min * 0.5
+    ((a * 0.5 - base) * (1.0 - t) + (b * 0.5 - base) * t, span * 0.5)
+  }
+  // Clamp before dividing so even enormous extrapolated offsets stay finite.
+  min_num(scaled_span, max_num(0, offset)) / scaled_span
+}
+
+///|
 fn clip_segment(
   a : Point,
   b : Point,
   x : Range,
   y : Range,
   plot : PlotBox,
+  linear : Bool,
 ) -> (Point, Point)? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
   let start = max_num(x0, y0)
   let stop = min_num(x1, y1)
   guard start < stop else { return None }
-  // Interpolation can round away from an exactly constant coordinate.
-  let constant_x = a.x == b.x
-  let constant_y = a.y == b.y
-  fn project(t) {
-    let x_value = if constant_x { a.x } else { interpolate(a.x, b.x, t, x) }
-    let y_value = if constant_y { a.y } else { interpolate(a.y, b.y, t, y) }
-    { x: x_position(plot, x, x_value), y: y_position(plot, y, y_value), }
+  fn project(t : Double, endpoint : Point, x_limit, y_limit) {
+    if linear && t > 0 && t < 1 {
+      let fx = clipped_fraction(a.x, b.x, t, x, endpoint.x, x_limit)
+      let fy = clipped_fraction(a.y, b.y, t, y, endpoint.y, y_limit)
+      return {
+        x: plot.left + plot.width * fx,
+        y: plot.top + plot.height * (1.0 - fy),
+      }
+    }
+    // Keep original samples and the existing stepped projection.
+    let xv = if a.x == b.x { a.x } else { interpolate(a.x, b.x, t, x) }
+    let yv = if a.y == b.y { a.y } else { interpolate(a.y, b.y, t, y) }
+    { x: x_position(plot, x, xv), y: y_position(plot, y, yv), }
   }
-  Some((project(start), project(stop)))
+  Some((project(start, a, x0, y0), project(stop, b, x1, y1)))
 }
 
 ///|
@@ -723,7 +761,7 @@ fn series_paths(
   let mut active : Array[Point]? = None
   let stepped = !(path_style is Linear)
   fn append_segment(from : Point, to : Point) {
-    match clip_segment(from, to, x_range, y_range, plot) {
+    match clip_segment(from, to, x_range, y_range, plot, !stepped) {
       Some((a, b)) if a != b =>
         match active {
           Some(path) if path[path.length() - 1] == a => path.push(b)

@@ -1822,6 +1822,57 @@ for (const target of ['js', 'wasm-gc']) {
     checkResize(renderer, canvas);
   });
 
+  test(`${target}: linear fill preparation is strict and atomic`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    const candidate = new Canvas();
+    const dimensions = candidate.dimensions();
+    const invalidStyles = [
+      ...[undefined, null, true, 1, {}, [], new String('red'), '', 'invalid', '#abcdz']
+        .map(fill => ({ fill })),
+      { fill: '#abc', pathStyle: 'stepAfter' },
+      { fill: 'transparent', pathStyle: 'stepBefore' },
+    ];
+    const withStyle = style => ({
+      ...config, series: config.series.map((series, i) => i === 0 ? style : series),
+    });
+    for (const invalid of invalidStyles) {
+      assert.throws(() => renderer.prepare(withStyle({ ...config.series[0], ...invalid }), candidate));
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(candidate.dimensions(), dimensions);
+      assert.deepEqual(renderer.layout(), before);
+      assert.equal(canvas.pixels, pixels);
+    }
+    // A failed attempt also leaves the prepared configuration available.
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+
+    const inherited = Object.assign(Object.create({ fill: undefined }), config.series[0]);
+    renderer.prepare(withStyle(inherited), canvas);
+    renderer.create();
+    renderer.apply(0);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+
+    const outer = {
+      ...config.series[0],
+      get fill() {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        renderer.draw();
+        return undefined;
+      },
+    };
+    renderer.prepare(withStyle(outer), candidate);
+    assert.equal(candidate.allocations, 0);
+    assert.deepEqual(renderer.layout(), before);
+    assert.deepEqual(canvas.pixels, pixels);
+  });
+
   test(`${target}: failed resize preserves layout, dimensions and drawn pixels`, async t => {
     const { renderer, canvas } = await setup(t, target);
     const layout = renderer.layout();

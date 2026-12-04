@@ -311,6 +311,9 @@ function wrapRenderer(target, api, renderer) {
       }
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
+          if (style != null && hasOwn(style, 'fill') && typeof style.fill !== 'string') {
+            throw new TypeError('fill must be a color string.');
+          }
           if (style != null && hasOwn(style, 'showIsolatedPoints') &&
               typeof style.showIsolatedPoints !== 'boolean') {
             throw new TypeError('showIsolatedPoints must be a boolean.');

@@ -124,6 +124,7 @@ pub struct Chart {
   priv x_label_format : XLabelFormat
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
+  priv fills : Array[@canvas.Color?]
   priv show_isolated_points : Array[Bool]
   priv font : @font.TTFont
   priv mut x : Array[Double]
@@ -244,7 +245,7 @@ pub fn Chart::new(
 
 ///|
 /// Configure the automatic Y range, X labels and per-series drawing options.
-/// Empty arrays default to false for both flags and Linear for path_styles.
+/// Empty arrays default to false flags, Linear paths and no fills.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -260,6 +261,7 @@ pub fn Chart::new_with_options(
   auto_y_from_crossing_segments~ : Bool = false,
   hide_overlapping_x_labels~ : Bool = false,
   x_label_format~ : XLabelFormat = Numeric,
+  fills~ : Array[@canvas.Color?] = [],
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -269,6 +271,16 @@ pub fn Chart::new_with_options(
   }
   guard path_styles.is_empty() || path_styles.length() == series.length() else {
     raise InvalidSeries
+  }
+  guard fills.is_empty() || fills.length() == series.length() else {
+    raise InvalidSeries
+  }
+  if !path_styles.is_empty() {
+    for index, fill in fills {
+      if fill is Some(_) && !(path_styles[index] is Linear) {
+        raise InvalidSeries
+      }
+    }
   }
   guard show_isolated_points.is_empty() ||
     show_isolated_points.length() == series.length() else {
@@ -308,6 +320,7 @@ pub fn Chart::new_with_options(
     x_label_format,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
+    fills: fills.copy(),
     show_isolated_points: show_isolated_points.copy(),
     font,
     x: [],

@@ -12,6 +12,7 @@ pub struct Case {
   priv x_label_format : @uplot.XLabelFormat
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
+  priv fills : Array[@canvas.Color?]
   show_isolated_points : Array[Bool]
   operations : Array[Operation]
 }
@@ -151,6 +152,27 @@ pub fn Case::parse(text : String) -> Case raise {
     Some(String("utcUnixSeconds")) => UtcUnixSeconds
     _ => raise InvalidFixture("invalid xLabelFormat")
   }
+  let path_styles : Array[@uplot.PathStyle] = styles.map(style => {
+    match optional_field(style, "pathStyle") {
+      None | Some(String("linear")) => Linear
+      Some(String("stepAfter")) => StepAfter
+      Some(String("stepBefore")) => StepBefore
+      _ => raise InvalidFixture("invalid pathStyle")
+    }
+  })
+  let mut fills : Array[@canvas.Color?] = []
+  for index, style in styles {
+    if optional_field(style, "fill") is Some(value) {
+      guard path_styles[index] is Linear else {
+        raise InvalidFixture("fill requires a linear path")
+      }
+      let color = @canvas.Color::parse(str(value))
+      if fills.is_empty() {
+        fills = Array::make(styles.length(), None)
+      }
+      fills[index] = Some(color)
+    }
+  }
   {
     width: number(field(config, "width")),
     height: number(field(config, "height")),
@@ -168,14 +190,8 @@ pub fn Case::parse(text : String) -> Case raise {
     hide_overlapping_x_labels: optional_bool(config, "hideOverlappingXLabels"),
     x_label_format,
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
-    path_styles: styles.map(style => {
-      match optional_field(style, "pathStyle") {
-        None | Some(String("linear")) => Linear
-        Some(String("stepAfter")) => StepAfter
-        Some(String("stepBefore")) => StepBefore
-        _ => raise InvalidFixture("invalid pathStyle")
-      }
-    }),
+    path_styles,
+    fills,
     show_isolated_points: styles.map(style => {
       optional_bool(style, "showIsolatedPoints")
     }),
@@ -200,6 +216,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     auto_y_from_crossing_segments=self.auto_y_from_crossing_segments,
     hide_overlapping_x_labels=self.hide_overlapping_x_labels,
     x_label_format=self.x_label_format,
+    fills=self.fills,
   )
 }
 

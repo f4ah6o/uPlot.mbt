@@ -88,3 +88,37 @@ test "common chart configuration accepts only the named X label formats" {
     assert_true(result, msg=value)
   }
 }
+
+///|
+test "common chart configuration requires a linear fill color string" {
+  let axis =
+    #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
+  fn parse(style : String) -> Case raise {
+    let json =
+      $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[{"color":"black","width":2\{style}}],"operations":[]}
+    Case::parse(json)
+  }
+  assert_true(parse("").fills.is_empty())
+  guard parse(",\"fill\":\"#11c6d277\"").fills is [Some(alpha)] else {
+    fail("expected alpha color")
+  }
+  assert_eq(alpha.a, 119.0 / 255.0)
+  guard parse(",\"fill\":\"transparent\"").fills is [Some(transparent)] else {
+    fail("expected transparent color")
+  }
+  assert_eq(transparent.a, 0.0)
+  for
+    style in [
+      ",\"fill\":null", ",\"fill\":true", ",\"fill\":1", ",\"fill\":{}", ",\"fill\":[]",
+      ",\"fill\":\"invalid\"", ",\"fill\":\"#abc\",\"pathStyle\":\"stepAfter\"",
+      ",\"fill\":\"transparent\",\"pathStyle\":\"stepBefore\"",
+    ] {
+    let rejected = try {
+      ignore(parse(style))
+      false
+    } catch {
+      _ => true
+    }
+    assert_true(rejected, msg=style)
+  }
+}

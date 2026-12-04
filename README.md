@@ -70,6 +70,19 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 </script>
 ```
 
+### 直線系列の塗りつぶし
+
+ブラウザ、静的バンドル、native の JSON 設定では、直線系列に `"fill": "#11c6d277"` のような色文字列を指定すると、折れ線と Y=0 の間を単色で塗りつぶします。
+色には線色と同じ形式を使えます。アルファ付きの色や `"transparent"` も指定できます。
+省略時は塗りつぶしを行いません。色として解釈できない文字列や、明示的な `null`、JavaScript の `undefined` など、文字列以外の値は拒否します。
+
+線が 0 をまたぐ場合は、正側と負側のそれぞれで線と 0 の間を塗ります。
+`undefined` のサンプルは飛ばし、`null` で区間を分けます。`spanGaps: true` の系列では `null` の前後もつなぎます。
+幅のない区間は塗りません。塗りは XY の表示範囲でクリップされ、Y の自動範囲には影響しません。
+線が表示範囲の上下に外れていても、線と Y=0 の間が表示範囲と重なれば塗りが見えます。
+系列ごとに塗りを線の直前に描画し、系列の描画順を維持します。
+このオプションは `linear` 専用です。階段線、積み上げ、基準値の指定には対応していません。
+
 ### ブラウザと native の孤立点
 
 ブラウザ、静的バンドル、native の JSON 設定では、系列に `"showIsolatedPoints": true` を指定すると、孤立点を系列色の丸で表示します。
@@ -264,12 +277,13 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`fills` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
 - `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
+- `fills` には系列ごとの `Color?` を並べます。空配列または各スロットの `None` は塗りなしです。空でない配列の長さが系列数と異なる場合や、階段線に `Some(color)` を指定した場合は `InvalidSeries` になります。
 - `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `auto_y_from_crossing_segments=true` は、[X 表示区間をまたぐ線分からの Y 自動範囲](#x-表示区間をまたぐ線分からの-y-自動範囲)を有効にします。既定値は `false` です。
 - `hide_overlapping_x_labels=true` は、[重なる X 軸ラベルの非表示](#重なる-x-軸ラベルの非表示)を有効にします。既定値は `false` です。

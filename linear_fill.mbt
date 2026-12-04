@@ -101,8 +101,8 @@ fn Chart::draw_series_fill(
   let x_span = x_range.max - x_range.min
   let y_span = y_range.max - y_range.min
   let fill_to = self.fill_baselines[index]
-  let (baseline, custom_baseline) = if fill_to == 0.0 ||
-    self.bar_half_width is Some(_) {
+  let bar_width = self.bar_width_at(index)
+  let (baseline, custom_baseline) = if fill_to == 0.0 || bar_width is Some(_) {
     // Preserve the original calculation for the default (both zero signs).
     (fill_limit(-y_range.min / y_span), None)
   } else {
@@ -356,7 +356,7 @@ fn Chart::draw_series_fill(
     paint_slab(frontier, last, None)
   }
 
-  if self.bar_half_width is Some(half) {
+  if bar_width is Some(half) {
     for row, center in self.x {
       let left = bar_left_edge(self.x, row, half)
       if left >= x_range.max {

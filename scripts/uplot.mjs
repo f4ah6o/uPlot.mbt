@@ -29,6 +29,7 @@ import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkBrowserBars, checkNativeBars } from './bars.mjs';
+import { checkBrowserMixedBars } from './mixed-bars-browser.mjs';
 import { checkLinearFill, checkLinearFillTo } from './linear-fill-browser.mjs';
 import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
 import { checkBrowserHiddenAxes, checkNativeHiddenAxes } from './hidden-axes.mjs';
@@ -584,6 +585,7 @@ if (command === 'demo') {
         await checkLinearFill(browser, server.url);
         await checkLinearFillTo(browser, server.url);
         await checkBrowserBars(browser, server.url);
+        await checkBrowserMixedBars(browser, server.url);
         await checkBrowserAxisGrid(browser, server.url);
         await checkBrowserHiddenAxes(browser, server.url);
         await checkBrowserAxisTicks(browser, server.url);

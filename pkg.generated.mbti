@@ -45,6 +45,7 @@ pub struct Chart {
 }
 pub fn Chart::draw(Self) -> @canvas.Canvas
 pub fn Chart::enable_bars(Self, Double) -> Unit raise ChartError
+pub fn Chart::enable_series_bars(Self, Int32, Double) -> Unit raise ChartError
 pub fn Chart::layout(Self) -> Layout
 pub fn Chart::nearest_series_sample(Self, Int32, Double, Double) -> (Int32, Double, Double)?
 pub fn Chart::nearest_x_sample(Self, Double) -> (Int32, Double)?

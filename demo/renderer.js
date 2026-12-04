@@ -475,26 +475,35 @@ function wrapRenderer(target, api, renderer) {
       if (!isCurrent(generation)) return;
       const input = encodeInput(serialized);
       if (!isCurrent(generation)) return;
-      const parsed = api.parse_case(input);
-      if (!isCurrent(generation)) return;
       const serializedConfig = JSON.parse(serialized);
       if (!isCurrent(generation)) return;
-      const serializedStyle = serializedConfig.series[0];
-      const bars = serializedStyle != null && hasOwn(serializedStyle, 'pathStyle') && serializedStyle.pathStyle === 'bars';
-      let barSeries;
-      if (bars) {
-        // Require a primitive bar width in the cloned input as well as in JSON.
-        barSeries = accepted.series;
-        const sourceStyle = barSeries?.[0];
-        if (sourceStyle != null && hasOwn(sourceStyle, 'dash')) {
-          throw new TypeError('dash is only supported for line series.');
-        }
-        if (sourceStyle == null || !hasOwn(sourceStyle, 'barWidthX') || !Number.isFinite(sourceStyle.barWidthX)) {
-          throw new TypeError('barWidthX must be a finite positive number.');
-        }
-      } else if (Array.isArray(accepted.series)) {
-        // Check the cloned line fields that JSON can drop or unbox.
-        for (const style of accepted.series) {
+      const barIndex = Array.isArray(serializedConfig?.series) ? serializedConfig.series.findIndex(
+        style => style != null && hasOwn(style, 'pathStyle') && style.pathStyle === 'bars',
+      ) : -1;
+      const bars = barIndex !== -1;
+      if (bars && serializedConfig.series.length > 2) {
+        throw new TypeError('Mixed charts require one bar and one line series.');
+      }
+      const parsed = api.parse_case(input);
+      if (!isCurrent(generation)) return;
+      if (Array.isArray(accepted.series)) {
+        for (let index = 0; index < accepted.series.length; index++) {
+          const style = accepted.series[index];
+          if (index === barIndex) {
+            if (style != null && hasOwn(style, 'dash')) {
+              throw new TypeError('dash is only supported for line series.');
+            }
+            // Require a primitive bar width in the cloned input as well as in JSON.
+            if (style == null || !hasOwn(style, 'barWidthX') || !Number.isFinite(style.barWidthX)) {
+              throw new TypeError('barWidthX must be a finite positive number.');
+            }
+            if (serializedConfig.series.length > 1 &&
+                Object.keys(style).some(key => !['color', 'width', 'pathStyle', 'barWidthX', 'fill'].includes(key))) {
+              throw new TypeError('Mixed bars accept only color, width, pathStyle, barWidthX and fill.');
+            }
+            continue;
+          }
+          // Check the cloned line fields that JSON can drop or unbox.
           validateLinePoints(style);
           if (style != null && hasOwn(style, 'dash')) {
             const lengths = style.dash;
@@ -540,7 +549,7 @@ function wrapRenderer(target, api, renderer) {
       if (!allocation) return;
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
-      config = { series: bars ? barSeries : accepted.series, operations };
+      config = { series: accepted.series, operations };
       preparedSize = size;
       canvas = nextCanvas;
       context = nextContext;

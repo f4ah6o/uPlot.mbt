@@ -842,23 +842,21 @@ fn Chart::draw_series_points(
 }
 
 ///|
-fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
+fn Chart::draw_singleton(
+  self : Chart,
+  ctx : @canvas.Context,
+  index : Int32,
+) -> Unit {
   let { plot, x_range, y_range, .. } = self.current
   let x = self.x[0]
   guard x >= x_range.min && x <= x_range.max else { return }
-  let center_x = x_position(plot, x_range, x)
-  for index, samples in self.values {
-    if self.series_visible[index] &&
-      samples[0] is Value(y) &&
-      y >= y_range.min &&
-      y <= y_range.max {
-      self.paint_sample_dot(
-        ctx,
-        index,
-        center_x,
-        y_position(plot, y_range, y, reverse_y=self.reverse_y),
-      )
-    }
+  if self.values[index][0] is Value(y) && y >= y_range.min && y <= y_range.max {
+    self.paint_sample_dot(
+      ctx,
+      index,
+      x_position(plot, x_range, x),
+      y_position(plot, y_range, y, reverse_y=self.reverse_y),
+    )
   }
 }
 
@@ -994,49 +992,46 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   ctx.begin_path()
   ctx.rect(left, top, width, height)
   ctx.clip()
-  if self.bar_half_width is Some(_) {
-    if self.series_visible[0] {
-      let color = if !self.fills.is_empty() && self.fills[0] is Some(fill) {
+  for series_index, paths in layout.paths {
+    guard self.series_visible[series_index] else { continue }
+    if self.bar_width_at(series_index) is Some(_) {
+      let color = if self.fills.get(series_index) is Some(Some(fill)) {
         fill
       } else {
-        self.series[0].color
+        self.series[series_index].color
       }
-      self.draw_series_fill(target, 0, color)
+      self.draw_series_fill(target, series_index, color)
+      continue
     }
-  } else if self.x.length() == 1 {
-    self.draw_singleton(ctx)
-  } else {
-    for series_index, paths in layout.paths {
-      if !self.fills.is_empty() &&
-        self.fills[series_index] is Some(color) &&
-        self.series_visible[series_index] {
-        self.draw_series_fill(target, series_index, color)
-      }
-      let dashed_paths = match self.line_dashes.get(series_index) {
-        Some(Some(dash)) if !paths.is_empty() &&
-          self.series[series_index].width > 0 =>
-          self.dashed_paths(series_index, dash)
-        _ => None
-      }
-      stroke_series(
-        target,
-        ctx,
-        dashed_paths.unwrap_or(paths),
-        self.series[series_index],
-        layout.plot,
-        dpr,
-        dashed=dashed_paths is Some(_),
-      )
-      guard self.x.length() >= 2 && self.series_visible[series_index] else {
-        continue
-      }
-      if self.show_points[series_index] {
-        self.draw_series_points(ctx, series_index)
-      } else if !self.show_isolated_points.is_empty() &&
-        self.show_isolated_points[series_index] &&
-        (self.span_gaps.is_empty() || !self.span_gaps[series_index]) {
-        self.draw_isolated_points(ctx, series_index)
-      }
+    if self.x.length() == 1 {
+      self.draw_singleton(ctx, series_index)
+      continue
+    }
+    if !self.fills.is_empty() && self.fills[series_index] is Some(color) {
+      self.draw_series_fill(target, series_index, color)
+    }
+    let dashed_paths = match self.line_dashes.get(series_index) {
+      Some(Some(dash)) if !paths.is_empty() &&
+        self.series[series_index].width > 0 =>
+        self.dashed_paths(series_index, dash)
+      _ => None
+    }
+    stroke_series(
+      target,
+      ctx,
+      dashed_paths.unwrap_or(paths),
+      self.series[series_index],
+      layout.plot,
+      dpr,
+      dashed=dashed_paths is Some(_),
+    )
+    guard self.x.length() >= 2 else { continue }
+    if self.show_points[series_index] {
+      self.draw_series_points(ctx, series_index)
+    } else if !self.show_isolated_points.is_empty() &&
+      self.show_isolated_points[series_index] &&
+      (self.span_gaps.is_empty() || !self.span_gaps[series_index]) {
+      self.draw_isolated_points(ctx, series_index)
     }
   }
   ctx.restore()

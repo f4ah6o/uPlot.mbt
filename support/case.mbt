@@ -20,6 +20,7 @@ pub struct Case {
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
   priv line_dashes : Array[@uplot.LineDash?]
+  priv bar_series_index : Int32
   priv bar_width_x : Double?
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
@@ -206,34 +207,70 @@ pub fn Case::parse(text : String) -> Case raise {
     Some(String("utcUnixSecondsDateTime")) => UtcUnixSecondsDateTime
     _ => raise InvalidFixture("invalid xLabelFormat")
   }
-  let bar_width_x = match styles {
-    [style] if optional_field(style, "pathStyle") is Some(String("bars")) => {
+  let mut bar_series_index = -1
+  let mut bar_width_x = None
+  let mixed = styles.length() > 1
+  for index, style in styles {
+    if optional_field(style, "pathStyle") is Some(String("bars")) {
+      guard bar_width_x is None else {
+        raise InvalidFixture("only one bar series is supported")
+      }
+      guard styles.length() <= 2 else {
+        raise InvalidFixture("mixed charts require one bar and one line series")
+      }
       let width = number(field(style, "barWidthX"))
       guard width.is_finite() && width / 2.0 > 0 else {
         raise InvalidFixture("invalid barWidthX")
       }
-      Some(width)
+      if mixed && style is Object(fields) {
+        for key, _ in fields {
+          match key {
+            "color" | "width" | "pathStyle" | "barWidthX" | "fill" => ()
+            _ => raise InvalidFixture("unsupported mixed bar option: " + key)
+          }
+        }
+      }
+      bar_series_index = index
+      bar_width_x = Some(width)
     }
-    _ => None
   }
-  let path_styles : Array[@uplot.PathStyle] = if bar_width_x is Some(_) {
+  let single_bar = bar_width_x is Some(_) && !mixed
+  let path_styles : Array[@uplot.PathStyle] = if single_bar {
     []
   } else {
-    styles.map(style => {
+    styles.mapi((index, style) => {
+      if bar_width_x is Some(_) &&
+        index != bar_series_index &&
+        style is Object(fields) {
+        for key, _ in fields {
+          match key {
+            "color"
+            | "width"
+            | "pathStyle"
+            | "spanGaps"
+            | "dash"
+            | "showIsolatedPoints"
+            | "points"
+            | "fill"
+            | "fillTo" => ()
+            _ => raise InvalidFixture("unsupported mixed line option: " + key)
+          }
+        }
+      }
       match optional_field(style, "pathStyle") {
         None | Some(String("linear")) => Linear
-        Some(String("stepAfter")) => StepAfter
-        Some(String("stepBefore")) => StepBefore
-        Some(String("bars")) =>
-          raise InvalidFixture("bars require exactly one series")
+        Some(String("bars")) if index == bar_series_index => Linear
+        Some(String("stepAfter")) if bar_width_x is None => StepAfter
+        Some(String("stepBefore")) if bar_width_x is None => StepBefore
         _ => raise InvalidFixture("invalid pathStyle")
       }
     })
   }
-  let line_dashes : Array[@uplot.LineDash?] = styles.map(style => {
+  let line_dashes : Array[@uplot.LineDash?] = styles.mapi((index, style) => {
     match optional_field(style, "dash") {
       None => None
-      Some(Array([Number(on, ..), Number(off, ..)])) if bar_width_x is None &&
+      Some(Array([Number(on, ..), Number(off, ..)])) if index !=
+        bar_series_index &&
         on > 0 &&
         off > 0 &&
         (on + off).is_finite() &&
@@ -242,15 +279,24 @@ pub fn Case::parse(text : String) -> Case raise {
       _ => raise InvalidFixture("invalid dash")
     }
   })
-  let show_points = if bar_width_x is Some(_) {
+  let show_points = if single_bar {
     []
   } else {
-    styles.map(series_points_visible)
+    styles.mapi((index, style) => {
+      if index == bar_series_index {
+        false
+      } else {
+        series_points_visible(style)
+      }
+    })
   }
-  let fill_baselines = if bar_width_x is Some(_) {
+  let fill_baselines = if single_bar {
     []
   } else {
-    styles.map(style => {
+    styles.mapi((index, style) => {
+      if index == bar_series_index {
+        return 0.0
+      }
       match optional_field(style, "fillTo") {
         None => 0.0
         Some(Number(value, ..)) if value.is_finite() => value
@@ -301,6 +347,7 @@ pub fn Case::parse(text : String) -> Case raise {
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles,
     line_dashes,
+    bar_series_index,
     bar_width_x,
     fills,
     fill_baselines,
@@ -336,17 +383,20 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     y_axis_visible=self.y_axis_visible,
   )
   if self.bar_width_x is Some(width) {
-    chart.enable_bars(width)
-  } else {
-    for index, baseline in self.fill_baselines {
-      if baseline != 0.0 {
-        chart.set_series_fill_to(index, baseline)
-      }
+    if self.series.length() == 1 {
+      chart.enable_bars(width)
+    } else {
+      chart.enable_series_bars(self.bar_series_index, width)
     }
-    for index, show in self.show_points {
-      if show {
-        ignore(chart.set_series_points(index, true))
-      }
+  }
+  for index, baseline in self.fill_baselines {
+    if baseline != 0.0 {
+      chart.set_series_fill_to(index, baseline)
+    }
+  }
+  for index, show in self.show_points {
+    if show {
+      ignore(chart.set_series_points(index, true))
     }
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)

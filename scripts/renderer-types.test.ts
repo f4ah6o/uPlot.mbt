@@ -1,5 +1,5 @@
 import { alignSeries, fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
-import type { BarChartConfig, BarRenderer, BarSeriesOptions, ChartConfig, Layout, Renderer, RenderTarget, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
+import type { BarChartConfig, BarRenderer, BarSeriesOptions, ChartConfig, Layout, MixedBarChartConfig, MixedBarRenderer, Renderer, RenderTarget, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -31,7 +31,7 @@ type ChartSeries = Assert<Equal<ChartConfig['series'], readonly SeriesOptions[]>
 type LegacyPrepare = (config: ChartConfig, canvas: HTMLCanvasElement) => void;
 type PrepareSignature = Assert<Equal<Renderer['prepare'], LegacyPrepare>>;
 type BarPrepareConfig = Assert<Equal<Parameters<BarRenderer['prepare']>, Parameters<LegacyPrepare>>>;
-type LoaderReturn = Assert<Equal<ReturnType<typeof loadRenderer>, Promise<BarRenderer>>>;
+type LoaderReturn = Assert<Equal<ReturnType<typeof loadRenderer>, Promise<MixedBarRenderer>>>;
 interface LegacyBarSeriesOptions {
   color: string;
   width: number;
@@ -270,10 +270,29 @@ legacyAdapter.prepare(barConfig, canvas);
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, pathStyle: 'bars' }] }, canvas);
 // @ts-expect-error Bar width must be numeric.
 renderer.prepare({ ...config, series: [{ ...bar, barWidthX: '1.25' }] }, canvas);
-// @ts-expect-error Bars require exactly one series.
+// @ts-expect-error A chart can contain only one bar series.
 renderer.prepare({ ...config, series: [bar, bar] }, canvas);
-// @ts-expect-error A bar series cannot be mixed with a line series.
-renderer.prepare({ ...config, series: [bar, { color: 'black', width: 1 }] }, canvas);
+const targetLine = { color: 'black', width: 1, pathStyle: 'linear' } as const;
+const mixedStyles = [targetLine, { ...bar, fill: '#369' }] as const;
+const mixedConfig: MixedBarChartConfig<typeof mixedStyles> = { ...config, series: mixedStyles };
+renderer.prepare(mixedConfig, canvas);
+renderer.prepare({ ...config, series: [bar, targetLine] }, canvas);
+renderer.prepare({ ...config, series: [targetLine, bar] }, canvas);
+renderer.prepare({ ...config, series: [targetLine, targetLine, targetLine] }, canvas);
+// @ts-expect-error A mixed chart has exactly two series.
+renderer.prepare({ ...config, series: [targetLine, bar, targetLine] }, canvas);
+// @ts-expect-error Mixed charts support linear companion paths.
+renderer.prepare({ ...config, series: [bar, { ...targetLine, pathStyle: 'stepAfter' }] }, canvas);
+renderer.prepare({ ...config, series: [{ ...bar, fill: 'red' }, targetLine] }, canvas);
+renderer.prepare({ ...config, series: [targetLine, { ...bar, fill: 'red' }] }, canvas);
+// @ts-expect-error Mixed bars do not support stacking.
+renderer.prepare({ ...config, series: [{ ...bar, stacked: true }, targetLine] }, canvas);
+// @ts-expect-error Mixed charts share a single Y scale.
+renderer.prepare({ ...config, series: [bar, { ...targetLine, scale: 'y2' }] }, canvas);
+// @ts-expect-error Point radius is fixed in mixed charts too.
+renderer.prepare({ ...config, series: [bar, { ...targetLine, points: { show: true, radius: 22 } }] }, canvas);
+// @ts-expect-error A bar at any index excludes other bar series.
+renderer.prepare({ ...config, series: [targetLine, bar, bar] }, canvas);
 // @ts-expect-error A present fill must be a string.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, fill: undefined }] }, canvas);
 // @ts-expect-error Null is not a fill color.

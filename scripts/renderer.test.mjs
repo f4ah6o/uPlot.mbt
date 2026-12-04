@@ -331,21 +331,19 @@ for (const target of ['js', 'wasm-gc']) {
     checkRanges(bounds(10, 20, 0, 15));
     assert.equal(draws.mock.callCount(), 0);
 
-    renderer.prepare(config, canvas);
-    assert.equal(renderer.viewRanges(), null);
-    renderer.create();
-    checkRanges(empty);
-    renderer.apply(0);
+    assert.equal(renderer.setView([1, 3], [4, 7]), true);
+    assert.deepEqual(renderer.viewRanges(), bounds(1, 3, 4, 7));
     const decode = TextDecoder.prototype.decode;
     const hook = t.mock.method(TextDecoder.prototype, 'decode', function (...args) {
+      // Replace the live view while the old snapshot bytes are being decoded.
       hook.mock.restore();
       renderer.prepare(config, canvas);
+      renderer.create();
+      assert.equal(renderer.setView([30, 90], [0, 1]), true);
       return decode.apply(this, args);
     });
     assert.equal(renderer.viewRanges(), null);
-    assert.equal(renderer.viewRanges(), null);
-    renderer.create();
-    checkRanges(empty);
+    assert.deepEqual(renderer.viewRanges(), bounds(30, 90, 0, 1));
     renderer.destroy();
     assert.equal(renderer.viewRanges(), null);
     renderer.prepare(config, canvas);

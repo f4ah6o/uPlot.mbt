@@ -120,26 +120,54 @@ async function checkPage(browser, origin, prefix, entry, assets, check, {
   assert.deepEqual(errors, []);
 }
 
+async function trackDemoLayoutDecodes(page) {
+  await page.addInitScript(() => {
+    const decode = TextDecoder.prototype.decode;
+    const snapshots = window.demoLayoutDecodes = {
+      full: 0,
+      restore() {
+        TextDecoder.prototype.decode = decode;
+        delete window.demoLayoutDecodes;
+      },
+    };
+    TextDecoder.prototype.decode = function (...args) {
+      const wire = decode.apply(this, args);
+      // Only the full layout snapshot carries both ticks and rendered paths.
+      if (wire.includes('"x_ticks":') && wire.includes('"paths":')) snapshots.full++;
+      return wire;
+    };
+  });
+}
+
 async function checkDemo(page) {
   const status = page.getByRole('status');
   const canvas = page.getByRole('img');
   const image = () => canvas.evaluate(node => node.toDataURL());
-  await page.waitForFunction(() => !document.querySelector('#data').disabled);
-  assert.match(await status.innerText(), /X 0 to 4/);
-  const initial = await image();
-  await fillXRange(page, 1, 3);
-  await page.getByRole('button', { name: 'Apply X range' }).click();
-  assert.match(await status.innerText(), /X 1 to 3/);
-  const zoomed = await image();
-  assert.notEqual(zoomed, initial);
-  await page.getByLabel('Renderer').selectOption('wasm-gc');
-  await page.waitForFunction(() => !document.querySelector('#data').disabled);
-  assert.match(await status.innerText(), /X 1 to 3/);
-  assert.equal(await image(), zoomed);
-  const { x, y } = await canvas.boundingBox();
-  await page.mouse.move(x + 360, y + 40);
-  await page.waitForFunction(() =>
-    document.querySelector('#sample').textContent === 'X 2 · Measured gap (null) · Reference gap (undefined)');
+  const fullLayouts = () => page.evaluate(() => window.demoLayoutDecodes.full);
+  try {
+    await page.waitForFunction(() => !document.querySelector('#data').disabled);
+    assert.ok(await status.isVisible());
+    assert.match(await status.innerText(), /X 0 to 4/);
+    const initial = await image();
+    assert.equal(await fullLayouts(), 0, 'initial demo paint decoded a full layout');
+    await fillXRange(page, 1, 3);
+    await page.getByRole('button', { name: 'Apply X range' }).click();
+    assert.match(await status.innerText(), /X 1 to 3/);
+    const zoomed = await image();
+    assert.notEqual(zoomed, initial);
+    assert.equal(await fullLayouts(), 0, 'demo zoom repaint decoded a full layout');
+    await page.getByLabel('Renderer').selectOption('wasm-gc');
+    await page.waitForFunction(() => !document.querySelector('#data').disabled);
+    assert.match(await status.innerText(), /X 1 to 3/);
+    assert.equal(await image(), zoomed);
+    assert.equal(await fullLayouts(), 0, 'demo backend switch decoded a full layout');
+    const { x, y } = await canvas.boundingBox();
+    await page.mouse.move(x + 360, y + 40);
+    await page.waitForFunction(() =>
+      document.querySelector('#sample').textContent === 'X 2 · Measured gap (null) · Reference gap (undefined)');
+  } finally {
+    await page.evaluate(() => window.demoLayoutDecodes.restore());
+  }
 }
 
 async function checkEmbed(page) {
@@ -1069,7 +1097,8 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         assert.equal(response.status, 404, path);
       }
       await checkPage(browser, origin, prefix, index === 0 ? '' : 'index.html',
-        demo.slice(1), checkDemo);
+        demo.slice(1), checkDemo, { setup: trackDemoLayoutDecodes });
+      console.log(`PASS detached demo at ${prefix}: no full layout decoded on initial paint, zoom, or backend switch`);
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedReadouts, { fixture, dpr: 1.25 });
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,

@@ -18,6 +18,7 @@ pub struct Case {
   path_styles : Array[@uplot.PathStyle]
   priv bar_width_x : Double?
   priv fills : Array[@canvas.Color?]
+  priv fill_baselines : Array[Double]
   show_isolated_points : Array[Bool]
   priv show_points : Array[Bool]
   operations : Array[Operation]
@@ -220,6 +221,17 @@ pub fn Case::parse(text : String) -> Case raise {
   } else {
     styles.map(series_points_visible)
   }
+  let fill_baselines = if bar_width_x is Some(_) {
+    []
+  } else {
+    styles.map(style => {
+      match optional_field(style, "fillTo") {
+        None => 0.0
+        Some(Number(value, ..)) if value.is_finite() => value
+        _ => raise InvalidFixture("invalid fillTo")
+      }
+    })
+  }
   let mut fills : Array[@canvas.Color?] = []
   for index, style in styles {
     if optional_field(style, "fill") is Some(value) {
@@ -261,6 +273,7 @@ pub fn Case::parse(text : String) -> Case raise {
     path_styles,
     bar_width_x,
     fills,
+    fill_baselines,
     show_isolated_points: styles.map(style => {
       optional_bool(style, "showIsolatedPoints")
     }),
@@ -291,6 +304,11 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
   if self.bar_width_x is Some(width) {
     chart.enable_bars(width)
   } else {
+    for index, baseline in self.fill_baselines {
+      if baseline != 0.0 {
+        chart.set_series_fill_to(index, baseline)
+      }
+    }
     for index, show in self.show_points {
       if show {
         ignore(chart.set_series_points(index, true))

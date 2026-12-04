@@ -192,9 +192,18 @@ renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, fill: '#11c
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, pathStyle: 'stepBefore',
   fill: '#11c6d277', points: { show: true } }] }, canvas);
 renderer.prepare({ ...config, series: [
-  { color: '#005adc', width: 2, pathStyle: 'stepAfter', fill: '#11c6d277' },
-  { color: '#005adc', width: 2, pathStyle: 'stepBefore', fill: '#11c6d277' },
+  { color: '#005adc', width: 2, pathStyle: 'stepAfter', fill: '#11c6d277', fillTo: 50 },
+  { color: '#005adc', width: 2, pathStyle: 'stepBefore', fill: '#11c6d277', fillTo: -50 },
+  { color: '#005adc', width: 0, fillTo: 10 },
 ] }, canvas);
+// @ts-expect-error An explicitly present baseline must be a number.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, fillTo: undefined }] }, canvas);
+// @ts-expect-error Null is not a baseline.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, fillTo: null }] }, canvas);
+// @ts-expect-error Numeric strings are rejected.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, fillTo: '50' }] }, canvas);
+// @ts-expect-error Boxed numbers are rejected.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, fillTo: new Number(50) }] }, canvas);
 const bar = { color: '#005adc', width: 2, pathStyle: 'bars', barWidthX: 1.25 } as const;
 const barConfig: BarChartConfig = { ...config, series: [bar] as const };
 const legacyBarConfig: LegacyBarChartConfig = { ...config, series: [bar] };
@@ -220,6 +229,8 @@ renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { s
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: true, radius: 3 } }] }, canvas);
 // @ts-expect-error Bars do not expose line point settings.
 renderer.prepare({ ...config, series: [{ ...bar, points: { show: true } }] }, canvas);
+// @ts-expect-error Bars do not expose the line area baseline.
+renderer.prepare({ ...config, series: [{ ...bar, fillTo: 50 }] }, canvas);
 renderer.prepare(barConfig, canvas);
 renderer.prepare({ ...config, series: [bar] }, canvas);
 // @ts-expect-error The legacy adapter still accepts only ChartConfig.

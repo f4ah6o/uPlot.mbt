@@ -1,4 +1,125 @@
 ///|
+test "numeric fillTo matches the pinned crossing mask" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let chart = Chart::new_with_options(
+    320,
+    192,
+    1,
+    axis,
+    axis,
+    [{ color: @canvas.Color::black(), width: 0, }],
+    font,
+    fills=[Some(@canvas.Color::rgba(17, 198, 210, 119.0 / 255.0))],
+  )
+  chart.set_grid_visibility(x=false, y=false)
+  chart.set_data([0, 1, 2], [[Value(40), Value(60), Value(40)]])
+  chart.set_view(Explicit({ min: 0, max: 2, }), Explicit({ min: 0, max: 100, }))
+  let layout = @json.ToJson::to_json(chart.layout())
+  fn mask() -> Array[Bool] {
+    let frame = chart.draw()
+    let probes = [
+      (0.25, 38.0),
+      (0.25, 47.0),
+      (0.25, 53.0),
+      (0.75, 47.0),
+      (0.75, 53.0),
+      (0.75, 63.0),
+      (1.0, 56.0),
+    ]
+    probes.map(probe => {
+      let (x, y) = probe
+      let px = chart.val_to_pos(x, X, canvas=true).floor().to_int()
+      let py = chart.val_to_pos(y, Y, canvas=true).floor().to_int()
+      frame.pixels[(py * frame.width + px) * 4] < b'\xf0'
+    })
+  }
+
+  let legacy = chart.draw().pixels
+  assert_eq(mask(), [true, false, false, true, true, false, true])
+  chart.set_series_fill_to(0, 50)
+  assert_eq(mask(), [false, true, false, false, true, false, true])
+  assert_eq(@json.ToJson::to_json(chart.layout()), layout)
+  assert_true(chart.sample_at(1) == Some((1.0, [Value(60.0)])))
+  let active = chart.draw().pixels
+  for
+    (index, baseline) in [
+      (-1, 50.0),
+      (1, 50.0),
+      (0, @double.infinity),
+      (0, @double.not_a_number),
+    ] {
+    let rejected = try {
+      chart.set_series_fill_to(index, baseline)
+      false
+    } catch {
+      InvalidSeries => true
+      _ => false
+    }
+    assert_true(rejected)
+    assert_true(chart.draw().pixels == active)
+  }
+  for baseline in [0.0, -0.0] {
+    chart.set_series_fill_to(0, baseline)
+    assert_true(chart.draw().pixels == legacy)
+  }
+}
+
+///|
+test "numeric fillTo resolves custom baselines at a shared AA subrow" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let clear = [255, 255, 255, 255]
+  let tint = [227, 248, 250, 255]
+  // At this size sample 123.125 corresponds to raw Y=0. Translating the
+  // entire range by 128 puts the same sample exactly on a nonzero baseline.
+  for
+    (style, first, last, baseline, shift, expected) in [
+      (Linear, -2.0, -3.0, -1.0, 0.0, clear),
+      (Linear, -2.0, -3.0, 1.0, 0.0, tint),
+      (Linear, 2.0, 3.0, -1.0, 0.0, tint),
+      (Linear, 2.0, 3.0, 1.0, 0.0, clear),
+      (Linear, -2.0, -2.0, 1.0, 0.0, tint),
+      (StepAfter, -2.0, -3.0, 1.0, 0.0, tint),
+      (StepBefore, -2.0, -3.0, 1.0, 0.0, tint),
+      (Linear, -2.0, -2.0, -1.0, 0.0, clear),
+      (Linear, -1.0e9, -1.0e9, -1.0, 0.0, clear),
+      (Linear, 1.0e9, 1.0e9, -1.0, 0.0, tint),
+      (Linear, -2.0, -2.0, 0.0, 128.0, tint),
+      (Linear, 2.0, 2.0, 0.0, 128.0, clear),
+      (Linear, 0.0, 0.0, 0.0, 128.0, clear),
+    ] {
+    let chart = Chart::new_with_options(
+      320,
+      191,
+      1,
+      axis,
+      axis,
+      [{ color: @canvas.Color::black(), width: 0, }],
+      font,
+      fills=[Some(@canvas.Color::rgba(17, 198, 210, 119.0 / 255.0))],
+      path_styles=[style],
+    )
+    chart.set_grid_visibility(x=false, y=false)
+    chart.set_series_fill_to(0, baseline + shift)
+    chart.set_data([0, 4], [[Value(first + shift), Value(last + shift)]])
+    chart.set_view(
+      Explicit({ min: 0, max: 4, }),
+      Explicit({ min: -1.0e17 + shift, max: 7.0e17 + shift, }),
+    )
+    let frame = chart.draw()
+    for x in 52..<308 {
+      let offset = (123 * frame.width + x) * 4
+      assert_eq(
+        Array::makei(4, i => frame.pixels[offset + i].to_int()),
+        expected,
+        msg="frontier \{first}, \{last}; baseline \{baseline}; shift \{shift}",
+      )
+    }
+  }
+}
+
+///|
 test "linear fill owns its colors and leaves data and layout alone" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)
@@ -190,6 +311,48 @@ fn render_short_fill(
   chart.set_data(xs, [ys.map(y => Value(y))])
   chart.set_view(Explicit(x_range), Explicit(range))
   chart.draw()
+}
+
+///|
+test "fillTo rejects an existing bar chart without changing state" {
+  let chart = short_fill_test_chart()
+  chart.enable_bars(1)
+  let range = { min: -20.0, max: 100.0, }
+  let pixels = render_short_fill(chart, [1, 3], [60, 80], range).pixels
+  let layout = @json.ToJson::to_json(chart.layout())
+  let rejected = try {
+    chart.set_series_fill_to(0, 50)
+    false
+  } catch {
+    InvalidSeries => true
+    _ => false
+  }
+  assert_true(rejected)
+  assert_eq(chart.fill_baselines, [0.0])
+  assert_eq(@json.ToJson::to_json(chart.layout()), layout)
+  assert_true(chart.draw().pixels == pixels)
+}
+
+///|
+test "fillTo on a line leaves converted bars at the zero baseline" {
+  let converted = short_fill_test_chart()
+  let control = short_fill_test_chart()
+  let range = { min: -20.0, max: 100.0, }
+  let default_line = render_short_fill(converted, [1, 3], [60, 80], range)
+  converted.set_series_fill_to(0, 50)
+  assert_true(converted.draw().pixels != default_line.pixels)
+  for chart in [converted, control] {
+    chart.set_grid_visibility(x=false, y=false)
+    chart.enable_bars(1)
+  }
+  let expected = render_short_fill(control, [1, 3], [60, 80], range)
+  let actual = converted.draw()
+  assert_true(actual.pixels == expected.pixels)
+  let px = converted.val_to_pos(1, X, canvas=true).floor().to_int()
+  let above = converted.val_to_pos(25, Y, canvas=true).floor().to_int()
+  let below = converted.val_to_pos(-10, Y, canvas=true).floor().to_int()
+  assert_true(actual.pixels[(above * actual.width + px) * 4] < b'\xf0')
+  assert_eq(actual.pixels[(below * actual.width + px) * 4], b'\xff')
 }
 
 ///|

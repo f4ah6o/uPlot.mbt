@@ -130,6 +130,7 @@ pub struct Chart {
   priv path_styles : Array[PathStyle]
   priv mut bar_half_width : Double?
   priv fills : Array[@canvas.Color?]
+  priv fill_baselines : Array[Double]
   priv show_isolated_points : Array[Bool]
   priv show_points : Array[Bool]
   priv font : @font.TTFont
@@ -254,7 +255,7 @@ pub fn Chart::new(
 ///|
 /// Configure the automatic Y range, X labels and per-series drawing options.
 /// Empty arrays default to false flags, Linear paths and no fills.
-/// Fills extend from the selected path to Y=0.
+/// Fills extend from the selected path to Y=0 by default.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -329,6 +330,7 @@ pub fn Chart::new_with_options(
     path_styles: path_styles.copy(),
     bar_half_width: None,
     fills: fills.copy(),
+    fill_baselines: Array::make(series.length(), 0.0),
     show_isolated_points: show_isolated_points.copy(),
     show_points: Array::make(series.length(), false),
     font,
@@ -338,6 +340,23 @@ pub fn Chart::new_with_options(
     y_view: Auto,
     current,
   }
+}
+
+///|
+/// Set the finite Y baseline for a line or step series fill.
+/// A bar chart, invalid series index, or non-finite baseline raises InvalidSeries.
+pub fn Chart::set_series_fill_to(
+  self : Chart,
+  index : Int32,
+  baseline : Double,
+) -> Unit raise ChartError {
+  guard self.bar_half_width is None &&
+    index >= 0 &&
+    index < self.series.length() &&
+    baseline.is_finite() else {
+    raise InvalidSeries
+  }
+  self.fill_baselines[index] = baseline
 }
 
 ///|

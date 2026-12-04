@@ -21,11 +21,13 @@ export interface SeriesOptions {
   showIsolatedPoints?: boolean;
   /** Draw a round mark at each visible sample. Defaults to false. */
   points?: { show?: boolean };
-  /** Solid fill from the series path to Y=0. `stepAfter` holds the left value and `stepBefore` holds the right. */
+  /** Solid fill from the series path to the Y baseline. `stepAfter` holds the left value and `stepBefore` holds the right. */
   fill?: string;
+  /** Finite baseline in data Y units for the area fill. Defaults to zero. */
+  fillTo?: number;
 }
 
-export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle' | 'points'> {
+export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle' | 'points' | 'fillTo'> {
   pathStyle: 'bars';
   /** Required fixed width in data X units. Must be finite and positive. */
   barWidthX: number;

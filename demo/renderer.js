@@ -382,8 +382,13 @@ function wrapRenderer(target, api, renderer) {
           throw new TypeError('barWidthX must be a finite positive number.');
         }
       } else if (Array.isArray(accepted.series)) {
-        // Check the cloned points fields that JSON can drop or unbox.
-        for (const style of accepted.series) validateLinePoints(style);
+        // Check the cloned line fields that JSON can drop or unbox.
+        for (const style of accepted.series) {
+          validateLinePoints(style);
+          if (style != null && hasOwn(style, 'fillTo') && !Number.isFinite(style.fillTo)) {
+            throw new TypeError('fillTo must be a finite number.');
+          }
+        }
       }
       // The bridge applies the serialized operations. Keep the cloned resize
       // inputs only for their legacy CSS coercion at apply time.

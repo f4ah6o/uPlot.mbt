@@ -3,6 +3,7 @@ import { loadFont, loadRenderer } from './renderer.js';
 const canvas = document.querySelector('canvas');
 const dragOverlay = document.querySelector('#x-drag');
 const target = document.querySelector('#target');
+const rendererError = document.querySelector('#renderer-error');
 const data = document.querySelector('#data');
 const rangeForm = document.querySelector('#x-range');
 const rangeControls = rangeForm.querySelector('fieldset');
@@ -20,11 +21,23 @@ const series = [
   { name: 'Reference', color: '#a44900', width: 2 },
 ];
 const seriesKey = document.querySelector('#series-key');
+const reference = document.createElement('input');
+reference.type = 'checkbox';
+reference.id = 'show-reference';
+reference.defaultChecked = true;
+reference.disabled = true;
 for (const { name, color } of series) {
-  const label = document.createElement('li');
-  label.style.setProperty('--series-color', color);
-  label.textContent = name;
-  seriesKey.append(label);
+  const item = document.createElement('li');
+  item.style.setProperty('--series-color', color);
+  if (name === 'Reference') {
+    const label = document.createElement('label');
+    label.htmlFor = reference.id;
+    label.append(reference, 'Show reference series');
+    item.append(label);
+  } else {
+    item.textContent = name;
+  }
+  seriesKey.append(item);
 }
 const chart = {
   width: 640,
@@ -39,6 +52,8 @@ const chart = {
   ],
 };
 let renderer;
+let activeTarget;
+let referenceVisible = true;
 let plot;
 let plotCssWidth;
 let xDomain;
@@ -48,22 +63,43 @@ let endSample = 0;
 let selected = null;
 let dataset = 0;
 let confirmedX = null;
-const font = loadFont();
+let fontPromise;
 
-function paint() {
+function getFont() {
+  return fontPromise ??= loadFont().catch(error => {
+    fontPromise = undefined;
+    throw error;
+  });
+}
+
+function paint({ preserveReadout = false } = {}) {
   cancelDrag();
   renderer.draw();
-  const { x_range, y_range } = renderer.viewRanges();
-  plot = renderer.plotBox();
-  xDomain = x_range;
-  plotCssWidth = renderer.xValToPos(x_range.max);
+  commitFrame(readFrame(renderer, preserveReadout));
+}
+
+function readFrame(source, preserveReadout = false) {
+  const { x_range, y_range } = source.viewRanges();
+  const plot = source.plotBox();
+  const plotCssWidth = source.xValToPos(x_range.max);
   const { x } = chart.operations[dataset];
-  firstSample = sampleBound(x, x_range.min, false);
-  endSample = sampleBound(x, x_range.max, true);
-  if (selected !== null && !(selected >= firstSample && selected < endSample)) clearSelection();
-  restoreSample();
+  const firstSample = sampleBound(x, x_range.min, false);
+  const endSample = sampleBound(x, x_range.max, true);
+  const visible = selected !== null && selected >= firstSample && selected < endSample;
+  return {
+    plot, plotCssWidth, xDomain: x_range, firstSample, endSample,
+    clearSelected: selected !== null && !visible,
+    readout: preserveReadout ? undefined : visible ? sampleText(selected, source) : samplePrompt,
+    statusText: `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`,
+  };
+}
+
+function commitFrame(frame) {
+  ({ plot, plotCssWidth, xDomain, firstSample, endSample } = frame);
+  if (frame.clearSelected) clearSelection();
+  if (frame.readout !== undefined) showSample(frame.readout);
   syncSampleButtons();
-  status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
+  status.textContent = frame.statusText;
 }
 
 function showRangeError(message = '', invalidFields = []) {
@@ -101,8 +137,8 @@ function sampleBound(x, edge, includeEqual) {
   return low;
 }
 
-function sampleText(index) {
-  const [x, values] = renderer.sampleAt(index);
+function sampleText(index, source = renderer) {
+  const [x, values] = source.sampleAt(index);
   return [`X ${x}`, ...values.map((value, i) => {
     const label = value === null ? 'gap (null)' : value === undefined ? 'gap (undefined)' : value;
     return `${series[i].name} ${label}`;
@@ -115,7 +151,7 @@ function restoreSample() {
 }
 
 function syncSampleButtons() {
-  const empty = firstSample === endSample;
+  const empty = data.disabled || firstSample === endSample;
   previous.setAttribute('aria-disabled', empty || selected === firstSample);
   next.setAttribute('aria-disabled', empty || selected === endSample - 1);
 }
@@ -293,31 +329,96 @@ new ResizeObserver(([{ contentRect: { width, height } }]) => {
 }).observe(canvas);
 
 async function switchRenderer() {
+  if (target.disabled) return;
+  const requested = target.value;
+  const label = target.selectedOptions[0]?.text ?? 'the selected renderer';
+  let restoreFocus = document.activeElement === target;
+  function trackFocus(event) {
+    if (event.target !== target && event.target !== document.body) restoreFocus = false;
+  }
+  if (restoreFocus) document.addEventListener('focusin', trackFocus);
   cancelDrag();
-  target.disabled = data.disabled = rangeControls.disabled = true;
-  firstSample = endSample = 0;
+  target.disabled = data.disabled = rangeControls.disabled = reference.disabled = true;
   syncSampleButtons();
-  restoreSample();
+  let candidate;
+  let frame;
+  let geometry;
   try {
-    const candidate = await loadRenderer(target.value, await font);
-    candidate.prepare(chart, canvas);
-    candidate.create();
-    candidate.apply(dataset);
-    if (confirmedX && !candidate.setXRange(confirmedX.min, confirmedX.max)) {
-      throw new Error('The renderer could not restore the X range.');
+    if (requested !== activeTarget) {
+      candidate = await loadRenderer(requested, await getFont());
+      if (target.value !== requested) {
+        candidate.destroy();
+        candidate = undefined;
+      } else {
+        // prepare can clear the bitmap even when the dimensions stay the same.
+        geometry = {
+          width: canvas.width, height: canvas.height,
+          cssWidth: canvas.style.width, cssHeight: canvas.style.height,
+        };
+        candidate.prepare(chart, canvas);
+        candidate.create();
+        candidate.apply(dataset);
+        if (confirmedX && !candidate.setXRange(confirmedX.min, confirmedX.max)) {
+          throw new Error('The renderer could not restore the X range.');
+        }
+        if (!referenceVisible && !candidate.setSeriesVisible(1, false)) {
+          throw new Error('The renderer could not restore Reference visibility.');
+        }
+        candidate.draw();
+        frame = readFrame(candidate);
+      }
     }
+  } catch {
+    candidate?.destroy();
+    candidate = undefined;
+    if (geometry) {
+      const { width, height, cssWidth, cssHeight } = geometry;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      if (canvas.style.width !== cssWidth) canvas.style.width = cssWidth;
+      if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
+      renderer?.draw();
+    }
+    if (target.value === requested) {
+      const activeLabel = Array.from(target.options).find(option => option.value === activeTarget)?.text;
+      rendererError.textContent = renderer
+        ? `Could not switch to ${label}. Still using ${activeLabel}.`
+        : `Could not start ${label}. Choose another renderer to try again.`;
+    }
+  }
+  if (candidate) {
+    renderer?.destroy();
     renderer = candidate;
+    activeTarget = requested;
     syncRangeFields();
-    paint();
-    data.disabled = rangeControls.disabled = false;
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    target.disabled = false;
+  }
+  target.value = activeTarget ?? target.value;
+  reference.checked = referenceVisible;
+  target.disabled = false;
+  data.disabled = rangeControls.disabled = reference.disabled = !renderer;
+  if (candidate) {
+    commitFrame(frame);
+    rendererError.textContent = '';
+  } else {
+    if (!renderer) status.textContent = 'No chart is loaded.';
+    syncSampleButtons();
+  }
+  document.removeEventListener('focusin', trackFocus);
+  if (restoreFocus && document.activeElement === document.body && document.hasFocus()) {
+    target.focus({ preventScroll: true });
   }
 }
 
 target.addEventListener('change', switchRenderer);
+reference.addEventListener('change', () => {
+  const proposed = reference.checked;
+  if (!reference.disabled && proposed !== referenceVisible &&
+      renderer.setSeriesVisible(1, proposed)) {
+    referenceVisible = proposed;
+    paint({ preserveReadout: true });
+  }
+  reference.checked = referenceVisible;
+});
 data.addEventListener('click', () => {
   cancelDrag();
   const nextDataset = 1 - dataset;

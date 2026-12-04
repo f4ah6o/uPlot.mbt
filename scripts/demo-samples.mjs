@@ -91,8 +91,9 @@ async function keyboardAndPointer(page, url, backend, prompt) {
   const maximum = page.getByRole('spinbutton', { name: 'Maximum X' });
   const apply = page.getByRole('button', { name: 'Apply X range' });
   const reset = page.getByRole('button', { name: 'Reset X range' });
+  const reference = page.getByRole('checkbox', { name: 'Show reference series' });
   const status = page.getByRole('status');
-  const error = page.getByRole('alert');
+  const error = page.getByRole('alert').and(page.locator('#x-range-error'));
   const canvas = page.getByRole('img');
   const sample = page.locator('#sample');
   const log = await monitor(page);
@@ -110,6 +111,9 @@ async function keyboardAndPointer(page, url, backend, prompt) {
 
   await readout(prompt);
   await reset.focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(reference));
+  assert.ok(await reference.isChecked());
   await page.keyboard.press('Tab');
   assert.ok(await focused(previous));
   await step(() => page.keyboard.press('Enter'), 4, 'X 4 · Measured 5 · Reference gap (null)');
@@ -373,7 +377,7 @@ async function rendererReadout(page, url, backend, prompt) {
   });
   await openDemo(page, url, backend);
   const key = page.getByRole('list', { name: 'Chart series' }).getByRole('listitem');
-  assert.deepEqual(await key.allTextContents(), ['Measured', 'Reference']);
+  assert.deepEqual(await key.allTextContents(), ['Measured', 'Show reference series']);
   const swatches = await key.evaluateAll(labels =>
     labels.map(label => getComputedStyle(label, '::before').borderTopColor));
   assert.deepEqual(swatches, ['rgb(0, 90, 220)', 'rgb(164, 73, 0)']);

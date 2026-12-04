@@ -260,3 +260,34 @@ test "common chart configuration validates grid and ticks independently" {
     }
   }
 }
+
+///|
+test "line dash accepts exactly two finite positive lengths and no bars" {
+  let axis =
+    #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
+  fn parse(style : String) -> Case raise {
+    let json =
+      $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[{"color":"#222222","width":2\{style}}],"operations":[]}
+    Case::parse(json)
+  }
+  assert_true(parse("").line_dashes[0] is None)
+  assert_true(
+    parse(",\"dash\":[0.5,4],\"pathStyle\":\"stepAfter\"").line_dashes[0]
+    is Some({ on: 0.5, off: 4, }),
+  )
+  for
+    style in [
+      ",\"dash\":null", ",\"dash\":{}", ",\"dash\":[]", ",\"dash\":[6]", ",\"dash\":[6,4,2]",
+      ",\"dash\":[0,4]", ",\"dash\":[6,-4]", ",\"dash\":[\"6\",4]", ",\"dash\":[6,null]",
+      ",\"dash\":[1e308,1e308]", ",\"pathStyle\":\"bars\",\"barWidthX\":1,\"dash\":[6,4]",
+    ] {
+    let rejected = try {
+      ignore(parse(style))
+      false
+    } catch {
+      InvalidFixture("invalid dash") => true
+      _ => false
+    }
+    assert_true(rejected, msg=style)
+  }
+}

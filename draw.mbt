@@ -294,18 +294,17 @@ fn recover_boundary_span(
   color : @canvas.Color,
   width : Double,
   plot : PlotBox,
+  split_runs~ : Bool,
 ) -> Bool {
-  guard width > 0.0 && width < 1.0 && paths is [[first, last]] else {
+  guard width > 0.0 && width < 1.0 && (split_runs || paths is [[_, _]]) else {
     return false
   }
+  let first = paths[0][0]
   // The rounded bottom can appear a full row below the top of a shorter plot.
   guard plot.height >= 1.0 else { return false }
   let y = first.y
   let bottom = plot.top + plot.height
-  guard y.is_finite() &&
-    y == y.floor() &&
-    y == last.y &&
-    (y == plot.top || y == bottom) else {
+  guard y.is_finite() && y == y.floor() && (y == plot.top || y == bottom) else {
     return false
   }
   let row = if y == plot.top { y } else { y - 1.0 }
@@ -315,13 +314,32 @@ fn recover_boundary_span(
     row + 1.0 <= bottom else {
     return false
   }
-  let dx = last.x - first.x
-  guard dx > 0.0 &&
-    dx.is_finite() &&
-    (dx * dx).sqrt() == dx &&
-    max_num(first.x, max_num(0.0, plot.left)) <
-    min_num(last.x, min_num(target.width.to_double(), plot.left + plot.width)) else {
-    return false
+  let left_clip = max_num(0.0, plot.left)
+  let right_clip = min_num(target.width.to_double(), plot.left + plot.width)
+  let mut previous_end = None
+  for run in paths {
+    let start = run[0].x
+    let end = run[run.length() - 1].x
+    // The fill batches ordered, disjoint butt spans. AA can cover the
+    // same column at two fractional edges without filling the whole gap.
+    guard (
+        previous_end is None ||
+        (previous_end is Some(previous) && start >= previous)
+      ) &&
+      max_num(start, left_clip) < min_num(end, right_clip) &&
+      run[0].y == y else {
+      return false
+    }
+    for i in 1..<run.length() {
+      let dx = run[i].x - run[i - 1].x
+      guard run[i].y == y &&
+        dx > 0.0 &&
+        dx.is_finite() &&
+        (dx * dx).sqrt() == dx else {
+        return false
+      }
+    }
+    previous_end = Some(end)
   }
   let half = width * 0.5
   // With unit normals the butt outline has only two non-horizontal edges.
@@ -343,6 +361,7 @@ fn stroke_series(
   style : Series,
   plot : PlotBox,
   dpr : Double,
+  dashed~ : Bool = false,
 ) -> Unit {
   guard style.width != 0 && !paths.is_empty() else { return }
   let width = style.width * dpr
@@ -354,7 +373,15 @@ fn stroke_series(
     plot.height >= 1.0 &&
     paths.any(points => is_top_span(points, plot.top))
   if !recover_top &&
-    recover_boundary_span(target, ctx, paths, style.color, width, plot) {
+    recover_boundary_span(
+      target,
+      ctx,
+      paths,
+      style.color,
+      width,
+      plot,
+      split_runs=dashed,
+    ) {
     return
   }
   let path = @canvas.Path2D::new()
@@ -985,13 +1012,20 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
         self.series_visible[series_index] {
         self.draw_series_fill(target, series_index, color)
       }
+      let dashed_paths = match self.line_dashes.get(series_index) {
+        Some(Some(dash)) if !paths.is_empty() &&
+          self.series[series_index].width > 0 =>
+          self.dashed_paths(series_index, dash)
+        _ => None
+      }
       stroke_series(
         target,
         ctx,
-        paths,
+        dashed_paths.unwrap_or(paths),
         self.series[series_index],
         layout.plot,
         dpr,
+        dashed=dashed_paths is Some(_),
       )
       guard self.x.length() >= 2 && self.series_visible[series_index] else {
         continue

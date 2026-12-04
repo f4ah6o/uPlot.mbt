@@ -42,6 +42,7 @@ const typedBuffer = nativeMethod(getOwnPropertyDescriptor(typedArrayPrototype, '
 const typedName = nativeMethod(
   getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)?.get, 'get [Symbol.toStringTag]',
 );
+const typedValues = nativeMethod(getOwnPropertyDescriptor(typedArrayPrototype, 'values')?.value, 'values');
 const resizable = nativeMethod(getOwnPropertyDescriptor(bufferPrototype, 'resizable')?.get, 'get resizable');
 const imageDataGetter = imagePrototype && getOwnPropertyDescriptor(imagePrototype, 'data')?.get;
 const imageData = nativeMethod(imageDataGetter, 'get data');
@@ -122,6 +123,37 @@ function copyDataArray(array, convert) {
     if (!entry || !Object.hasOwn(entry, 'value')) throw new TypeError('Expected an own array entry.');
     result[i] = convert(entry.value);
   }
+  return result;
+}
+
+function copyDataColumn(column, convert) {
+  if (Array.isArray(column)) return copyDataArray(column, convert);
+  if (!isView || !typedName || !typedLength || !isView(undefined, column)) {
+    throw new TypeError('Expected an array or a numeric typed array.');
+  }
+  // Intrinsic brands (not instanceof or caller properties) accept cross-realm
+  // views and reject DataView, BigInt views, and lookalikes, even when empty.
+  switch (typedName(column)) {
+    case 'Int8Array': case 'Uint8Array': case 'Uint8ClampedArray':
+    case 'Int16Array': case 'Uint16Array': case 'Int32Array': case 'Uint32Array':
+    case 'Float16Array': case 'Float32Array': case 'Float64Array':
+      break;
+    default:
+      throw new TypeError('Expected a numeric typed array.');
+  }
+  const length = typedLength(column);
+  if (!Number.isInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new TypeError('Invalid typed array length.');
+  }
+  if (length === 0) {
+    // The native length getter returns zero for detached or out-of-bounds
+    // views too. Creating an intrinsic iterator rejects either without using
+    // a caller iterator or mistaking that view for an intentional empty column.
+    if (!typedValues) throw new TypeError('Cannot validate the typed array.');
+    typedValues(column);
+  }
+  const result = Object.setPrototypeOf([], null);
+  for (let i = 0; i < length; i++) result[i] = finiteNumber(column[i]);
   return result;
 }
 
@@ -480,8 +512,8 @@ function wrapRenderer(target, api, renderer) {
         if (!renderer) return false;
         const data = {
           __proto__: null,
-          x: copyDataArray(x, finiteNumber),
-          series: copyDataArray(series, row => copyDataArray(row, value => {
+          x: copyDataColumn(x, finiteNumber),
+          series: copyDataArray(series, row => copyDataColumn(row, value => {
             if (value === undefined) return { __proto__: null, kind: 'undefined' };
             return value === null ? null : finiteNumber(value);
           })),

@@ -96,6 +96,25 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 Verify では、両側を `null` で囲んだ点の選択と中心位置を固定版で確認します。
 この実装は系列全体の行を使うため、固定 upstream のフィルターが選ばない末尾ギャップだけの例（`[3, null]`）でも点を描画します。
 
+### X 表示区間をまたぐ線分からの Y 自動範囲
+
+ブラウザと native のチャート設定で `"autoYFromCrossingSegments": true` を指定すると、X 表示区間をまたぐ線分から Y の自動範囲を求められます。
+設定値は真偽値で、省略時は `false` です。
+区間の両端を含め、表示中のいずれかの系列に有限の Y 値が 1 個でもあれば、従来どおり区間内の値だけで自動範囲を求めます。
+
+区間内に有限値がないときは、左端より手前の点から右端より先の点へつながる線分を対象にします。
+接続の判定では `undefined` を飛ばし、`null` では系列の `spanGaps` が有効な場合に限り前後をつなぎます。
+範囲計算には元のサンプル値を使います。直線は両端の Y、`stepAfter` は左端の Y、`stepBefore` は右端の Y を採用します。
+区間の境界で補間した値は範囲計算の対象外です。
+
+採用した値は既存の `padded` または `tickAware` に渡します。
+たとえば、X が `[0, 100]`、Y が `[1000, 2000]` の直線を X の `[25, 75]` にズームすると、`padded` では Y が `[900, 2100]` になります。
+設定が無効か対象の線分がなければ、区間内に値がないときの自動範囲は `[0, 100]` です。
+明示的な Y 範囲が優先されます。
+
+固定 upstream は `closestIdx` で範囲計算の対象行を選ぶため、選ばれる値が一致するケースで比較できます。
+たとえば同じ直線を X の `[10, 20]` にズームすると、固定 upstream の `padded` 比較設定は左側の点だけを使い、Y は `[0, 2000]` になります。
+
 ### ブラウザのデータ差し替え
 
 JS と WasmGC の両方で、`create()` 後に `renderer.setData(x, series)` を呼べます。
@@ -222,17 +241,18 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
 - `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
+- `auto_y_from_crossing_segments=true` は、[X 表示区間をまたぐ線分からの Y 自動範囲](#x-表示区間をまたぐ線分からの-y-自動範囲)を有効にします。既定値は `false` です。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
 Y の自動範囲には、X の表示区間内にある表示中の系列の数値を使います。
-その区間に数値がなければ `[0, 100]` を使います。
+区間内の数値も、設定で有効にした線分から採用できる値もなければ `[0, 100]` を使います。
 この空の自動範囲と明示範囲の目盛には、Y 軸の `spacing` を使います。
 チャートの生成時に指定したオプションは、データ更新やズーム後も有効です。
 不正なデータや範囲を渡した更新はエラーになり、直前のチャートを保持します。

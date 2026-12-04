@@ -40,7 +40,7 @@ pub fn Chart::draw(Self) -> @canvas.Canvas
 pub fn Chart::layout(Self) -> Layout
 pub fn Chart::nearest_x_sample(Self, Double) -> (Int32, Double)?
 pub fn Chart::new(Double, Double, Double, Axis, Axis, Array[Series], Bytes) -> Self raise ChartError
-pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool], path_styles? : Array[PathStyle], show_isolated_points? : Array[Bool]) -> Self raise ChartError
+pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool], path_styles? : Array[PathStyle], show_isolated_points? : Array[Bool], auto_y_from_crossing_segments? : Bool) -> Self raise ChartError
 pub fn Chart::plot_box(Self) -> PlotBox
 pub fn Chart::pos_to_val(Self, Double, ScaleAxis, canvas? : Bool) -> Double
 pub fn Chart::sample_at(Self, Int32) -> (Double, Array[Sample])?

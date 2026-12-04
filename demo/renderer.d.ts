@@ -38,6 +38,7 @@ export interface ChartConfig {
   yAxis: AxisOptions;
   series: readonly SeriesOptions[];
   yAutoRange?: 'padded' | 'tickAware' | undefined;
+  autoYFromCrossingSegments?: boolean;
   operations: readonly ChartOperation[];
 }
 

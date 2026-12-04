@@ -18,6 +18,7 @@ import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
+import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
 import { checkTopBoundary } from './top-boundary-browser.mjs';
@@ -532,6 +533,7 @@ if (command === 'demo') {
         await checkSingletons(browser, server.url, configs[0]);
         await checkIsolatedPoints(browser, server.url, configs[0]);
         await checkLinearDuplicates(browser, server.url);
+        await checkAutoYFromCrossingSegments(browser, server.url);
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
         await checkTopBoundary(browser, server.url);

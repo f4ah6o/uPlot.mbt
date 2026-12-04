@@ -1643,6 +1643,58 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.destroy();
   });
 
+  test(`${target}: crossing Auto Y is opt-in and tracks replacement data and visibility`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const x = [0, 25, 50, 75, 100];
+    const view = [25, 75];
+    const style = { color: '#005adc', width: 2 };
+    const values = [1000, null, undefined, null, 2000];
+    const rows = [values, [1000, 10, null, 20, 2000]];
+    const next = { ...config, series: [{ ...style, spanGaps: true }, style], operations: [] };
+    const range = () => renderer.viewRanges().y_range;
+    const padded = (min, max) => renderer.range({ min, max, padding: 0.1, zeroAffinity: true });
+    for (const options of [{}, { autoYFromCrossingSegments: false }, { autoYFromCrossingSegments: true }]) {
+      renderer.prepare({ ...next, ...options }, canvas);
+      renderer.create();
+      assert.equal(renderer.setData([0, 100], [[1000, 2000], [null, null]]), true);
+      assert.equal(renderer.setView(view, null), true);
+      assert.deepEqual(range(), options.autoYFromCrossingSegments ? { min: 900, max: 2100 } : { min: 0, max: 100 });
+      assert.equal(renderer.nearestXSample(0), null);
+      assert.deepEqual(renderer.sampleAt(0), [0, [1000, null]]);
+      assert.deepEqual(renderer.sampleAt(1), [100, [2000, null]]);
+      assert.equal(renderer.sampleAt(2), null);
+    }
+
+    assert.equal(renderer.setData(x, rows, { preserveView: true }), true);
+    assert.deepEqual(range(), padded(10, 20));
+    assert.equal(renderer.setSeriesVisible(1, false), true);
+    assert.deepEqual(range(), padded(1000, 2000));
+    assert.deepEqual(renderer.nearestXSample(renderer.xValToPos(50)), [2, 50]);
+    assert.deepEqual(renderer.sampleAt(1), [25, [null, 10]]);
+    assert.deepEqual(renderer.sampleAt(2), [50, [undefined, null]]);
+    assert.equal(renderer.setData(x, [values.map(y => y == null ? y : -y), rows[1]], { preserveView: true }), true);
+    assert.deepEqual(range(), padded(-2000, -1000));
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    assert.deepEqual(range(), { min: 0, max: 100 });
+    assert.equal(renderer.setSeriesVisible(1, true), true);
+    assert.deepEqual(range(), padded(10, 20));
+    renderer.destroy();
+  });
+
+  test(`${target}: prepare requires a boolean autoYFromCrossingSegments when present`, async t => {
+    const { renderer, canvas, config } = await setup(t, target);
+    const candidate = new Canvas();
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    for (const value of [null, undefined, 0, 1, 'true', [], {}, new Boolean(true)]) {
+      assert.throws(() => renderer.prepare({ ...config, autoYFromCrossingSegments: value }, candidate), TypeError);
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(renderer.layout(), before);
+      assert.equal(canvas.pixels, pixels);
+    }
+    renderer.destroy();
+  });
+
   test(`${target}: renderer owns the prepared configuration`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     config.operations[1].width = 300;

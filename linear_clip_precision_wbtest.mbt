@@ -206,3 +206,139 @@ test "linear clip keeps exact endpoints and boundary-aligned segments" {
     ).is_empty(),
   )
 }
+
+///|
+fn check_linear_clip_fractions(
+  x : Array[Double],
+  y : Array[Double],
+  xr : (Double, Double),
+  yr : (Double, Double),
+  expected : Array[(Double, Double)],
+  legacy~ : Bool = false,
+) -> Unit raise {
+  let plot = { left: 48, top: 12, width: 580, height: 300, }
+  let x_range = { min: xr.0, max: xr.1, }
+  let y_range = { min: yr.0, max: yr.1, }
+  let a = { x: x[0], y: y[0], }
+  let b = { x: x[1], y: y[1], }
+  let path = series_paths(
+    x,
+    y.map(v => Value(v)),
+    x_range,
+    y_range,
+    plot,
+    false,
+  )
+  assert_eq(path.length(), 1)
+  assert_eq(path[0].length(), 2)
+  for i, point in path[0] {
+    let (fx, fy) = expected[i]
+    assert_true(
+      (point.x - (plot.left + plot.width * fx)).abs() < 1.0e-10 &&
+      (point.y - (plot.top + plot.height * fy)).abs() < 1.0e-10,
+      msg="point \{i}: (\{point.x}, \{point.y}), expected plot fractions (\{fx}, \{fy})",
+    )
+  }
+  if legacy {
+    assert_true(
+      clip_segment(a, b, x_range, y_range, plot, true) ==
+      clip_segment(a, b, x_range, y_range, plot, false),
+    )
+  }
+}
+
+///|
+test "linear clip interpolates subnormal spans in plot fractions" {
+  let u = 5.0e-324
+  let lower = 0.5000000000000001
+  let near_min_normal = 2.2250738585072000e-308
+  for (upper, last) in [(0.55, 0.1), (0.75, 0.5)] {
+    check_linear_clip_fractions(
+      [u, 3 * u],
+      [0, 1],
+      (2 * u, 3 * u),
+      (lower, upper),
+      [(0, 1), (last, 0)],
+    )
+  }
+  check_linear_clip_fractions(
+    [0, 1],
+    [u, 3 * u],
+    (lower, 0.55),
+    (2 * u, 3 * u),
+    [(0, 1), (1, 0.9)],
+  )
+  for origin in [near_min_normal, 2.2250738585072014e-308] {
+    check_linear_clip_fractions(
+      [origin - u, origin + u],
+      [0, 1],
+      (origin, origin + u),
+      (lower, 0.55),
+      [(0, 1), (0.1, 0)],
+    )
+  }
+}
+
+///|
+test "linear clip keeps absolute projection for endpoints far from the view" {
+  for
+    (x, y, xr, yr) in [
+      (
+        [0.0, 1.7e15],
+        [0.0, 50],
+        (713999999999999.0, 714000000000001.0),
+        (21.0, 50.0),
+      ),
+      (
+        [1.5e15, 1.7e15],
+        [0.0, 100],
+        (1613999999999999.0, 1614000000000001.0),
+        (57.0, 100.0),
+      ),
+      (
+        [0.0, 8.0e15],
+        [0.0, 10],
+        (5599999999999999.0, 5600000000000001.0),
+        (7.0, 10.0),
+      ),
+    ] {
+    check_linear_clip_fractions(x, y, xr, yr, [(0.5, 1), (1, 1)], legacy=true)
+  }
+  check_linear_clip_fractions(
+    [0, 100],
+    [-1.7e15, -1.5e15],
+    (57, 100),
+    (-1586000000000001.0, -1585999999999999.0),
+    [(0, 0.5), (0, 0)],
+    legacy=true,
+  )
+}
+
+///|
+test "linear clip preserves absolute projection at rounded crossing ties" {
+  let far = -5999999999999999.0
+  check_linear_clip_fractions(
+    [0, 4],
+    [far, 2.0e15],
+    (3, 4),
+    (0, 2),
+    [(0, 0.875), (0, 0)],
+    legacy=true,
+  )
+  check_linear_clip_fractions(
+    [far, 2.0e15],
+    [0, 4],
+    (0, 2),
+    (3, 4),
+    [(0.125, 1), (1, 1)],
+    legacy=true,
+  )
+  check_linear_clip_fractions(
+    [0, 4],
+    [2.0e15, far],
+    (0, 1),
+    (0, 2),
+    [(1, 0), (1, 0.875)],
+    legacy=true,
+  )
+}

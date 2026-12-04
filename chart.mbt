@@ -691,28 +691,39 @@ fn clipped_fraction(
   t : Double,
   range : Range,
   endpoint : Double,
-  limit : Double,
+  sole_limit : Bool,
 ) -> Double {
   let span = range.max - range.min
   if a == b {
     return (a - range.min) / span
   }
-  // The limiting axis meets the boundary on the side of the outside endpoint.
-  if t == limit {
-    return if endpoint < range.min { 0.0 } else { 1.0 }
+  let subnormal_span = span < 2.2250738585072014e-308
+  // At an origin-to-span ratio below 2^26, absolute rounding costs only
+  // a few parts in 10^8 of the span. Keep the legacy projection there.
+  if !subnormal_span && range.min.abs() / span < 67_108_864.0 {
+    return (interpolate(a, b, t, range) - range.min) / span
   }
-  // Keep the interpolation relative to the visible minimum. A rounded
-  // absolute value can lose a substantial part of a narrow visible span.
   let a_offset = a - range.min
   let b_offset = b - range.min
-  let (offset, scaled_span) = if a_offset.is_finite() && b_offset.is_finite() {
-    (a_offset * (1.0 - t) + b_offset * t, span)
-  } else {
-    let base = range.min * 0.5
-    ((a * 0.5 - base) * (1.0 - t) + (b * 0.5 - base) * t, span * 0.5)
+  let fa = a_offset / span
+  let fb = b_offset / span
+  // Bound each weighted term to sixteen viewport spans so cancellation
+  // cannot magnify rounding into a visible displacement. The comparisons
+  // also send infinite or NaN ratios through the legacy projection.
+  if !(fa.abs() <= 16 && fb.abs() <= 16) {
+    return (interpolate(a, b, t, range) - range.min) / span
   }
-  // Clamp before dividing so even enormous extrapolated offsets stay finite.
-  min_num(scaled_span, max_num(0, offset)) / scaled_span
+  // Equal crossing parameters can be a rounded tie. Snap only when this
+  // axis alone limits the segment.
+  if sole_limit {
+    return if endpoint < range.min { 0.0 } else { 1.0 }
+  }
+  if subnormal_span {
+    // Weighting offsets in subnormal units can discard the entire span.
+    return min_num(1, max_num(0, fa * (1.0 - t) + fb * t))
+  }
+  let offset = a_offset * (1.0 - t) + b_offset * t
+  min_num(span, max_num(0, offset)) / span
 }
 
 ///|
@@ -731,8 +742,22 @@ fn clip_segment(
   guard start < stop else { return None }
   fn project(t : Double, endpoint : Point, x_limit, y_limit) {
     if linear && t > 0 && t < 1 {
-      let fx = clipped_fraction(a.x, b.x, t, x, endpoint.x, x_limit)
-      let fy = clipped_fraction(a.y, b.y, t, y, endpoint.y, y_limit)
+      let fx = clipped_fraction(
+        a.x,
+        b.x,
+        t,
+        x,
+        endpoint.x,
+        t == x_limit && t != y_limit,
+      )
+      let fy = clipped_fraction(
+        a.y,
+        b.y,
+        t,
+        y,
+        endpoint.y,
+        t == y_limit && t != x_limit,
+      )
       return {
         x: plot.left + plot.width * fx,
         y: plot.top + plot.height * (1.0 - fy),

@@ -21,6 +21,7 @@ import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkLinearFill } from './linear-fill-browser.mjs';
+import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
 import { checkTopBoundary } from './top-boundary-browser.mjs';
 import { checkSubpixelBoundary } from './subpixel-boundary-browser.mjs';
@@ -484,7 +485,10 @@ if (command === 'demo') {
   console.log(`Demo running at ${server.url}/demo/index.html`);
 } else {
   const metadata = manifest();
-  if (command === 'verify') await checkBundleFiles();
+  if (command === 'verify') {
+    await checkBundleFiles();
+    checkNativeAxisGrid(nativeExecutable);
+  }
   const browser = await chromium.launch();
   let server;
   try {
@@ -539,6 +543,7 @@ if (command === 'demo') {
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
         await checkLinearFill(browser, server.url);
+        await checkBrowserAxisGrid(browser, server.url);
         await checkTopBoundary(browser, server.url);
         await checkSubpixelBoundary(browser, server.url);
         await checkInteriorHorizontal(browser, server.url);

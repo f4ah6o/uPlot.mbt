@@ -833,7 +833,9 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let x_font = pixel(self.x_axis.font_size * dpr)
   for tick in layout.x_ticks {
     let x = tick.position
-    line(grid, x, top, x, bottom)
+    if self.x_grid_visible {
+      line(grid, x, top, x, bottom)
+    }
     line(marks, x, bottom, x, bottom + mark_size)
   }
   self.draw_x_labels(ctx, x_font, bottom + mark_size + gap)
@@ -852,7 +854,9 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let y_font = pixel(self.y_axis.font_size * dpr)
   for tick in layout.y_ticks {
     let y = tick.position
-    line(grid, left, y, right, y)
+    if self.y_grid_visible {
+      line(grid, left, y, right, y)
+    }
     line(marks, left - mark_size, y, left, y)
     text(
       ctx,

@@ -53,6 +53,15 @@ const config = {
   ],
 } as const satisfies ChartConfig;
 renderer.prepare(config, canvas);
+renderer.prepare({
+  ...config, xAxis: { ...axis, grid: { show: false } }, yAxis: { ...axis, grid: {} },
+}, canvas);
+// @ts-expect-error An explicitly present grid must be an object.
+renderer.prepare({ ...config, xAxis: { ...axis, grid: undefined } }, canvas);
+// @ts-expect-error An explicitly present show must be a boolean.
+renderer.prepare({ ...config, yAxis: { ...axis, grid: { show: undefined } } }, canvas);
+// @ts-expect-error Strings are not Boolean grid flags.
+renderer.prepare({ ...config, xAxis: { ...axis, grid: { show: 'false' } } }, canvas);
 renderer.create();
 renderer.apply(0);
 if (renderer.setView(bounds, [0, 4])) renderer.draw();

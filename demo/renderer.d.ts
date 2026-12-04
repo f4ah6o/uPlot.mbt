@@ -6,6 +6,8 @@ export interface AxisOptions {
   titleSize: number;
   spacing: number;
   fontSize: number;
+  /** Show this axis's grid guides. Defaults to true. */
+  grid?: { show?: boolean };
 }
 
 export interface SeriesOptions {

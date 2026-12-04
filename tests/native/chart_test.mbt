@@ -228,3 +228,27 @@ async test "path styles are optional, checked, and copied per series" {
     stepped.layout().paths == [[[start, { x: end.x, y: start.y, }, end]]],
   )
 }
+
+///|
+async test "grid visibility is draw state on an existing Chart" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let axis = @uplot.Axis::new("", 40, 50)
+  let chart = @uplot.Chart::new(320, 192, 1.25, axis, axis, [], font)
+  let layout = @json.ToJson::to_json(chart.layout()).stringify()
+  let original = chart.draw().to_png()
+  chart.set_grid_visibility(x=true, y=true)
+  assert_true(chart.draw().to_png() == original)
+  chart.set_grid_visibility(x=false, y=true)
+  let horizontal = chart.draw().to_png()
+  chart.set_grid_visibility(x=true, y=false)
+  let vertical = chart.draw().to_png()
+  chart.set_grid_visibility(x=false, y=false)
+  let neither = chart.draw().to_png()
+  assert_true(horizontal != original && vertical != original)
+  assert_true(
+    horizontal != vertical && neither != horizontal && neither != vertical,
+  )
+  assert_eq(@json.ToJson::to_json(chart.layout()).stringify(), layout)
+  chart.set_grid_visibility(x=true, y=true)
+  assert_true(chart.draw().to_png() == original)
+}

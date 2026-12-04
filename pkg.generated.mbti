@@ -46,6 +46,7 @@ pub fn Chart::pos_to_val(Self, Double, ScaleAxis, canvas? : Bool) -> Double
 pub fn Chart::sample_at(Self, Int32) -> (Double, Array[Sample])?
 pub fn Chart::set_data(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
 pub fn Chart::set_data_preserving_view(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
+pub fn Chart::set_grid_visibility(Self, x~ : Bool, y~ : Bool) -> Unit
 pub fn Chart::set_series_visible(Self, Int32, Bool) -> Bool
 pub fn Chart::set_size(Self, Double, Double) -> Unit raise ChartError
 pub fn Chart::set_size_with_dpr(Self, Double, Double, Double) -> Unit raise ChartError

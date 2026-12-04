@@ -44,6 +44,12 @@ export type ScriptSample = number | null | { kind: 'undefined' };
 /** A sample passed to setData or returned by sampleAt. */
 export type RuntimeSample = number | null | undefined;
 
+/** A JavaScript numeric typed array to copy into the renderer. */
+export type NumericTypedArray =
+  | Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array
+  | Int32Array | Uint32Array | Float32Array | Float64Array
+  | (typeof globalThis extends { Float16Array: { prototype: infer View } } ? View : never);
+
 export type ChartOperation =
   | { kind: 'data'; x: readonly number[]; series: readonly (readonly ScriptSample[])[] }
   | { kind: 'view'; x: ViewDomain; y: ViewDomain }
@@ -121,8 +127,8 @@ export interface Renderer {
   create(): void;
   apply(index: number): void;
   setData<Options extends object = SetDataOptions>(
-    x: readonly number[],
-    series: readonly (readonly RuntimeSample[])[],
+    x: readonly number[] | NumericTypedArray,
+    series: readonly (readonly RuntimeSample[] | NumericTypedArray)[],
     options?: Options & Pick<SetDataOptions, 'preserveView'> &
       (Options extends readonly unknown[] | Function ? never : unknown),
   ): boolean;

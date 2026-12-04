@@ -112,6 +112,18 @@ renderer.apply(0);
 if (renderer.setView(bounds, [0, 4])) renderer.draw();
 renderer.setView(null, null);
 renderer.setData(x, [[1, undefined, null]] as const, { preserveView: true });
+const typedX = new Float64Array([0, 1, 2, 3]).subarray(1);
+const typedY = new Float32Array([1, 2, 3]);
+renderer.setData(typedX, [typedY, [1, undefined, null]] as const, { preserveView: true });
+renderer.setData(x, [new Int16Array([1, 2, 3]), new Uint8ClampedArray([4, 5, 6])]);
+// @ts-expect-error The outer collection still holds columns in a normal array.
+renderer.setData(typedX, typedY);
+// @ts-expect-error BigInt typed arrays are not numeric columns.
+renderer.setData(new BigInt64Array(3), [typedY]);
+// @ts-expect-error DataView is not a numeric column.
+renderer.setData(typedX, [new DataView(new ArrayBuffer(24))]);
+// @ts-expect-error Prepared operations still use JSON arrays, not typed arrays.
+renderer.prepare({ ...config, operations: [{ kind: 'data', x: typedX, series: [[0, 1, 2]] }] }, canvas);
 renderer.setData(x, [[1, undefined, null]], { source: 'cached' });
 const cached = { source: 'cached' };
 renderer.setData(x, [[1, undefined, null]], cached);

@@ -762,9 +762,9 @@ for (const target of ['js', 'wasm-gc']) {
     const inheritedRow = Array(1);
     Object.setPrototypeOf(inheritedRow, Object.assign(Object.create(Array.prototype), { 0: undefined }));
     const invalid = [
-      [null, []], [new Float64Array([1]), [[0], [0]]], [[1], null],
+      [null, []], [new BigInt64Array([1n]), [[0], [0]]], [[1], null],
       [[1], [[]]], [[1], [[0], [0], [0]]], [[1], [[0], []]],
-      [[1], [[0], { 0: 0, length: 1 }]], [[1], [[0], new Float64Array([0])]],
+      [[1], [[0], { 0: 0, length: 1 }]], [[1], [[0], new DataView(new ArrayBuffer(8))]],
       [[2, 1], [[0, 0], [0, 0]]], [[-Number.MAX_VALUE, Number.MAX_VALUE], [[0, 0], [0, 0]]],
       [Array(1), [[0], [0]]], [[1], Array(2)], [[1], [Array(1), [0]]],
       [[1], [inheritedRow, [0]]], [[1], [accessorRow, [0]]],
@@ -803,6 +803,65 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(peer.sampleAt(0), peerRow);
     assert.equal(peerCanvas.pixels, peerPixels);
     assert.deepEqual(peerCanvas.dimensions(), peerDimensions);
+  });
+
+  test(`${target}: numeric typed data columns use intrinsic brands and own their values`, async t => {
+    const { renderer, canvas } = await setup(t, target, { series: cases[1].series, operations: cases[1].operations });
+    const x = runInNewContext('new Float64Array([999, -0, 1, 2, 999]).subarray(1, 4)');
+    const y = new Float32Array([999, -0, 2, 3, 999]).subarray(1, 4);
+    let shadowReads = 0;
+    for (const view of [x, y]) {
+      for (const key of ['length', 'buffer', 'constructor', 'toJSON', Symbol.toStringTag, Symbol.iterator]) {
+        Object.defineProperty(view, key, { get() { shadowReads++; throw new Error('Read a caller property'); } });
+      }
+    }
+    const mixed = [0, null, undefined];
+    assert.equal(renderer.setData([-0, 1, 2], [[-0, 2, 3], mixed]), true);
+    const expected = [0, 1, 2].map(i => renderer.sampleAt(i));
+    assert.equal(renderer.setData(x, [y, mixed]), true);
+    x[0] = 99;
+    y[2] = 99;
+    mixed[0] = 99;
+    const sampleRows = () => [0, 1, 2].map(i => renderer.sampleAt(i));
+    assert.deepEqual(sampleRows(), expected);
+    renderer.draw();
+    const view = renderer.viewRanges();
+    const pixels = canvas.pixels;
+
+    const detached = new Float64Array(1);
+    structuredClone(detached.buffer, { transfer: [detached.buffer] });
+    const shrinking = new ArrayBuffer(16, { maxByteLength: 32 });
+    const outOfBounds = new Float64Array(shrinking, 8, 1);
+    shrinking.resize(0);
+    const pretender = { 0: 1, length: 1, [Symbol.toStringTag]: 'Float64Array' };
+    const proxied = new Proxy(new Uint8Array([1]), {
+      get() { shadowReads++; throw new Error('Read a Proxy property'); },
+    });
+    for (const invalid of [detached, outOfBounds, new BigInt64Array(), new BigUint64Array(),
+      new DataView(new ArrayBuffer(0)), pretender, proxied]) {
+      assert.equal(renderer.setData(invalid, [[], []]), false);
+      assert.equal(renderer.setData([], [[], invalid]), false);
+    }
+    for (const bad of [
+      [new Float64Array([0, NaN]), [[1, 1], [1, 1]]],
+      [[0, 1], [new Float64Array([Infinity, 0]), [1, 1]]],
+      [new Float64Array([1, 0]), [[1, 1], [1, 1]]],
+      [[0, 1], [[1, 1], new Uint32Array(1)]],
+      [[0, 1], new Float32Array([1, 1])],
+    ]) assert.equal(renderer.setData(...bad, { preserveView: true }), false);
+    assert.equal(shadowReads, 0);
+    assert.deepEqual(renderer.viewRanges(), view);
+    assert.deepEqual(sampleRows(), expected);
+    renderer.draw();
+    assert.deepEqual(canvas.pixels, pixels);
+
+    for (const TypedArray of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+      Int32Array, Uint32Array, globalThis.Float16Array, Float32Array, Float64Array].filter(Boolean)) {
+      assert.equal(renderer.setData(new TypedArray([0, 1]), [new TypedArray([2, 3]), [0, null]]), true);
+      assert.deepEqual(renderer.sampleAt(1), [1, [3, null]]);
+    }
+    assert.equal(renderer.setData(new Float64Array(0), [[], new Int16Array(0)]), true);
+    assert.equal(renderer.sampleAt(0), null);
   });
 
   test(`${target}: data replacement preserves requested zoom and validates options first`, async t => {

@@ -112,6 +112,7 @@ pub struct Chart {
   priv series : Array[Series]
   priv mut series_visible : Array[Bool]
   priv y_auto_range : YAutoRange
+  priv auto_y_from_crossing_segments : Bool
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv show_isolated_points : Array[Bool]
@@ -247,6 +248,7 @@ pub fn Chart::new_with_options(
   span_gaps~ : Array[Bool] = [],
   path_styles~ : Array[PathStyle] = [],
   show_isolated_points~ : Array[Bool] = [],
+  auto_y_from_crossing_segments~ : Bool = false,
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -279,6 +281,7 @@ pub fn Chart::new_with_options(
     y_auto_range,
     span_gaps,
     path_styles,
+    auto_y_from_crossing_segments,
   )
   {
     size,
@@ -288,6 +291,7 @@ pub fn Chart::new_with_options(
     series: series.copy(),
     series_visible,
     y_auto_range,
+    auto_y_from_crossing_segments,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     show_isolated_points: show_isolated_points.copy(),
@@ -371,7 +375,7 @@ pub fn Chart::sample_at(
 }
 
 ///|
-/// Change both domains atomically. Auto Y uses visible series inside X.
+/// Change both domains atomically. Auto Y gives priority to values inside X.
 pub fn Chart::set_view(
   self : Chart,
   x : Domain,
@@ -483,6 +487,7 @@ fn Chart::make_layout(
     self.y_auto_range,
     self.span_gaps,
     self.path_styles,
+    self.auto_y_from_crossing_segments,
   )
 }
 
@@ -558,6 +563,61 @@ fn visible_y_bounds(
 }
 
 ///|
+fn crossing_y_bounds(
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  series_visible : Array[Bool],
+  range : Range,
+  span_gaps : Array[Bool],
+  path_styles : Array[PathStyle],
+) -> Range? {
+  let mut bounds : Range? = None
+  for series_index, series in values {
+    if !series_visible[series_index] {
+      continue
+    }
+    let span = !span_gaps.is_empty() && span_gaps[series_index]
+    let style = if path_styles.is_empty() {
+      Linear
+    } else {
+      path_styles[series_index]
+    }
+    let mut previous = None
+    // No visible series has a Value in the inclusive viewport. Only the
+    // last connected Value on the left and first Value on the right can cross.
+    for index, sample in series {
+      match sample {
+        Undefined => ()
+        Null if span => ()
+        Null => previous = None
+        Value(y) if x[index] < range.min => previous = Some(y)
+        Value(y) => {
+          if x[index] > range.max && previous is Some(left) {
+            let (min, max) = match style {
+              Linear => (min_num(left, y), max_num(left, y))
+              StepAfter => (left, left)
+              StepBefore => (y, y)
+            }
+            bounds = Some(
+              match bounds {
+                None => { min, max, }
+                Some(prior) =>
+                  {
+                    min: min_num(prior.min, min),
+                    max: max_num(prior.max, max),
+                  }
+              },
+            )
+          }
+          break
+        }
+      }
+    }
+  }
+  bounds
+}
+
+///|
 fn y_layout(
   x : Array[Double],
   values : Array[Array[Sample]],
@@ -567,11 +627,21 @@ fn y_layout(
   mode : YAutoRange,
   height : Double,
   spacing : Double,
+  span_gaps : Array[Bool],
+  path_styles : Array[PathStyle],
+  auto_y_from_crossing_segments : Bool,
 ) -> (Range, Array[Tick]) raise ChartError {
   let range = match y_view {
     Explicit(range) => range
-    Auto =>
-      match visible_y_bounds(x, values, series_visible, x_range) {
+    Auto => {
+      let bounds = match visible_y_bounds(x, values, series_visible, x_range) {
+        None if auto_y_from_crossing_segments =>
+          crossing_y_bounds(
+            x, values, series_visible, x_range, span_gaps, path_styles,
+          )
+        bounds => bounds
+      }
+      match bounds {
         None => { min: 0, max: 100, }
         Some(bounds) =>
           match mode {
@@ -579,6 +649,7 @@ fn y_layout(
             TickAware => return tick_aware_y(bounds.min, bounds.max, height)
           }
       }
+    }
   }
   (range, linear_ticks(range, height, spacing))
 }
@@ -598,6 +669,7 @@ fn build_layout(
   y_auto_range : YAutoRange,
   span_gaps : Array[Bool],
   path_styles : Array[PathStyle],
+  auto_y_from_crossing_segments : Bool,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto => auto_x(x)
@@ -613,6 +685,9 @@ fn build_layout(
     y_auto_range,
     height,
     y_axis.spacing,
+    span_gaps,
+    path_styles,
+    auto_y_from_crossing_segments,
   )
   let x_ticks = linear_ticks(x_range, width, x_axis.spacing).map(tick => {
     value: tick.value,

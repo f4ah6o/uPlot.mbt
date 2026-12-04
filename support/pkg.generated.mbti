@@ -22,6 +22,7 @@ pub struct Case {
   path_styles : Array[@uplot.mbt.PathStyle]
   show_isolated_points : Array[Bool]
   operations : Array[Operation]
+  // private fields
 }
 pub fn Case::apply(Self, @uplot.mbt.Chart, Int32) -> Unit raise
 pub fn Case::new_chart(Self, Bytes) -> @uplot.mbt.Chart raise

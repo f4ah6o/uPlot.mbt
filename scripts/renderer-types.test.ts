@@ -42,6 +42,7 @@ const config = {
   xAxis: axis,
   yAxis: axis,
   yAutoRange: 'tickAware',
+  autoYFromCrossingSegments: true,
   series: [{ color: '#005adc', width: 2, spanGaps: false, pathStyle: 'stepAfter', showIsolatedPoints: true }],
   operations: [
     { kind: 'data', x, series: [[1, { kind: 'undefined' }, null]] },
@@ -102,6 +103,10 @@ renderer.setView(bounds);
 renderer.setView([1, 2, 3], null);
 // @ts-expect-error Prepared data only accepts the exact JSON gap tag.
 renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[{ kind: 'gap' }]] }] }, canvas);
+// @ts-expect-error Crossing Auto Y accepts only booleans when present.
+renderer.prepare({ ...config, autoYFromCrossingSegments: 'true' }, canvas);
+// @ts-expect-error Present undefined is rejected by prepare.
+renderer.prepare({ ...config, autoYFromCrossingSegments: undefined }, canvas);
 // @ts-expect-error Prepared data uses a JSON gap marker.
 renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[undefined]] }] }, canvas);
 // @ts-expect-error Live data uses JavaScript undefined.

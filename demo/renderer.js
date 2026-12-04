@@ -297,6 +297,10 @@ function wrapRenderer(target, api, renderer) {
       const accepted = structuredClone(nextConfig);
       if (!isCurrent(generation)) return;
       // JSON drops undefined properties and unboxes Boolean objects.
+      if (accepted != null && hasOwn(accepted, 'autoYFromCrossingSegments') &&
+          typeof accepted.autoYFromCrossingSegments !== 'boolean') {
+        throw new TypeError('autoYFromCrossingSegments must be a boolean.');
+      }
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
           if (style != null && hasOwn(style, 'showIsolatedPoints') &&

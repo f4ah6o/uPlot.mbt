@@ -685,25 +685,126 @@ fn interpolate(a : Double, b : Double, t : Double, range : Range) -> Double {
 }
 
 ///|
+fn needs_relative_projection(
+  a : Double,
+  b : Double,
+  min : Double,
+  span : Double,
+) -> Bool {
+  // Below a 2^26 origin-to-span ratio, absolute rounding costs only
+  // a few parts in 10^8 of the span.
+  a != b && (span < 2.2250738585072014e-308 || min.abs() / span >= 67_108_864.0)
+}
+
+///|
+fn relative_fraction(
+  fa : Double,
+  fb : Double,
+  t : Double,
+  endpoint : Double,
+  min : Double,
+  sole_limit : Bool,
+) -> Double {
+  let fraction = if t == 0 || fa == fb {
+    fa
+  } else if t == 1 {
+    fb
+  } else if sole_limit {
+    if endpoint < min {
+      0.0
+    } else {
+      1.0
+    }
+  } else {
+    fa * (1.0 - t) + fb * t
+  }
+  // A crossing parameter can round to an original endpoint outside the view.
+  min_num(1, max_num(0, fraction))
+}
+
+///|
+fn can_project_free_axis(
+  a : Double,
+  b : Double,
+  range : Range,
+  span : Double,
+) -> Bool {
+  range.min <= a &&
+  a <= range.max &&
+  range.min <= b &&
+  b <= range.max &&
+  needs_relative_projection(a, b, range.min, span)
+}
+
+///|
 fn clip_segment(
   a : Point,
   b : Point,
   x : Range,
   y : Range,
   plot : PlotBox,
+  linear : Bool,
 ) -> (Point, Point)? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
   let start = max_num(x0, y0)
   let stop = min_num(x1, y1)
   guard start < stop else { return None }
-  // Interpolation can round away from an exactly constant coordinate.
-  let constant_x = a.x == b.x
-  let constant_y = a.y == b.y
-  fn project(t) {
-    let x_value = if constant_x { a.x } else { interpolate(a.x, b.x, t, x) }
-    let y_value = if constant_y { a.y } else { interpolate(a.y, b.y, t, y) }
-    { x: x_position(plot, x, x_value), y: y_position(plot, y, y_value), }
+  if linear && (start > 0 || stop < 1) {
+    let x_span = x.max - x.min
+    let y_span = y.max - y.min
+    if needs_relative_projection(a.x, b.x, x.min, x_span) ||
+      needs_relative_projection(a.y, b.y, y.min, y_span) {
+      let ax = (a.x - x.min) / x_span
+      let bx = (b.x - x.min) / x_span
+      let ay = (a.y - y.min) / y_span
+      let by = (b.y - y.min) / y_span
+      let bounded = ax.abs() <= 16 &&
+        bx.abs() <= 16 &&
+        ay.abs() <= 16 &&
+        by.abs() <= 16
+      // When both original samples on the free axis are inside the view, its
+      // clip interval is [0, 1]. Every interior endpoint then has a sole limit
+      // on the other axis, so only the bounded free fractions are interpolated.
+      if bounded ||
+        can_project_free_axis(a.x, b.x, x, x_span) ||
+        can_project_free_axis(a.y, b.y, y, y_span) {
+        fn project_relative(t : Double, endpoint : Point, x_limit, y_limit) {
+          // Equal parameters can be a rounded tie. Snap only a sole limit.
+          let fx = relative_fraction(
+            ax,
+            bx,
+            t,
+            endpoint.x,
+            x.min,
+            t == x_limit && t != y_limit,
+          )
+          let fy = relative_fraction(
+            ay,
+            by,
+            t,
+            endpoint.y,
+            y.min,
+            t == y_limit && t != x_limit,
+          )
+          {
+            x: plot.left + plot.width * fx,
+            y: plot.top + plot.height * (1.0 - fy),
+          }
+        }
+        return Some(
+          (
+            project_relative(start, a, x0, y0),
+            project_relative(stop, b, x1, y1),
+          ),
+        )
+      }
+    }
+  }
+  fn project(t : Double) {
+    let xv = if a.x == b.x { a.x } else { interpolate(a.x, b.x, t, x) }
+    let yv = if a.y == b.y { a.y } else { interpolate(a.y, b.y, t, y) }
+    { x: x_position(plot, x, xv), y: y_position(plot, y, yv), }
   }
   Some((project(start), project(stop)))
 }
@@ -723,7 +824,7 @@ fn series_paths(
   let mut active : Array[Point]? = None
   let stepped = !(path_style is Linear)
   fn append_segment(from : Point, to : Point) {
-    match clip_segment(from, to, x_range, y_range, plot) {
+    match clip_segment(from, to, x_range, y_range, plot, !stepped) {
       Some((a, b)) if a != b =>
         match active {
           Some(path) if path[path.length() - 1] == a => path.push(b)

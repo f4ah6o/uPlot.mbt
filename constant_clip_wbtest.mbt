@@ -135,3 +135,78 @@ test "clipping still interpolates diagonal and near-but-distinct coordinates" {
     [[{ x: 10, y: 80, }, { x: 110, y: 60, }]],
   )
 }
+
+///|
+test "thin horizontal strokes retain only their inside coverage at the plot top" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let red = @canvas.Color::rgb(255, 0, 0)
+  let axis = Axis::new("", 40, 50)
+  for
+    (width, x, samples, spans) in [
+      (1.0, [0.0, 1.0], [Value(100), Value(100)], [(52, 308)]),
+      (0.25, [0.25, 0.75], [Value(100), Value(100)], [(116, 244)]),
+      (
+        1.0,
+        [-0.25, 0.25, 0.5, 0.75, 1.25],
+        [Value(100), Value(100), Null, Value(100), Value(100)],
+        [(52, 116), (244, 308)],
+      ),
+    ] {
+    let chart = Chart::new(
+      320,
+      200,
+      1,
+      axis,
+      axis,
+      [{ color: red, width, }],
+      font,
+    )
+    chart.set_data(x, [samples])
+    chart.set_view(
+      Explicit({ min: 0, max: 1, }),
+      Explicit({ min: 0, max: 100, }),
+    )
+    let { plot, paths, .. } = chart.layout()
+    assert_eq(
+      (plot.left, plot.top, plot.width, plot.height),
+      (52, 12, 256, 136),
+    )
+    assert_eq(paths[0].length(), spans.length())
+    for i, (start, end) in spans {
+      assert_true(
+        paths[0][i] ==
+        [{ x: start.to_double(), y: 12, }, { x: end.to_double(), y: 12, }],
+      )
+    }
+    let actual = chart.draw().pixels
+    chart.set_data_preserving_view(x, [x.map(_ => Null)])
+    let blank = chart.draw()
+    // The dependency's unmodified stroke independently reproduces the loss.
+    let ctx = blank.context()
+    ctx.rect(plot.left, plot.top, plot.width, plot.height)
+    ctx.clip()
+    let path = @canvas.Path2D::new()
+    for (start, end) in spans {
+      line(path, start.to_double(), plot.top, end.to_double(), plot.top)
+    }
+    let control = blank.pixels.copy()
+    stroke(ctx, path, red, width)
+    assert_true(blank.pixels == control)
+    for row in 0..<200 {
+      for col in 0..<320 {
+        let p = (row * 320 + col) * 4
+        if row == 12 && spans.any(span => col >= span.0 && col < span.1) {
+          let green = actual[p + 1].to_int()
+          let expected = (control[p + 1].to_int().to_double() *
+          (1.0 - width * 0.5) +
+          0.5).to_int()
+          assert_true(actual[p].to_int() > green && green == expected)
+        } else {
+          for channel in 0..<4 {
+            assert_true(actual[p + channel] == control[p + channel])
+          }
+        }
+      }
+    }
+  }
+}

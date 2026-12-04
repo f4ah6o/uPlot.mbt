@@ -36,6 +36,45 @@ fn stroke(
 }
 
 ///|
+fn stroke_series(
+  ctx : @canvas.Context,
+  paths : Array[Array[Point]],
+  style : Series,
+  plot : PlotBox,
+  dpr : Double,
+) -> Unit {
+  guard !paths.is_empty() else { return }
+  let path = @canvas.Path2D::new()
+  if dpr == 1.0 &&
+    style.width <= 1.0 &&
+    plot.height >= 1.0 &&
+    paths.all(points => points.all(point => point.y == plot.top)) {
+    // Canvas 0.9.2 bins stroke edges with ceil(y - 0.5) before AA.
+    // A stroke this thin at the integer top has no scanline inside the clip.
+    // Composite the area of its inner half into that first row, keeping the
+    // butt ends and the original plot clip. Fill all spans together.
+    for points in paths {
+      let start = points[0].x
+      let end = points[points.length() - 1].x
+      path.rect(start, plot.top, end - start, 1)
+    }
+    let { r, g, b, a, } = style.color
+    ctx.set_fill_style(@canvas.Color::rgba(r, g, b, a * style.width * 0.5))
+    ctx.fill_path(path)
+    return
+  }
+  for points in paths {
+    let first = points[0]
+    path.move_to(first.x, first.y)
+    for index in 1..<points.length() {
+      let point = points[index]
+      path.line_to(point.x, point.y)
+    }
+  }
+  stroke(ctx, path, style.color, style.width * dpr)
+}
+
+///|
 fn pixel(value : Double) -> Double {
   (value + 0.5).floor()
 }
@@ -478,17 +517,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     self.draw_singleton(ctx)
   } else {
     for series_index, paths in layout.paths {
-      let path = @canvas.Path2D::new()
-      for points in paths {
-        let first = points[0]
-        path.move_to(first.x, first.y)
-        for index in 1..<points.length() {
-          let point = points[index]
-          path.line_to(point.x, point.y)
-        }
-      }
-      let style = self.series[series_index]
-      stroke(ctx, path, style.color, style.width * dpr)
+      stroke_series(ctx, paths, self.series[series_index], layout.plot, dpr)
       if self.x.length() >= 2 &&
         !self.show_isolated_points.is_empty() &&
         self.show_isolated_points[series_index] &&

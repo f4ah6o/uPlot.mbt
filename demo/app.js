@@ -20,11 +20,23 @@ const series = [
   { name: 'Reference', color: '#a44900', width: 2 },
 ];
 const seriesKey = document.querySelector('#series-key');
+const reference = document.createElement('input');
+reference.type = 'checkbox';
+reference.id = 'show-reference';
+reference.defaultChecked = true;
+reference.disabled = true;
 for (const { name, color } of series) {
-  const label = document.createElement('li');
-  label.style.setProperty('--series-color', color);
-  label.textContent = name;
-  seriesKey.append(label);
+  const item = document.createElement('li');
+  item.style.setProperty('--series-color', color);
+  if (name === 'Reference') {
+    const label = document.createElement('label');
+    label.htmlFor = reference.id;
+    label.append(reference, 'Show reference series');
+    item.append(label);
+  } else {
+    item.textContent = name;
+  }
+  seriesKey.append(item);
 }
 const chart = {
   width: 640,
@@ -39,6 +51,8 @@ const chart = {
   ],
 };
 let renderer;
+let activeTarget;
+let referenceVisible = true;
 let plot;
 let plotCssWidth;
 let xDomain;
@@ -50,7 +64,7 @@ let dataset = 0;
 let confirmedX = null;
 const font = loadFont();
 
-function paint() {
+function paint({ preserveReadout = false } = {}) {
   cancelDrag();
   renderer.draw();
   const { x_range, y_range } = renderer.viewRanges();
@@ -61,7 +75,7 @@ function paint() {
   firstSample = sampleBound(x, x_range.min, false);
   endSample = sampleBound(x, x_range.max, true);
   if (selected !== null && !(selected >= firstSample && selected < endSample)) clearSelection();
-  restoreSample();
+  if (!preserveReadout) restoreSample();
   syncSampleButtons();
   status.textContent = `X ${x_range.min} to ${x_range.max} · Y ${y_range.min} to ${y_range.max}`;
 }
@@ -115,7 +129,7 @@ function restoreSample() {
 }
 
 function syncSampleButtons() {
-  const empty = firstSample === endSample;
+  const empty = data.disabled || firstSample === endSample;
   previous.setAttribute('aria-disabled', empty || selected === firstSample);
   next.setAttribute('aria-disabled', empty || selected === endSample - 1);
 }
@@ -293,31 +307,76 @@ new ResizeObserver(([{ contentRect: { width, height } }]) => {
 }).observe(canvas);
 
 async function switchRenderer() {
+  if (target.disabled) return;
+  const requested = target.value;
   cancelDrag();
-  target.disabled = data.disabled = rangeControls.disabled = true;
-  firstSample = endSample = 0;
+  target.disabled = data.disabled = rangeControls.disabled = reference.disabled = true;
   syncSampleButtons();
-  restoreSample();
+  let candidate;
+  let backup;
   try {
-    const candidate = await loadRenderer(target.value, await font);
-    candidate.prepare(chart, canvas);
-    candidate.create();
-    candidate.apply(dataset);
-    if (confirmedX && !candidate.setXRange(confirmedX.min, confirmedX.max)) {
-      throw new Error('The renderer could not restore the X range.');
+    if (requested !== activeTarget) {
+      candidate = await loadRenderer(requested, await font);
+      if (target.value !== requested) {
+        candidate.destroy();
+        candidate = undefined;
+      } else {
+        if (renderer) {
+          // prepare assigns canvas dimensions and clears the current bitmap.
+          const context = canvas.getContext('2d');
+          backup = {
+            context, pixels: context.getImageData(0, 0, canvas.width, canvas.height),
+            width: canvas.style.width, height: canvas.style.height,
+          };
+        }
+        candidate.prepare(chart, canvas);
+        candidate.create();
+        candidate.apply(dataset);
+        if (confirmedX && !candidate.setXRange(confirmedX.min, confirmedX.max)) {
+          throw new Error('The renderer could not restore the X range.');
+        }
+        if (!referenceVisible && !candidate.setSeriesVisible(1, false)) {
+          throw new Error('The renderer could not restore Reference visibility.');
+        }
+      }
     }
-    renderer = candidate;
-    syncRangeFields();
-    paint();
-    data.disabled = rangeControls.disabled = false;
   } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    target.disabled = false;
+    candidate?.destroy();
+    candidate = undefined;
+    if (backup) {
+      const { context, pixels, width, height } = backup;
+      if (canvas.width !== pixels.width) canvas.width = pixels.width;
+      if (canvas.height !== pixels.height) canvas.height = pixels.height;
+      canvas.style.width = width;
+      canvas.style.height = height;
+      context.putImageData(pixels, 0, 0);
+    }
+    if (!renderer) status.textContent = error.message;
   }
+  if (candidate) {
+    renderer?.destroy();
+    renderer = candidate;
+    activeTarget = requested;
+    syncRangeFields();
+  }
+  target.value = activeTarget ?? target.value;
+  reference.checked = referenceVisible;
+  target.disabled = false;
+  data.disabled = rangeControls.disabled = reference.disabled = !renderer;
+  if (candidate) paint();
+  else syncSampleButtons();
 }
 
 target.addEventListener('change', switchRenderer);
+reference.addEventListener('change', () => {
+  const proposed = reference.checked;
+  if (!reference.disabled && proposed !== referenceVisible &&
+      renderer.setSeriesVisible(1, proposed)) {
+    referenceVisible = proposed;
+    paint({ preserveReadout: true });
+  }
+  reference.checked = referenceVisible;
+});
 data.addEventListener('click', () => {
   cancelDrag();
   const nextDataset = 1 - dataset;

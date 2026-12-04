@@ -14,6 +14,7 @@ import { startServer } from './server.mjs';
 import { checkBundleFiles, checkStaticBundle } from './browser-bundle.mjs';
 import { checkSampleControls, fillXRange } from './demo-samples.mjs';
 import { checkDragZoom } from './demo-drag.mjs';
+import { checkDemoReference } from './demo-reference.mjs';
 import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
@@ -581,6 +582,7 @@ if (command === 'demo') {
           await demoFractionalEdges(browser, demo.url);
           await checkSampleControls(browser, demo.url, browsers, samplePrompt);
           await checkDragZoom(browser, demo.url, server.url, browsers, samplePrompt);
+          await checkDemoReference(browser, demo.url, server.url, browsers, samplePrompt);
           const url = demo.url + '/demo/index.html';
           for (const [group, gate, options] of [
             ['check', 'integrity', ['--viewports', '800,375']],

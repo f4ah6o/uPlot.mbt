@@ -18,6 +18,8 @@ canvas { display: block; }
 #series-key { margin: .75rem 0 0; padding: 0; list-style: none; }
 #series-key li { display: flex; align-items: center; gap: .4rem; }
 #series-key li::before { content: ""; width: 1.1rem; border-top: 3px solid var(--series-color); }
+#series-key label { display: flex; align-items: center; gap: .4rem; min-height: 44px; }
+#show-reference { flex: none; }
 .sample-controls { margin-top: .75rem; }
 .sample-controls button { min-height: 44px; }
 button[aria-disabled="true"] { background: #e8edf4; color: #546177; }

@@ -43,6 +43,7 @@ export interface ChartConfig {
 
 export interface SetDataOptions {
   preserveView?: boolean;
+  readonly [key: string | symbol]: unknown;
 }
 
 export interface Range {
@@ -88,10 +89,11 @@ export interface Renderer {
   prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
   create(): void;
   apply(index: number): void;
-  setData(
+  setData<Options extends object = SetDataOptions>(
     x: readonly number[],
     series: readonly (readonly RuntimeSample[])[],
-    options?: SetDataOptions,
+    options?: Options & Pick<SetDataOptions, 'preserveView'> &
+      (Options extends readonly unknown[] | Function ? never : unknown),
   ): boolean;
   setSize(width: number, height: number, dpr?: number): boolean;
   setSeriesVisible(index: number, visible: boolean): boolean;
@@ -108,5 +110,5 @@ export interface Renderer {
 }
 
 export const fontUrl: string;
-export function loadFont(): Promise<Uint8Array>;
+export function loadFont(): Promise<Uint8Array & { readonly buffer: ArrayBuffer }>;
 export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<Renderer>;

@@ -28,6 +28,8 @@ type LayoutShape = Assert<Equal<keyof Layout, 'plot' | 'x_range' | 'y_range' | '
 const canvas = document.querySelector('#chart');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
 const url: string = fontUrl;
+new FontFace('Chart', await loadFont());
+const fontSource: BufferSource = await loadFont();
 const font: Uint8Array = await loadFont();
 const renderer = await loadRenderer('wasm-gc', font);
 const axis = { size: 36, titleSize: 0, spacing: 50, fontSize: 12, title: '' };
@@ -51,6 +53,21 @@ renderer.apply(0);
 if (renderer.setView(bounds, [0, 4])) renderer.draw();
 renderer.setView(null, null);
 renderer.setData(x, [[1, undefined, null]] as const, { preserveView: true });
+renderer.setData(x, [[1, undefined, null]], { source: 'cached' });
+const cached = { source: 'cached' };
+renderer.setData(x, [[1, undefined, null]], cached);
+interface CachedOptions {
+  source: string;
+}
+interface CachedViewOptions extends CachedOptions {
+  preserveView: boolean;
+}
+const cachedOptions: CachedOptions = { source: 'cached' };
+const cachedViewOptions: CachedViewOptions = { source: 'cached', preserveView: true };
+renderer.setData(x, [[1, undefined, null]], cachedOptions);
+renderer.setData(x, [[1, undefined, null]], cachedViewOptions);
+const metadata = Symbol('metadata');
+renderer.setData(x, [[1, undefined, null]], { ...cached, preserveView: true, [metadata]: { hits: 1 } });
 renderer.setSize(480, 240);
 renderer.setSize(480, 240, 2);
 
@@ -82,6 +99,12 @@ renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[undefine
 renderer.setData(x, [[{ kind: 'undefined' }]]);
 // @ts-expect-error A present preserveView value must be boolean.
 renderer.setData(x, [[1, 2, 3]], { preserveView: undefined });
+// @ts-expect-error Extra metadata does not relax the preserveView type.
+renderer.setData(x, [[1, 2, 3]], { ...cached, preserveView: 'true' });
+// @ts-expect-error Readonly arrays are not valid options.
+renderer.setData(x, [[1, 2, 3]], ['cached'] as const);
+// @ts-expect-error Functions are not valid options.
+renderer.setData(x, [[1, 2, 3]], () => true);
 // @ts-expect-error A present showIsolatedPoints value must be boolean.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, showIsolatedPoints: undefined }] }, canvas);
 // @ts-expect-error Readouts can be null.

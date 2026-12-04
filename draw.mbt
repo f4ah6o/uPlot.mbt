@@ -891,7 +891,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       if !self.fills.is_empty() &&
         self.fills[series_index] is Some(color) &&
         self.series_visible[series_index] {
-        self.draw_linear_fill(target, series_index, color)
+        self.draw_series_fill(target, series_index, color)
       }
       stroke_series(
         target,

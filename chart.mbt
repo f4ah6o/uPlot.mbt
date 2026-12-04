@@ -246,6 +246,7 @@ pub fn Chart::new(
 ///|
 /// Configure the automatic Y range, X labels and per-series drawing options.
 /// Empty arrays default to false flags, Linear paths and no fills.
+/// Fills extend from the selected path to Y=0.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -274,13 +275,6 @@ pub fn Chart::new_with_options(
   }
   guard fills.is_empty() || fills.length() == series.length() else {
     raise InvalidSeries
-  }
-  if !path_styles.is_empty() {
-    for index, fill in fills {
-      if fill is Some(_) && !(path_styles[index] is Linear) {
-        raise InvalidSeries
-      }
-    }
   }
   guard show_isolated_points.is_empty() ||
     show_isolated_points.length() == series.length() else {

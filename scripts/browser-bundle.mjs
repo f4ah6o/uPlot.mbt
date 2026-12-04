@@ -120,26 +120,54 @@ async function checkPage(browser, origin, prefix, entry, assets, check, {
   assert.deepEqual(errors, []);
 }
 
+async function trackDemoLayoutDecodes(page) {
+  await page.addInitScript(() => {
+    const decode = TextDecoder.prototype.decode;
+    const snapshots = window.demoLayoutDecodes = {
+      full: 0,
+      restore() {
+        TextDecoder.prototype.decode = decode;
+        delete window.demoLayoutDecodes;
+      },
+    };
+    TextDecoder.prototype.decode = function (...args) {
+      const wire = decode.apply(this, args);
+      // Only the full layout snapshot carries both ticks and rendered paths.
+      if (wire.includes('"x_ticks":') && wire.includes('"paths":')) snapshots.full++;
+      return wire;
+    };
+  });
+}
+
 async function checkDemo(page) {
   const status = page.getByRole('status');
   const canvas = page.getByRole('img');
   const image = () => canvas.evaluate(node => node.toDataURL());
-  await page.waitForFunction(() => !document.querySelector('#data').disabled);
-  assert.match(await status.innerText(), /X 0 to 4/);
-  const initial = await image();
-  await fillXRange(page, 1, 3);
-  await page.getByRole('button', { name: 'Apply X range' }).click();
-  assert.match(await status.innerText(), /X 1 to 3/);
-  const zoomed = await image();
-  assert.notEqual(zoomed, initial);
-  await page.getByLabel('Renderer').selectOption('wasm-gc');
-  await page.waitForFunction(() => !document.querySelector('#data').disabled);
-  assert.match(await status.innerText(), /X 1 to 3/);
-  assert.equal(await image(), zoomed);
-  const { x, y } = await canvas.boundingBox();
-  await page.mouse.move(x + 360, y + 40);
-  await page.waitForFunction(() =>
-    document.querySelector('#sample').textContent === 'X 2 · Measured gap (null) · Reference gap (undefined)');
+  const fullLayouts = () => page.evaluate(() => window.demoLayoutDecodes.full);
+  try {
+    await page.waitForFunction(() => !document.querySelector('#data').disabled);
+    assert.ok(await status.isVisible());
+    assert.match(await status.innerText(), /X 0 to 4/);
+    const initial = await image();
+    assert.equal(await fullLayouts(), 0, 'initial demo paint decoded a full layout');
+    await fillXRange(page, 1, 3);
+    await page.getByRole('button', { name: 'Apply X range' }).click();
+    assert.match(await status.innerText(), /X 1 to 3/);
+    const zoomed = await image();
+    assert.notEqual(zoomed, initial);
+    assert.equal(await fullLayouts(), 0, 'demo zoom repaint decoded a full layout');
+    await page.getByLabel('Renderer').selectOption('wasm-gc');
+    await page.waitForFunction(() => !document.querySelector('#data').disabled);
+    assert.match(await status.innerText(), /X 1 to 3/);
+    assert.equal(await image(), zoomed);
+    assert.equal(await fullLayouts(), 0, 'demo backend switch decoded a full layout');
+    const { x, y } = await canvas.boundingBox();
+    await page.mouse.move(x + 360, y + 40);
+    await page.waitForFunction(() =>
+      document.querySelector('#sample').textContent === 'X 2 · Measured gap (null) · Reference gap (undefined)');
+  } finally {
+    await page.evaluate(() => window.demoLayoutDecodes.restore());
+  }
 }
 
 async function checkEmbed(page) {
@@ -209,7 +237,9 @@ async function checkEmbed(page) {
 }
 
 // Runs with the release bridges in both the detached browser and Node.
-export function measurePlotBoxTransfers({ target, renderer = window.charts[target], seriesCount = 2 }) {
+export function measureSnapshotTransfers({
+  target, renderer = window.charts[target], seriesCount = 2, query = 'plotBox',
+}) {
   function capture(query) {
     let reads = 0;
     const wires = [];
@@ -235,16 +265,18 @@ export function measurePlotBoxTransfers({ target, renderer = window.charts[targe
     }
   }
 
-  return [8, 8192].map(samples => {
-    const x = Array.from({ length: samples }, (_, i) => i);
-    const series = Array.from({ length: seriesCount }, (_, j) => x.map(i => i + j));
+  const ranges = query === 'viewRanges';
+  return (ranges ? [8, 100, 10_000] : [8, 8192]).map(samples => {
+    const x = Array.from({ length: samples }, (_, i) => ranges ? i * 100 / (samples - 1) : i);
+    const series = Array.from({ length: seriesCount }, (_, j) => ranges ? x : x.map(i => i + j));
     if (!renderer.setData(x, series)) throw new Error('Could not set transfer test data');
-    renderer.draw();
+    if (!ranges) renderer.draw();
     const old = capture(() => renderer.layout());
     const points = old.value.paths.flat(2).length;
-    const plot = old.value.plot;
-    const box = capture(() => renderer.plotBox());
-    return { samples, points, layout: { bytes: old.bytes, reads: old.reads, snapshots: old.snapshots }, plot, box };
+    const { plot, x_range, y_range } = old.value;
+    const expected = ranges ? { x_range, y_range } : plot;
+    const readout = capture(() => renderer[query]());
+    return { samples, points, layout: { bytes: old.bytes, reads: old.reads, snapshots: old.snapshots }, expected, readout };
   });
 }
 
@@ -252,8 +284,8 @@ export function assertPlotBoxTransfers(target, rows) {
   const [small, large] = rows;
   assert.ok(large.points >= large.samples && large.points > small.points * 100);
   assert.ok(large.layout.bytes > small.layout.bytes * 100);
-  assert.deepEqual(large.box, small.box);
-  for (const { layout, plot, box } of rows) {
+  assert.deepEqual(large.readout, small.readout);
+  for (const { layout, expected: plot, readout: box } of rows) {
     assert.deepEqual(box.value, plot);
     assert.deepEqual(Object.keys(JSON.parse(box.wire)).sort(), ['height', 'left', 'top', 'width']);
     assert.deepEqual(JSON.parse(box.wire), plot);
@@ -264,14 +296,35 @@ export function assertPlotBoxTransfers(target, rows) {
     }
   }
   console.log(`PASS ${target} plotBox transfer (rendered points, layout bytes/reads, plotBox bytes/reads): ` +
-    rows.map(({ points, layout, box }) => `${points}, ${layout.bytes}, ${box.bytes}`).join(' -> ') +
-    `; one snapshot per query; plotBox JSON ${large.box.wire}`);
+    rows.map(({ points, layout, readout }) => `${points}, ${layout.bytes}, ${readout.bytes}`).join(' -> ') +
+    `; one snapshot per query; plotBox JSON ${large.readout.wire}`);
 }
 
-async function checkEmbedPlotBox(page) {
+export function assertViewRangesTransfers(target, rows) {
+  const [small, medium, large] = rows;
+  assert.ok(large.points > medium.points && large.layout.bytes > medium.layout.bytes * 10);
+  const bounds = { x_range: { min: 0, max: 100 }, y_range: { min: 0, max: 110 } };
+  for (const { layout, expected, readout } of rows) {
+    assert.deepEqual(expected, bounds);
+    assert.deepEqual(readout.value, expected);
+    assert.deepEqual(JSON.parse(readout.wire), bounds);
+    assert.deepEqual(readout, small.readout);
+    assert.ok(readout.bytes < 128);
+    for (const wire of [layout, readout]) {
+      assert.equal(wire.snapshots, 1);
+      assert.equal(wire.reads, wire.bytes);
+    }
+  }
+  console.log(`PASS ${target} viewRanges transfer (samples, rendered points, layout bytes/reads, viewRanges bytes/reads): ` +
+    rows.map(({ samples, points, layout, readout }) => `${samples}, ${points}, ${layout.bytes}, ${readout.bytes}`).join(' -> ') +
+    `; one snapshot per query; viewRanges JSON ${small.readout.wire}`);
+}
+
+async function checkEmbedReadouts(page) {
   await checkEmbed(page);
   for (const target of ['js', 'wasm-gc']) {
-    assertPlotBoxTransfers(target, await page.evaluate(measurePlotBoxTransfers, { target }));
+    assertPlotBoxTransfers(target, await page.evaluate(measureSnapshotTransfers, { target }));
+    assertViewRangesTransfers(target, await page.evaluate(measureSnapshotTransfers, { target, query: 'viewRanges' }));
   }
 }
 
@@ -322,7 +375,7 @@ async function checkEmbedDestroy(page) {
         check([renderer.setSize(416, 256), renderer.setData([1, 2], [[3, 4]]), renderer.setXRange(1, 2),
           renderer.resetXRange(), renderer.setSeriesVisible(0, false)].every(value => value === false),
         `${target}: stale setters`);
-        check([renderer.layout(), renderer.plotBox(), renderer.xValToPos(1), renderer.nearestXSample(0), renderer.sampleAt(0),
+        check([renderer.layout(), renderer.plotBox(), renderer.viewRanges(), renderer.xValToPos(1), renderer.nearestXSample(0), renderer.sampleAt(0),
           renderer.range({ min: 1, max: 2, padding: 0.1, zeroAffinity: true })].every(value => value === null),
         `${target}: stale queries`);
       }
@@ -1044,9 +1097,10 @@ export async function checkStaticBundle(browser, checkIntegrity) {
         assert.equal(response.status, 404, path);
       }
       await checkPage(browser, origin, prefix, index === 0 ? '' : 'index.html',
-        demo.slice(1), checkDemo);
+        demo.slice(1), checkDemo, { setup: trackDemoLayoutDecodes });
+      console.log(`PASS detached demo at ${prefix}: no full layout decoded on initial paint, zoom, or backend switch`);
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
-        checkEmbedPlotBox, { fixture, dpr: 1.25 });
+        checkEmbedReadouts, { fixture, dpr: 1.25 });
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedIsolatedPoints, { fixture });
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,

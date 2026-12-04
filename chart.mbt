@@ -58,6 +58,14 @@ pub(all) struct PlotBox {
 }
 
 ///|
+/// The resolved X and Y bounds in data units.
+#derive(Eq, ToJson)
+pub(all) struct ViewRanges {
+  x_range : Range
+  y_range : Range
+}
+
+///|
 #derive(Eq, ToJson)
 pub(all) struct Point {
   x : Double
@@ -482,6 +490,12 @@ fn Chart::make_layout(
 /// Return the current plot rectangle in backing-store pixels.
 pub fn Chart::plot_box(self : Chart) -> PlotBox {
   self.current.plot
+}
+
+///|
+/// Read the resolved bounds of the current layout.
+pub fn Chart::view_ranges(self : Chart) -> ViewRanges {
+  { x_range: self.current.x_range, y_range: self.current.y_range, }
 }
 
 ///|

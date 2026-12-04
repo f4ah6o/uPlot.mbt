@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { loadRenderer } from '../demo/renderer.js';
-import { assertPlotBoxTransfers, measurePlotBoxTransfers } from './browser-bundle.mjs';
+import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
 const asset = path => new URL('..' + path, import.meta.url);
 const rendererUrl = asset('/demo/renderer.js').href;
@@ -233,7 +233,126 @@ test('js: generated RGBA bytes and observable fallback writes', async () => {
 for (const target of ['js', 'wasm-gc']) {
   test(`${target}: plotBox bridge work stays bounded as the rendered path grows`, async t => {
     const { renderer } = await setup(t, target);
-    assertPlotBoxTransfers(target, measurePlotBoxTransfers({ target, renderer, seriesCount: 1 }));
+    assertPlotBoxTransfers(target, measureSnapshotTransfers({ target, renderer, seriesCount: 1 }));
+  });
+
+  test(`${target}: viewRanges bridge work stays bounded as the rendered path grows`, async t => {
+    const { renderer } = await setup(t, target);
+    assertViewRangesTransfers(target, measureSnapshotTransfers({ target, renderer, seriesCount: 1, query: 'viewRanges' }));
+  });
+
+  test(`${target}: viewRanges follows the current resolved view without drawing`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const peer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const peerCanvas = new Canvas();
+    const x = [0, 1, 2, 3, 4];
+    const y = [[100, 0, 5, 10, 100]];
+    const config = chartConfig({
+      width: 640, height: 360, yAutoRange: 'tickAware',
+      series: [{ color: '#005adc', width: 2 }],
+      operations: [{ kind: 'data', x, series: y }],
+    });
+    const bounds = (xmin, xmax, ymin, ymax) => ({
+      x_range: { min: xmin, max: xmax }, y_range: { min: ymin, max: ymax },
+    });
+    const empty = bounds(0, 100, 0, 100);
+    const checkRanges = expected => {
+      assert.deepEqual(renderer.viewRanges(), expected);
+      const { x_range, y_range } = renderer.layout();
+      assert.deepEqual(renderer.viewRanges(), { x_range, y_range });
+    };
+
+    assert.equal(renderer.viewRanges(), null);
+    renderer.prepare(config, canvas);
+    assert.equal(renderer.viewRanges(), null);
+    renderer.create();
+    checkRanges(empty);
+    renderer.apply(0);
+    renderer.draw();
+    peer.prepare(config, peerCanvas);
+    peer.create();
+    peer.setView([20, 30], [40, 50]);
+    peer.draw();
+
+    assert.equal(renderer.setView([1, 3], null), true);
+    const automatic = bounds(1, 3, 0, 12);
+    const { pixels, allocations } = canvas;
+    const dimensions = canvas.dimensions();
+    const peerPixels = peerCanvas.pixels;
+    const peerLayout = peer.layout();
+    const draws = t.mock.method(canvas.context, 'putImageData');
+    const snapshot = renderer.viewRanges();
+    const another = renderer.viewRanges();
+    assert.notEqual(snapshot, another);
+    assert.notEqual(snapshot.x_range, another.x_range);
+    assert.notEqual(snapshot.y_range, another.y_range);
+    snapshot.x_range.min = -1;
+    snapshot.y_range.max = -1;
+    snapshot.x_range = { min: -2, max: -1 };
+    assert.deepEqual(another, automatic);
+    checkRanges(automatic);
+    assert.equal(canvas.pixels, pixels);
+    assert.equal(canvas.allocations, allocations);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.deepEqual(peer.viewRanges(), bounds(20, 30, 40, 50));
+    assert.deepEqual(peer.layout(), peerLayout);
+    assert.equal(peerCanvas.pixels, peerPixels);
+
+    assert.equal(renderer.setSize(301.25, 200.75), true);
+    checkRanges(bounds(1, 3, 0, 15));
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    checkRanges(bounds(1, 3, 0, 100));
+    assert.equal(renderer.setSeriesVisible(0, true), true);
+    checkRanges(bounds(1, 3, 0, 15));
+    assert.equal(renderer.setView([1, 3], [-5, 20]), true);
+    const explicit = bounds(1, 3, -5, 20);
+    checkRanges(explicit);
+    for (const reject of [
+      () => renderer.setData([2, 1], [[0, 10]]),
+      () => renderer.setView(null, [20, -5]),
+      () => renderer.setXRange(3, 1),
+      () => renderer.setSeriesVisible(1, false),
+      () => renderer.setSize(100, 200),
+    ]) {
+      assert.equal(reject(), false);
+      checkRanges(explicit);
+    }
+    assert.throws(() => renderer.prepare({ ...config, series: null }, canvas));
+    checkRanges(explicit);
+    assert.equal(renderer.setData(x, [[110, 1, 6, 11, 110]], { preserveView: true }), true);
+    checkRanges(explicit);
+    assert.equal(renderer.setData([10, 20], [[0, 10]]), true);
+    checkRanges(bounds(10, 20, 0, 15));
+    assert.equal(renderer.setXRange(30, 40), true);
+    checkRanges(bounds(30, 40, 0, 100));
+    assert.equal(renderer.resetXRange(), true);
+    checkRanges(bounds(10, 20, 0, 15));
+    assert.equal(draws.mock.callCount(), 0);
+
+    assert.equal(renderer.setView([1, 3], [4, 7]), true);
+    assert.deepEqual(renderer.viewRanges(), bounds(1, 3, 4, 7));
+    const decode = TextDecoder.prototype.decode;
+    const hook = t.mock.method(TextDecoder.prototype, 'decode', function (...args) {
+      // Replace the live view while the old snapshot bytes are being decoded.
+      hook.mock.restore();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      assert.equal(renderer.setView([30, 90], [0, 1]), true);
+      return decode.apply(this, args);
+    });
+    assert.equal(renderer.viewRanges(), null);
+    assert.deepEqual(renderer.viewRanges(), bounds(30, 90, 0, 1));
+    renderer.destroy();
+    assert.equal(renderer.viewRanges(), null);
+    renderer.prepare(config, canvas);
+    renderer.create();
+    assert.equal(renderer.viewRanges(), null);
+    const replacement = await loadRenderer(target, font);
+    replacement.prepare(config, canvas);
+    replacement.create();
+    assert.deepEqual(replacement.viewRanges(), empty);
   });
 
   test(`${target}: plotBox reads detached backing geometry only while created`, async t => {

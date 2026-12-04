@@ -51,6 +51,7 @@ pub fn Chart::set_size(Self, Double, Double) -> Unit raise ChartError
 pub fn Chart::set_size_with_dpr(Self, Double, Double, Double) -> Unit raise ChartError
 pub fn Chart::set_view(Self, Domain, Domain) -> Unit raise ChartError
 pub fn Chart::val_to_pos(Self, Double, ScaleAxis, canvas? : Bool) -> Double
+pub fn Chart::view_ranges(Self) -> ViewRanges
 
 pub(all) enum Domain {
   Auto
@@ -121,6 +122,12 @@ pub(all) struct Series {
 pub(all) struct Tick {
   value : Double
   label : String
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) struct ViewRanges {
+  x_range : Range
+  y_range : Range
 }
 
 pub(all) enum YAutoRange {

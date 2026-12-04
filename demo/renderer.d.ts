@@ -56,6 +56,11 @@ export interface RangeOptions extends Range {
   zeroAffinity: boolean;
 }
 
+export interface ViewRanges {
+  x_range: Range;
+  y_range: Range;
+}
+
 export interface PlotBox {
   left: number;
   top: number;
@@ -103,6 +108,7 @@ export interface Renderer {
   draw(): void;
   layout(): Layout | null;
   plotBox(): PlotBox | null;
+  viewRanges(): ViewRanges | null;
   xValToPos(value: number): number | null;
   nearestXSample(positionCss: number): [index: number, x: number] | null;
   sampleAt(index: number): [x: number, samples: RuntimeSample[]] | null;

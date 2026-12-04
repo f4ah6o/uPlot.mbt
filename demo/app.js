@@ -53,8 +53,8 @@ const font = loadFont();
 function paint() {
   cancelDrag();
   renderer.draw();
-  const { x_range, y_range, plot: nextPlot } = renderer.layout();
-  plot = nextPlot;
+  const { x_range, y_range } = renderer.viewRanges();
+  plot = renderer.plotBox();
   xDomain = x_range;
   plotCssWidth = renderer.xValToPos(x_range.max);
   const { x } = chart.operations[dataset];

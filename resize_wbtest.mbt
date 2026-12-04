@@ -16,6 +16,8 @@ test "resize recomputes tick-aware Y while retaining the requested domains" {
   chart.set_view(Explicit({ min: 1, max: 3, }), Auto)
   let original = chart.layout()
   assert_true(original.y_range == { min: 0, max: 12, })
+  let view = chart.view_ranges()
+  assert_true(view == { x_range: original.x_range, y_range: original.y_range, })
   let failed = try {
     chart.set_view(Auto, Explicit({ min: 1, max: 0, }))
     false
@@ -24,6 +26,7 @@ test "resize recomputes tick-aware Y while retaining the requested domains" {
     _ => false
   }
   assert_true(failed)
+  assert_true(chart.view_ranges() == view)
   x[1] = 50
   values[3] = Value(90)
 
@@ -31,6 +34,10 @@ test "resize recomputes tick-aware Y while retaining the requested domains" {
   let resized = chart.layout()
   assert_true(resized.x_range == original.x_range)
   assert_true(resized.y_range == { min: 0, max: 15, })
+  assert_true(
+    chart.view_ranges() == { x_range: view.x_range, y_range: resized.y_range, },
+  )
+  assert_true(view.y_range == { min: 0, max: 12, })
   assert_eq(resized.y_ticks.map(tick => tick.value), [0, 5, 10, 15])
   assert_true(resized.x_ticks.length() < original.x_ticks.length())
   assert_eq(chart.val_to_pos(3, X), 197.25)

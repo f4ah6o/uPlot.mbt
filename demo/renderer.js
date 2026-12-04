@@ -480,6 +480,12 @@ function wrapRenderer(target, api, renderer) {
     },
     layout: () => currentSize ? snapshot(api.layout_snapshot(renderer)) : null,
     plotBox: () => renderer && currentSize ? snapshot(api.plot_box_snapshot(renderer)) : null,
+    viewRanges() {
+      if (!currentSize) return null;
+      const generation = lifecycleGeneration;
+      const ranges = snapshot(api.view_ranges_snapshot(renderer));
+      return isCurrent(generation) ? ranges : null;
+    },
     xValToPos(value) {
       if (!currentSize) return null;
       if (target === 'wasm-gc') value = +value;

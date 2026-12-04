@@ -189,6 +189,8 @@ renderer.setData(x, [[1, 2, 3]], () => true);
 // @ts-expect-error A present showIsolatedPoints value must be boolean.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, showIsolatedPoints: undefined }] }, canvas);
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, fill: '#11c6d277' }] }, canvas);
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 0, pathStyle: 'stepBefore',
+  fill: '#11c6d277', points: { show: true } }] }, canvas);
 renderer.prepare({ ...config, series: [
   { color: '#005adc', width: 2, pathStyle: 'stepAfter', fill: '#11c6d277' },
   { color: '#005adc', width: 2, pathStyle: 'stepBefore', fill: '#11c6d277' },

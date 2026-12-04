@@ -70,3 +70,51 @@ test "bar auto Y uses the canonical contact as an exclusive edge" {
     Some({ min: 0, max: 80, }),
   )
 }
+
+///|
+test "zero-width line cannot convert to bars" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let chart = Chart::new(
+    320,
+    192,
+    1.25,
+    axis,
+    axis,
+    [{ color: @canvas.Color::rgb(0, 0, 255), width: 0, }],
+    font,
+  )
+  assert_true(chart.set_series_points(0, true))
+  chart.set_data([0, 2, 5], [[Value(3), Value(5), Value(2)]])
+  chart.set_view(Explicit({ min: -1, max: 6, }), Auto)
+  let layout = @json.ToJson::to_json(chart.layout()).stringify()
+  let pixels = chart.draw().pixels
+  let rejected = try {
+    chart.enable_bars(1)
+    false
+  } catch {
+    InvalidSeries => true
+    _ => false
+  }
+  assert_true(rejected)
+  assert_true(chart.bar_half_width is None)
+  assert_eq(@json.ToJson::to_json(chart.layout()).stringify(), layout)
+  assert_true(chart.draw().pixels == pixels)
+}
+
+///|
+test "zero stroke width keeps the existing numeric limits" {
+  for width in [0.0, -0.0, 1.0, 128.0] {
+    validate_series_dpr([{ color: @canvas.Color::rgb(0, 0, 255), width, }], 2)
+  }
+  for width in [-1.0, 128.01, 0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0] {
+    let rejected = try {
+      validate_series_dpr([{ color: @canvas.Color::rgb(0, 0, 255), width, }], 2)
+      false
+    } catch {
+      InvalidSeries => true
+      _ => false
+    }
+    assert_true(rejected)
+  }
+}

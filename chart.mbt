@@ -186,7 +186,9 @@ fn validate_series_dpr(
   dpr : Double,
 ) -> Unit raise ChartError {
   for style in series {
-    guard style.width.is_finite() && style.width > 0 && style.width * dpr <= 256 else {
+    guard style.width.is_finite() &&
+      style.width >= 0 &&
+      style.width * dpr <= 256 else {
       raise InvalidSeries
     }
   }
@@ -341,12 +343,16 @@ pub fn Chart::new_with_options(
 ///|
 /// Draw one series as centered solid bars of the given width in X units.
 /// The fill color overrides the series color when present.
+/// Both the series width and the width in X units must be positive.
 pub fn Chart::enable_bars(
   self : Chart,
   width : Double,
 ) -> Unit raise ChartError {
   let half = width / 2.0
-  guard self.series.length() == 1 && width.is_finite() && half > 0 else {
+  guard self.series.length() == 1 &&
+    self.series[0].width > 0 &&
+    width.is_finite() &&
+    half > 0 else {
     raise InvalidSeries
   }
   validate_bands(self.x, half)

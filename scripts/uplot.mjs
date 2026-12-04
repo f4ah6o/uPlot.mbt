@@ -18,6 +18,7 @@ import { checkRgbaCopy } from './rgba-copy-browser.mjs';
 import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkBrowserSeriesPoints, checkNativeSeriesPoints } from './series-points.mjs';
+import { checkBrowserZeroWidth, checkNativeZeroWidth } from './zero-width.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
@@ -494,6 +495,7 @@ if (command === 'demo') {
     checkNativeAxisTicks(nativeExecutable);
     checkNativeBars(nativeExecutable);
     checkNativeSeriesPoints(nativeExecutable);
+    checkNativeZeroWidth(nativeExecutable);
   }
   const browser = await chromium.launch();
   let server;
@@ -545,6 +547,7 @@ if (command === 'demo') {
         await checkSingletons(browser, server.url, configs[0]);
         await checkIsolatedPoints(browser, server.url, configs[0]);
         await checkBrowserSeriesPoints(browser, server.url);
+        await checkBrowserZeroWidth(browser, server.url);
         await checkLinearDuplicates(browser, server.url);
         await checkAutoYFromCrossingSegments(browser, server.url);
         await checkConstantClip(browser, server.url);

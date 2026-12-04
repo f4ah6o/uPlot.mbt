@@ -52,6 +52,24 @@ test "missing horizontal butt stroke retains fractional coverage and clip" {
 }
 
 ///|
+test "zero width leaves the stroke and recovery fill state untouched" {
+  let plot = { left: 1.0, top: 1.0, width: 8.0, height: 8.0, }
+  let color = @canvas.Color::rgba(193, 18, 31, 0.6)
+  let untouched = @canvas.Color::rgb(0, 0, 255)
+  for y in [plot.top, 5.0, plot.top + plot.height] {
+    let target = @canvas.Canvas::new(10, 10)
+    let ctx = target.context()
+    let paths = [[{ x: 2.0, y, }, { x: 8.0, y, }]]
+    ctx.set_fill_style(untouched)
+    ctx.set_line_width(2)
+    stroke_series(target, ctx, paths, { color, width: 0, }, plot, 1)
+    assert_true(ctx.state.fill_style is Solid(fill) && fill == untouched)
+    assert_eq(ctx.state.line_width, 2.0)
+    assert_true(target.pixels.all(channel => channel == b'\x00'))
+  }
+}
+
+///|
 test "other horizontal and sloping paths keep the exact Canvas stroke" {
   let color = @canvas.Color::rgba(193, 18, 31, 0.6)
   let plot = { left: 1.0, top: 1.0, width: 8.0, height: 8.0, }

@@ -14,6 +14,7 @@ export interface AxisOptions {
 
 export interface SeriesOptions {
   color: string;
+  /** CSS stroke width. Zero omits the connecting line. Bars require a positive value. */
   width: number;
   spanGaps?: boolean | undefined;
   pathStyle?: 'linear' | 'stepAfter' | 'stepBefore' | undefined;

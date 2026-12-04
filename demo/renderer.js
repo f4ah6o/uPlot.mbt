@@ -372,6 +372,12 @@ function wrapRenderer(target, api, renderer) {
           accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
         throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');
       }
+      for (const name of ['xAxis', 'yAxis']) {
+        const axis = accepted?.[name];
+        if (axis != null && hasOwn(axis, 'show') && typeof axis.show !== 'boolean') {
+          throw new TypeError(`${name}.show must be a boolean.`);
+        }
+      }
       validateAxisVisibility(accepted, 'xAxis', 'grid');
       validateAxisVisibility(accepted, 'yAxis', 'grid');
       validateAxisVisibility(accepted, 'xAxis', 'ticks');

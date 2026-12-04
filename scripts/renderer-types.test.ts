@@ -180,6 +180,11 @@ renderer.prepare({ ...config, hideOverlappingXLabels: 'true' }, canvas);
 // @ts-expect-error Present undefined is rejected by prepare.
 renderer.prepare({ ...config, hideOverlappingXLabels: undefined }, canvas);
 renderer.prepare({ ...config, xLabelFormat: 'numeric' }, canvas);
+renderer.prepare({ ...config, xAxis: { ...axis, show: false }, yAxis: { ...axis, show: true } }, canvas);
+// @ts-expect-error A present axis show option must be boolean.
+renderer.prepare({ ...config, xAxis: { ...axis, show: 'false' } }, canvas);
+// @ts-expect-error Present undefined on an axis is rejected by prepare.
+renderer.prepare({ ...config, yAxis: { ...axis, show: undefined } }, canvas);
 renderer.prepare({ ...config, reverseY: true }, canvas);
 renderer.prepare({ ...config, reverseY: false }, canvas);
 // @ts-expect-error Only a boolean can choose Y orientation.

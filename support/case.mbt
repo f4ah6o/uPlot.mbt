@@ -5,6 +5,8 @@ pub struct Case {
   dpr : Double
   x_axis : @uplot.Axis
   y_axis : @uplot.Axis
+  priv x_axis_visible : Bool
+  priv y_axis_visible : Bool
   priv x_grid_visible : Bool
   priv y_grid_visible : Bool
   priv x_ticks_visible : Bool
@@ -91,6 +93,15 @@ fn axis(json : Json) -> @uplot.Axis raise InvalidFixture {
     title_size: number(field(json, "titleSize")),
     spacing: number(field(json, "spacing")),
     font_size: number(field(json, "fontSize")),
+  }
+}
+
+///|
+fn axis_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
+  match optional_field(axis, "show") {
+    None | Some(True) => true
+    Some(False) => false
+    _ => raise InvalidFixture("invalid " + name + ".show")
   }
 }
 
@@ -256,6 +267,8 @@ pub fn Case::parse(text : String) -> Case raise {
     dpr,
     x_axis,
     y_axis,
+    x_axis_visible: axis_visible(x_axis_json, "xAxis"),
+    y_axis_visible: axis_visible(y_axis_json, "yAxis"),
     x_grid_visible: axis_part_visible(x_axis_json, "grid"),
     y_grid_visible: axis_part_visible(y_axis_json, "grid"),
     x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
@@ -303,6 +316,8 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     x_label_format=self.x_label_format,
     fills=self.fills,
     reverse_y=self.reverse_y,
+    x_axis_visible=self.x_axis_visible,
+    y_axis_visible=self.y_axis_visible,
   )
   if self.bar_width_x is Some(width) {
     chart.enable_bars(width)

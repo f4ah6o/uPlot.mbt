@@ -916,7 +916,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     }
   }
   self.draw_x_labels(ctx, x_font, bottom + x_mark_size + gap)
-  if !self.x_axis.title.is_empty() {
+  if self.x_axis_visible && !self.x_axis.title.is_empty() {
     text(
       ctx,
       self.font,
@@ -948,7 +948,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       Middle,
     )
   }
-  if !self.y_axis.title.is_empty() {
+  if self.y_axis_visible && !self.y_axis.title.is_empty() {
     text(
       ctx,
       self.font,

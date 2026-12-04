@@ -28,6 +28,7 @@ import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkBrowserBars, checkNativeBars } from './bars.mjs';
 import { checkLinearFill, checkLinearFillTo } from './linear-fill-browser.mjs';
 import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
+import { checkBrowserHiddenAxes, checkNativeHiddenAxes } from './hidden-axes.mjs';
 import { checkBrowserAxisTicks, checkNativeAxisTicks } from './axis-ticks.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
 import { checkTopBoundary } from './top-boundary-browser.mjs';
@@ -496,6 +497,7 @@ if (command === 'demo') {
   if (command === 'verify') {
     await checkBundleFiles();
     checkNativeAxisGrid(nativeExecutable);
+    checkNativeHiddenAxes(nativeExecutable);
     checkNativeAxisTicks(nativeExecutable);
     checkNativeBars(nativeExecutable);
     checkNativeSeriesPoints(nativeExecutable);
@@ -564,6 +566,7 @@ if (command === 'demo') {
         await checkLinearFillTo(browser, server.url);
         await checkBrowserBars(browser, server.url);
         await checkBrowserAxisGrid(browser, server.url);
+        await checkBrowserHiddenAxes(browser, server.url);
         await checkBrowserAxisTicks(browser, server.url);
         await checkTopBoundary(browser, server.url);
         await checkSubpixelBoundary(browser, server.url);

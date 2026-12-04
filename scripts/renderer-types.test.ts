@@ -1,0 +1,91 @@
+import { fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
+import type { ChartConfig, Layout, Renderer } from '../dist/browser/renderer.js';
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Assert<T extends true> = T;
+type MethodReturns<Keys extends keyof Renderer> = { [K in Keys]: ReturnType<Renderer[K]> }[Keys];
+
+type ValueExports = Assert<Equal<
+  keyof typeof import('../dist/browser/renderer.js'),
+  'fontUrl' | 'loadFont' | 'loadRenderer'
+>>;
+type VoidMethod = 'destroy' | 'prepare' | 'create' | 'apply' | 'draw';
+type BooleanMethod = 'setData' | 'setSize' | 'setSeriesVisible' | 'setView' | 'setXRange' | 'resetXRange';
+type Readout = {
+  layout: Layout | null;
+  plotBox: { left: number; top: number; width: number; height: number } | null;
+  xValToPos: number | null;
+  nearestXSample: [number, number] | null;
+  sampleAt: [number, (number | null | undefined)[]] | null;
+  range: { min: number; max: number } | null;
+};
+type Methods = Assert<Equal<keyof Renderer, VoidMethod | BooleanMethod | keyof Readout>>;
+type VoidReturns = Assert<Equal<MethodReturns<VoidMethod>, void>>;
+type BooleanReturns = Assert<Equal<MethodReturns<BooleanMethod>, boolean>>;
+type ReadoutReturns = Assert<Equal<{ [K in keyof Readout]: ReturnType<Renderer[K]> }, Readout>>;
+type LayoutShape = Assert<Equal<keyof Layout, 'plot' | 'x_range' | 'y_range' | 'x_ticks' | 'y_ticks' | 'paths'>>;
+
+const canvas = document.querySelector('#chart');
+if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
+const url: string = fontUrl;
+const font: Uint8Array = await loadFont();
+const renderer = await loadRenderer('wasm-gc', font);
+const axis = { size: 36, titleSize: 0, spacing: 50, fontSize: 12, title: '' };
+const x = [0, 1, 2] as const;
+const bounds = [0.5, 1.5] as const;
+const config = {
+  width: 480, height: 240, dpr: 1,
+  xAxis: axis,
+  yAxis: axis,
+  yAutoRange: 'tickAware',
+  series: [{ color: '#005adc', width: 2, spanGaps: false, pathStyle: 'stepAfter', showIsolatedPoints: true }],
+  operations: [
+    { kind: 'data', x, series: [[1, { kind: 'undefined' }, null]] },
+    { kind: 'view', x: bounds, y: null },
+    { kind: 'resize', width: 500, height: 250 },
+  ],
+} as const satisfies ChartConfig;
+renderer.prepare(config, canvas);
+renderer.create();
+renderer.apply(0);
+if (renderer.setView(bounds, [0, 4])) renderer.draw();
+renderer.setView(null, null);
+renderer.setData(x, [[1, undefined, null]] as const, { preserveView: true });
+renderer.setSize(480, 240);
+renderer.setSize(480, 240, 2);
+
+const layout = renderer.layout();
+if (layout) {
+  layout.plot.left = 0;
+  layout.x_range.min = 0;
+  layout.y_range.max = 4;
+  layout.x_ticks.push({ value: 1, label: '1', position: 2 });
+  layout.y_ticks.push({ value: 2, label: '2', position: 1 });
+  layout.paths.push([[{ x: 0, y: 1 }]]);
+}
+const nearest = renderer.nearestXSample(20);
+if (nearest) nearest[0] = 0;
+const sample = renderer.sampleAt(0);
+if (sample) sample[1].push(null, undefined, 3);
+
+// @ts-expect-error The static bundle has two renderer targets.
+await loadRenderer('wasm', font);
+// @ts-expect-error Both domain arguments are required.
+renderer.setView(bounds);
+// @ts-expect-error Domains are pairs.
+renderer.setView([1, 2, 3], null);
+// @ts-expect-error Prepared data only accepts the exact JSON gap tag.
+renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[{ kind: 'gap' }]] }] }, canvas);
+// @ts-expect-error Prepared data uses a JSON gap marker.
+renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[undefined]] }] }, canvas);
+// @ts-expect-error Live data uses JavaScript undefined.
+renderer.setData(x, [[{ kind: 'undefined' }]]);
+// @ts-expect-error A present preserveView value must be boolean.
+renderer.setData(x, [[1, 2, 3]], { preserveView: undefined });
+// @ts-expect-error A present showIsolatedPoints value must be boolean.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, showIsolatedPoints: undefined }] }, canvas);
+// @ts-expect-error Readouts can be null.
+renderer.plotBox().width;
+// @ts-expect-error The renderer borrows a native HTML canvas.
+renderer.prepare(config, new OffscreenCanvas(480, 240));
+renderer.destroy();

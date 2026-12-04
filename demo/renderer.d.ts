@@ -1,0 +1,112 @@
+export type RenderTarget = 'js' | 'wasm-gc';
+
+export interface AxisOptions {
+  title: string;
+  size: number;
+  titleSize: number;
+  spacing: number;
+  fontSize: number;
+}
+
+export interface SeriesOptions {
+  color: string;
+  width: number;
+  spanGaps?: boolean | undefined;
+  pathStyle?: 'linear' | 'stepAfter' | 'stepBefore' | undefined;
+  showIsolatedPoints?: boolean;
+}
+
+/** A pair of explicit bounds, or null for automatic bounds. */
+export type ViewDomain = readonly [min: number, max: number] | null;
+
+/** A sample in a prepared operation, which is serialized as JSON. */
+export type ScriptSample = number | null | { kind: 'undefined' };
+
+/** A sample passed to setData or returned by sampleAt. */
+export type RuntimeSample = number | null | undefined;
+
+export type ChartOperation =
+  | { kind: 'data'; x: readonly number[]; series: readonly (readonly ScriptSample[])[] }
+  | { kind: 'view'; x: ViewDomain; y: ViewDomain }
+  | { kind: 'resize'; width: number; height: number };
+
+export interface ChartConfig {
+  width: number;
+  height: number;
+  dpr: number;
+  xAxis: AxisOptions;
+  yAxis: AxisOptions;
+  series: readonly SeriesOptions[];
+  yAutoRange?: 'padded' | 'tickAware' | undefined;
+  operations: readonly ChartOperation[];
+}
+
+export interface SetDataOptions {
+  preserveView?: boolean;
+}
+
+export interface Range {
+  min: number;
+  max: number;
+}
+
+export interface RangeOptions extends Range {
+  padding: number;
+  zeroAffinity: boolean;
+}
+
+export interface PlotBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface PositionedTick {
+  value: number;
+  label: string;
+  position: number;
+}
+
+export interface Layout {
+  plot: PlotBox;
+  x_range: Range;
+  y_range: Range;
+  x_ticks: PositionedTick[];
+  y_ticks: PositionedTick[];
+  paths: Point[][][];
+}
+
+export interface Renderer {
+  destroy(): void;
+  /** Borrow a canvas and copy the configuration. */
+  prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
+  create(): void;
+  apply(index: number): void;
+  setData(
+    x: readonly number[],
+    series: readonly (readonly RuntimeSample[])[],
+    options?: SetDataOptions,
+  ): boolean;
+  setSize(width: number, height: number, dpr?: number): boolean;
+  setSeriesVisible(index: number, visible: boolean): boolean;
+  setView(x: ViewDomain, y: ViewDomain): boolean;
+  setXRange(min: number, max: number): boolean;
+  resetXRange(): boolean;
+  draw(): void;
+  layout(): Layout | null;
+  plotBox(): PlotBox | null;
+  xValToPos(value: number): number | null;
+  nearestXSample(positionCss: number): [index: number, x: number] | null;
+  sampleAt(index: number): [x: number, samples: RuntimeSample[]] | null;
+  range(options: RangeOptions): Range | null;
+}
+
+export const fontUrl: string;
+export function loadFont(): Promise<Uint8Array>;
+export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<Renderer>;

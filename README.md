@@ -17,7 +17,7 @@ moon run scripts/uplot.mbtx -- verify
 | コマンド | 操作 |
 | --- | --- |
 | `moon run scripts/uplot.mbtx -- demo` | JS と WasmGC をビルドし、`http://127.0.0.1:8000/` でデモを起動します。2 系列の値の確認、データ更新、X 表示範囲の指定とリセット、描画ターゲットの切り替えができます。 |
-| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、静的バンドルの移設、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
+| `moon run scripts/uplot.mbtx -- verify` | 3ターゲットの型検査とテスト、整形、公開 API、レンダラーの回帰テスト、静的バンドルの移設と TypeScript 型検査、固定 upstream との幾何・画像比較、デモ操作、欠損回帰の検出を確認します。比較画像は `test-results/uplot/` に出力します。 |
 | `moon run scripts/uplot.mbtx -- record` | 固定 upstream を実行し、`fixtures/expected.json` とマニフェストの収録情報を更新します。 |
 | `moon run scripts/uplot.mbtx -- bench` | JS・WasmGC と固定版 uPlot の公開 API で、1,000・10,000 点のデータ更新と X 表示範囲の更新を計測します。DPR 1・2 で各処理をウォームアップ 5 回、測定 30 回実行し、環境情報、中央値、p95 を JSON Lines で出力します。 |
 
@@ -44,6 +44,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 サーバーでは `.js` を `text/javascript`、`.css` を `text/css` で配信してください。WasmGC を選ぶには対応ブラウザが必要です。
 `.wasm` にはパラメーターなしの `application/wasm` を推奨します。この MIME タイプならストリーミングでコンパイルできます。`application/octet-stream` や `Content-Type` がない場合などは、ダウンロード完了後にコンパイルします。
 ビルド済みファイルは静的ホストだけで動き、`licenses/` に Cousine の SIL Open Font License などの配布時の通知を同梱しています。
+TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジェクト内にコピーし、同梱の `renderer.d.ts` を `renderer.js` と同じディレクトリに置いたまま、以下と同じように `renderer.js` をインポートします。
 
 例えば `/examples/a/view.html` から同じレンダラーを使えます。
 
@@ -52,6 +53,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 <script type="module">
   import { loadFont, loadRenderer } from './charts/renderer.js';
 
+  const canvas = document.querySelector('#chart');
+  if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas #chart is required.');
   const renderer = await loadRenderer('wasm-gc', await loadFont()); // or 'js'
   const axis = { size: 36, titleSize: 0, spacing: 50, fontSize: 12 };
   renderer.prepare({
@@ -60,7 +63,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
     yAxis: { ...axis, title: '' },
     series: [{ color: '#005adc', width: 2 }],
     operations: [{ kind: 'data', x: [0, 1, 2], series: [[1, 3, 2]] }],
-  }, document.querySelector('#chart'));
+  }, canvas);
   renderer.create();
   renderer.apply(0);
   if (renderer.setView([0.5, 1.5], [0, 4])) renderer.draw();

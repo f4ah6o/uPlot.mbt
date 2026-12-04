@@ -9,6 +9,7 @@ const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
 const wasmAsset = 'assets/bridge.wasm';
 const runtime = ['renderer.js', 'assets/bridge.js', wasmAsset, 'assets/Cousine-Regular.ttf'];
+const declaration = 'renderer.d.ts';
 const demo = ['index.html', 'app.js', 'demo.css', ...runtime];
 const responsive = 'responsive.html';
 const notices = [
@@ -24,9 +25,10 @@ export async function checkBundleFiles() {
   const entries = await readdir(bundle, { recursive: true, withFileTypes: true });
   assert.ok(entries.every(entry => entry.isFile() || entry.isDirectory()));
   assert.deepEqual(entries.map(entry => relative(bundle, join(entry.parentPath, entry.name))).sort(),
-    [...demo, responsive, ...notices, 'assets', 'licenses'].sort());
+    [...demo, declaration, responsive, ...notices, 'assets', 'licenses'].sort());
   for (const [name, source] of [
     ['renderer.js', 'demo/renderer.js'],
+    [declaration, 'demo/renderer.d.ts'],
     ['assets/bridge.js', '_build/js/release/build/bridge/bridge.js'],
     ['assets/bridge.wasm', '_build/wasm-gc/release/build/bridge/bridge.wasm'],
     ['assets/Cousine-Regular.ttf', 'vendor/cousine/Cousine-Regular.ttf'],
@@ -34,7 +36,7 @@ export async function checkBundleFiles() {
   ]) {
     assert.deepEqual(await readFile(join(bundle, name)), await readFile(source), name);
   }
-  console.log('PASS browser bundle: exact file list, release bridges, font and OFL');
+  console.log('PASS browser bundle: exact file list, renderer declaration, release bridges, font and OFL');
 }
 
 // Serve files and standard directory indexes with optional Wasm test responses.

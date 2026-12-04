@@ -41,7 +41,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/browser
 別の場所で使うには、ディレクトリ内の構成を保って任意の URL プレフィックスに配置します。
 例えば `/examples/a/charts/` に配置すると、デモは `/examples/a/charts/index.html` で開けます。
 メインデモの Show reference series チェックボックスで参照系列の表示を切り替えられます。非表示中もサンプルで参照値を確認できます。
-同じディレクトリの `responsive.html` は、親要素の幅に追従する独立したサンプルです。Generate new data ボタンで 2 系列の生成データに差し替え、Show reference series チェックボックスで参照系列の表示を切り替えられます。Stop resizing ボタンで監視を終了できます。
+同じディレクトリの `responsive.html` は、親要素の幅と端末の画素比（DPR）に追従する独立したサンプルです。Generate new data ボタンで 2 系列の生成データに差し替え、Show reference series チェックボックスで参照系列の表示を切り替えられます。Stop resizing ボタンで監視を終了できます。
 サーバーでは `.js` を `text/javascript`、`.css` を `text/css` で配信してください。WasmGC を選ぶには対応ブラウザが必要です。
 `.wasm` にはパラメーターなしの `application/wasm` を推奨します。この MIME タイプならストリーミングでコンパイルできます。`application/octet-stream` や `Content-Type` がない場合などは、ダウンロード完了後にコンパイルします。
 ビルド済みファイルは静的ホストだけで動き、`licenses/` に Cousine の SIL Open Font License などの配布時の通知を同梱しています。
@@ -295,10 +295,11 @@ setter を復旧した後、同じ寸法と DPR を再指定すると Canvas に
 
 レスポンシブ表示では、Canvas の寸法から独立した親要素を監視します。
 [同梱サンプル](demo/responsive.html)では、親要素の幅をページのレイアウトで、高さを CSS で指定しています。
+親要素の寸法に加えて、別の画素密度の画面へ移動した際などの DPR 変更も監視します。DPR だけ変わる場合は CSS の寸法を維持し、描画解像度だけを更新します。
 
 ```js
 const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
-  if (width > 0 && height > 0 && renderer.setSize(width, height)) renderer.draw();
+  if (width > 0 && height > 0 && renderer.setSize(width, height, devicePixelRatio)) renderer.draw();
 });
 observer.observe(host);
 // コンポーネントのアンマウント時に呼びます。

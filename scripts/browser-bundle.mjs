@@ -789,7 +789,32 @@ async function checkEmbedLiveDpr(page) {
 
 async function trackResponsive(page) {
   await page.addInitScript(() => {
-    const counts = window.responsiveCounts = { observers: 0, deliveries: 0, disconnects: 0, draws: 0 };
+    const counts = window.responsiveCounts = {
+      observers: 0, deliveries: 0, disconnects: 0, draws: 0, mediaAdds: 0, mediaRemoves: 0, cancels: 0,
+    };
+    const queries = window.responsiveMedia = [];
+    const match = window.matchMedia;
+    window.matchMedia = function (condition) {
+      const query = match.call(this, condition);
+      if (condition.startsWith('(resolution: ')) {
+        queries.push(query);
+        const add = query.addEventListener, remove = query.removeEventListener;
+        query.addEventListener = function (type, ...args) {
+          if (type === 'change') counts.mediaAdds++;
+          return add.call(this, type, ...args);
+        };
+        query.removeEventListener = function (type, ...args) {
+          if (type === 'change') counts.mediaRemoves++;
+          return remove.call(this, type, ...args);
+        };
+      }
+      return query;
+    };
+    const cancel = window.cancelAnimationFrame;
+    window.cancelAnimationFrame = function (frame) {
+      counts.cancels++;
+      return cancel.call(this, frame);
+    };
     const Observer = window.ResizeObserver;
     window.ResizeObserver = class extends Observer {
       constructor(callback) {
@@ -890,6 +915,130 @@ async function checkResponsive(page) {
   await toggle.press('Space');
   assert.ok(await referenceInk());
   assert.equal((await counts()).draws, disconnected.draws + 6);
+}
+
+async function checkResponsiveLiveDpr(page) {
+  const canvas = page.locator('#chart');
+  const update = page.getByRole('button', { name: 'Generate new data' });
+  const reference = page.getByRole('checkbox', { name: 'Show reference series' });
+  const state = () => page.evaluate(() => ({
+    ...window.responsiveCounts,
+    flags: window.responsiveMedia.map(query => query.matches),
+  }));
+  const image = () => canvas.evaluate(node => node.toDataURL());
+  const waitFrames = () => page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  });
+  const session = await page.context().newCDPSession(page);
+  const device = async (dpr, width = 920) => {
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width, height: 720, deviceScaleFactor: dpr, mobile: false,
+      screenOrientation: { type: 'landscapePrimary', angle: 0 },
+    });
+    await page.waitForFunction(expected => window.devicePixelRatio === expected, dpr);
+  };
+  const waitSize = (width, dpr) => page.waitForFunction(({ width, dpr }) => {
+    const node = document.querySelector('#chart');
+    return node.style.width === `${width}px` && node.style.height === '240px' &&
+      node.width === Math.round(width * dpr) && node.height === Math.round(240 * dpr);
+  }, { width, dpr });
+  const countInk = () => canvas.evaluate(node => {
+    const { data } = node.getContext('2d').getImageData(0, 0, node.width, node.height);
+    let measured = 0, reference = 0;
+    for (let p = 0; p < data.length; p += 4) {
+      const [r, g, b] = data.subarray(p, p + 3);
+      if (r === 0 && g === 90 && b === 220) measured++;
+      if (r === 164 && g === 73 && b === 0) reference++;
+    }
+    return { measured, reference };
+  });
+  try {
+    await waitSize(720, 1);
+    const initial = await image();
+    await update.click();
+    await reference.uncheck();
+    const edited = await image();
+    assert.notEqual(edited, initial);
+
+    // Chromium's CDP override needs a changed viewport to dispatch media
+    // query updates. Above the width cap the chart's CSS size is unchanged.
+    for (const [dpr, cssWidth, viewport] of [
+      [2, 720, 900], [1.25, 720, 940], [1, 720, 920], [2, 624, 640], [2, 644, 660],
+    ]) {
+      const before = await state();
+      await device(dpr, viewport);
+      await waitSize(cssWidth, dpr);
+      await waitFrames();
+      const after = await state();
+      assert.equal(after.draws, before.draws + 1, 'one repaint per completed update');
+      assert.equal(after.mediaAdds - after.mediaRemoves, 1, 'one active resolution listener');
+      assert.equal(after.flags.at(-1), true, 'watch the current resolution');
+      assert.equal(await reference.isChecked(), false);
+      const ink = await countInk();
+      assert.ok(ink.measured > 0, 'measured path survived');
+      assert.equal(ink.reference, 0, 'hidden series stayed hidden');
+      if (dpr === 1) assert.equal(await image(), edited, 'edited frame returned pixel-identically at the old DPR');
+    }
+
+    const host = page.locator('#host');
+    await host.evaluate(node => { node.style.display = 'none'; });
+    await waitFrames();
+    const hidden = await state(), beforeHiddenChange = await image();
+    await device(1.25, 640);
+    await waitFrames();
+    assert.equal((await state()).mediaAdds, hidden.mediaAdds + 1, 'renewal while the host has no area');
+    assert.equal((await state()).draws, hidden.draws);
+    assert.equal(await image(), beforeHiddenChange);
+    await host.evaluate(node => node.style.removeProperty('display'));
+    await waitSize(624, 1.25);
+
+    const shown = await state(), beforeInvalid = await image();
+    await page.evaluate(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+      window.restoreResponsiveDpr = () => {
+        if (descriptor) Object.defineProperty(window, 'devicePixelRatio', descriptor);
+        else delete window.devicePixelRatio;
+      };
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: NaN });
+      document.querySelector('#host').style.width = '550px';
+    });
+    await waitFrames();
+    assert.equal((await state()).draws, shown.draws, 'did not rasterize with invalid DPR');
+    assert.equal(await image(), beforeInvalid);
+    await page.evaluate(() => {
+      window.restoreResponsiveDpr();
+      document.querySelector('#host').style.removeProperty('width');
+    });
+    await waitFrames();
+    await waitSize(624, 1.25);
+
+    // Queue a real demo callback, then stop it before the next animation frame.
+    const beforeStop = await state(), stoppedImage = await image();
+    await page.evaluate(() => {
+      window.responsiveMedia.at(-1).dispatchEvent(new Event('change'));
+      document.querySelector('#disconnect').click();
+    });
+    const stopped = await state();
+    assert.equal(stopped.disconnects, beforeStop.disconnects + 1);
+    assert.equal(stopped.mediaRemoves, beforeStop.mediaRemoves + 1);
+    assert.equal(stopped.mediaAdds, stopped.mediaRemoves);
+    assert.equal(stopped.cancels, beforeStop.cancels + 1);
+    await device(2, 800);
+    await waitFrames();
+    assert.equal(await page.getByRole('button', { name: 'Resizing stopped' }).isDisabled(), true);
+    await waitSize(624, 1.25);
+    assert.deepEqual((await state()).draws, stopped.draws);
+    assert.equal((await state()).mediaAdds, stopped.mediaAdds);
+    assert.equal(await image(), stoppedImage);
+
+    await update.click();
+    assert.notEqual(await image(), stoppedImage, 'stop still allows data updates');
+    await reference.check();
+    assert.ok((await countInk()).reference > 0, 'stop still allows changing series visibility');
+    await waitSize(624, 1.25);
+  } finally {
+    await session.detach();
+  }
 }
 
 async function checkEmbedPointOptions(page) {
@@ -1082,6 +1231,22 @@ async function checkStaticWasm(browser, origin, wasmResponses) {
   await checkWasmModuleReuse(browser, origin, scenarios, wasmHost);
 }
 
+async function checkStaticResponsive(browser, origin, prefix) {
+  await checkPage(browser, origin, prefix, responsive,
+    runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
+  await checkPage(browser, origin, prefix, responsive,
+    runtime.filter(name => !name.endsWith('.wasm')), checkResponsiveLiveDpr, { width: 920, setup: trackResponsive });
+  console.log(`PASS detached responsive demo at ${prefix}: repeated live DPR, CSS resize, unchanged data and observer cleanup`);
+}
+
+export async function checkResponsiveDprArtifacts(browser) {
+  await withStaticBundle(async origin => {
+    for (const prefix of prefixes) {
+      await checkStaticResponsive(browser, origin, prefix);
+    }
+  });
+}
+
 export async function checkDetachedWasm(browser) {
   await withStaticBundle((origin, wasmResponses) => checkStaticWasm(browser, origin, wasmResponses));
 }
@@ -1134,8 +1299,7 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedDestroy, { fixture, dpr: 1.25 });
       console.log(`PASS detached browser bundle at ${prefix}: JS/WasmGC destroy and borrowed Canvas reuse at DPR 1.25`);
-      await checkPage(browser, origin, prefix, responsive,
-        runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
+      await checkStaticResponsive(browser, origin, prefix);
       console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), keyboard visibility toggle and observer disconnect`);
     }
     await checkIntegrity(origin + prefixes.at(-1) + responsive);

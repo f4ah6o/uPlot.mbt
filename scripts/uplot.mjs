@@ -23,6 +23,7 @@ import { checkSingletons } from './singleton-browser.mjs';
 import { checkIsolatedPoints } from './isolated-points-browser.mjs';
 import { checkBrowserSeriesPoints, checkNativeSeriesPoints } from './series-points.mjs';
 import { checkBrowserZeroWidth, checkNativeZeroWidth } from './zero-width.mjs';
+import { checkBrowserLineDash, checkNativeLineDash } from './line-dash.mjs';
 import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
@@ -436,16 +437,17 @@ async function mutationCheck(browser, url, config) {
   const workspace = mkdtempSync(join(tmpdir(), 'uplot-gap-'));
   const files = [
     'moon.mod', 'moon.pkg', 'numeric.mbt', 'range_y.mbt', 'chart.mbt', 'coordinates.mbt',
-    'draw.mbt', 'linear_fill.mbt', 'x_label_format.mbt', 'sample_union.mbt', 'bridge', 'support',
+    'draw.mbt', 'linear_fill.mbt', 'line_dash.mbt', 'x_label_format.mbt', 'sample_union.mbt',
+    'bridge', 'support',
   ];
   let server;
   try {
     for (const file of files) cpSync(file, join(workspace, file), { recursive: true });
     const source = join(workspace, 'chart.mbt');
     const original = readFileSync(source, 'utf8');
-    const gap = /Null => \{\s*previous = None\s*active = None\s*\}/;
-    assert.match(original, gap);
-    writeFileSync(source, original.replace(gap, 'Null => ()'));
+    const gap = /^([ \t]*)Null => \{\s*previous = None\s*break_path\(\)\s*\}$/gm;
+    assert.equal([...original.matchAll(gap)].length, 1, 'unique shared null-gap reset not found');
+    writeFileSync(source, original.replace(gap, '$1Null => ()'));
     build('js', { cwd: workspace });
     server = await startServer(0, { oracle: true, build: join(workspace, '_build') });
     const bridge = 'js/release/build/bridge/bridge.js';
@@ -470,6 +472,13 @@ async function mutationCheck(browser, url, config) {
       assert.throws(() => verifyInk(decodePng(broken), decodePng(baseline), stage, config, 'mutation'),
         /ink inside a null gap/);
 
+      const dashed = { ...config, series: config.series.map(style => ({ ...style, dash: [6, 4] })) };
+      const dashedMutant = (await moonFrames(page, 'js', dashed, [])).stages[0];
+      const brokenDash = join(dir, 'mutation-dash.png');
+      writeFileSync(brokenDash, Buffer.from(dashedMutant.png, 'base64'));
+      assert.throws(() => verifyInk(decodePng(brokenDash), decodePng(baseline), stage, dashed, 'dashed mutation'),
+        /ink inside a null gap/);
+
       await page.goto(url + '/scripts/oracle.html');
       const good = (await moonFrames(page, 'js', config, [])).stages[0];
       compareSegments(good.layout.paths.map(segmentPairs), stage.segments, 'original');
@@ -477,7 +486,11 @@ async function mutationCheck(browser, url, config) {
       writeFileSync(restored, Buffer.from(good.png, 'base64'));
       verifyInk(decodePng(restored), decodePng(baseline), stage, config, 'original');
       imageDifference(baseline, restored, vlmkit);
-      console.log('PASS gap mutation: path and image gates reject the mutation and pass the original');
+      const dashedGood = (await moonFrames(page, 'js', dashed, [])).stages[0];
+      const restoredDash = join(dir, 'restored-dash.png');
+      writeFileSync(restoredDash, Buffer.from(dashedGood.png, 'base64'));
+      verifyInk(decodePng(restoredDash), decodePng(baseline), stage, dashed, 'dashed original');
+      console.log('PASS gap mutation: geometry and solid/dashed ink gates reject the mutation and pass the original');
     } finally {
       await page.close();
     }
@@ -503,6 +516,7 @@ if (command === 'demo') {
     checkNativeBars(nativeExecutable);
     checkNativeSeriesPoints(nativeExecutable);
     checkNativeZeroWidth(nativeExecutable);
+    checkNativeLineDash(nativeExecutable);
   }
   const browser = await chromium.launch();
   let server;
@@ -560,6 +574,7 @@ if (command === 'demo') {
         await checkIsolatedPoints(browser, server.url, configs[0]);
         await checkBrowserSeriesPoints(browser, server.url);
         await checkBrowserZeroWidth(browser, server.url);
+        await checkBrowserLineDash(browser, server.url);
         await checkLinearDuplicates(browser, server.url);
         await checkAutoYFromCrossingSegments(browser, server.url);
         await checkConstantClip(browser, server.url);

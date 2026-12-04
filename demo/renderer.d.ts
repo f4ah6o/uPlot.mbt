@@ -20,6 +20,8 @@ export interface SeriesOptions {
   width: number;
   spanGaps?: boolean | undefined;
   pathStyle?: 'linear' | 'stepAfter' | 'stepBefore' | undefined;
+  /** Positive CSS pixel lengths of the line and gap, respectively. */
+  dash?: readonly [on: number, off: number];
   showIsolatedPoints?: boolean;
   /** Draw a round mark at each visible sample. Defaults to false. */
   points?: { show?: boolean };
@@ -29,7 +31,7 @@ export interface SeriesOptions {
   fillTo?: number;
 }
 
-export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle' | 'points' | 'fillTo'> {
+export interface BarSeriesOptions extends Omit<SeriesOptions, 'pathStyle' | 'points' | 'fillTo' | 'dash'> {
   pathStyle: 'bars';
   /** Required fixed width in data X units. Must be finite and positive. */
   barWidthX: number;

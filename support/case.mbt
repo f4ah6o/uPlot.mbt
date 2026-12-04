@@ -19,6 +19,7 @@ pub struct Case {
   priv x_label_format : @uplot.XLabelFormat
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
+  priv line_dashes : Array[@uplot.LineDash?]
   priv bar_width_x : Double?
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
@@ -229,6 +230,18 @@ pub fn Case::parse(text : String) -> Case raise {
       }
     })
   }
+  let line_dashes : Array[@uplot.LineDash?] = styles.map(style => {
+    match optional_field(style, "dash") {
+      None => None
+      Some(Array([Number(on, ..), Number(off, ..)])) if bar_width_x is None &&
+        on > 0 &&
+        off > 0 &&
+        (on + off).is_finite() &&
+        on + off > on &&
+        on + off > off => Some({ on, off, })
+      _ => raise InvalidFixture("invalid dash")
+    }
+  })
   let show_points = if bar_width_x is Some(_) {
     []
   } else {
@@ -287,6 +300,7 @@ pub fn Case::parse(text : String) -> Case raise {
     x_label_format,
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles,
+    line_dashes,
     bar_width_x,
     fills,
     fill_baselines,
@@ -311,6 +325,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     y_auto_range=self.y_auto_range,
     span_gaps=self.span_gaps,
     path_styles=self.path_styles,
+    line_dashes=self.line_dashes,
     show_isolated_points=self.show_isolated_points,
     auto_y_from_crossing_segments=self.auto_y_from_crossing_segments,
     hide_overlapping_x_labels=self.hide_overlapping_x_labels,

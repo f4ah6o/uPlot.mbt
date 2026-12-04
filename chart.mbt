@@ -28,6 +28,23 @@ pub(all) struct Series {
 }
 
 ///|
+/// A two-length line dash pattern in CSS pixels.
+pub(all) struct LineDash {
+  on : Double
+  off : Double
+}
+
+///|
+fn LineDash::valid(self : LineDash) -> Bool {
+  let period = self.on + self.off
+  self.on > 0 &&
+  self.off > 0 &&
+  period.is_finite() &&
+  period > self.on &&
+  period > self.off
+}
+
+///|
 /// The geometry used to connect adjacent samples in a series.
 pub(all) enum PathStyle {
   Linear
@@ -132,6 +149,7 @@ pub struct Chart {
   priv x_label_format : XLabelFormat
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
+  priv line_dashes : Array[LineDash?]
   priv mut bar_half_width : Double?
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
@@ -279,6 +297,7 @@ pub fn Chart::new_with_options(
   y_auto_range~ : YAutoRange = Padded,
   span_gaps~ : Array[Bool] = [],
   path_styles~ : Array[PathStyle] = [],
+  line_dashes~ : Array[LineDash?] = [],
   show_isolated_points~ : Array[Bool] = [],
   auto_y_from_crossing_segments~ : Bool = false,
   hide_overlapping_x_labels~ : Bool = false,
@@ -303,6 +322,12 @@ pub fn Chart::new_with_options(
     raise InvalidSeries
   }
   guard path_styles.is_empty() || path_styles.length() == series.length() else {
+    raise InvalidSeries
+  }
+  guard (line_dashes.is_empty() || line_dashes.length() == series.length()) &&
+    line_dashes.all(dash => {
+      dash is None || (dash is Some(value) && value.valid())
+    }) else {
     raise InvalidSeries
   }
   guard fills.is_empty() || fills.length() == series.length() else {
@@ -357,6 +382,7 @@ pub fn Chart::new_with_options(
     x_label_format,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
+    line_dashes: line_dashes.copy(),
     bar_half_width: None,
     fills: fills.copy(),
     fill_baselines: Array::make(series.length(), 0.0),
@@ -400,6 +426,7 @@ pub fn Chart::enable_bars(
   let half = width / 2.0
   guard self.series.length() == 1 &&
     self.series[0].width > 0 &&
+    !self.line_dashes.any(dash => dash is Some(_)) &&
     width.is_finite() &&
     half > 0 else {
     raise InvalidSeries
@@ -1121,7 +1148,15 @@ fn can_project_free_axis(
 }
 
 ///|
-fn clip_segment(
+priv struct ClippedSegment {
+  a : Point
+  b : Point
+  start : Double
+  stop : Double
+}
+
+///|
+fn clip_segment_details(
   a : Point,
   b : Point,
   x : Range,
@@ -1129,7 +1164,7 @@ fn clip_segment(
   plot : PlotBox,
   linear : Bool,
   reverse_y~ : Bool = false,
-) -> (Point, Point)? {
+) -> ClippedSegment? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
   let start = max_num(x0, y0)
@@ -1177,12 +1212,12 @@ fn clip_segment(
             y: y_fraction_position(plot, fy, reverse_y),
           }
         }
-        return Some(
-          (
-            project_relative(start, a, x0, y0),
-            project_relative(stop, b, x1, y1),
-          ),
-        )
+        return Some({
+          a: project_relative(start, a, x0, y0),
+          b: project_relative(stop, b, x1, y1),
+          start,
+          stop,
+        })
       }
     }
   }
@@ -1191,7 +1226,22 @@ fn clip_segment(
     let yv = if a.y == b.y { a.y } else { interpolate(a.y, b.y, t, y) }
     { x: x_position(plot, x, xv), y: y_position(plot, y, yv, reverse_y~), }
   }
-  Some((project(start), project(stop)))
+  Some({ a: project(start), b: project(stop), start, stop, })
+}
+
+///|
+fn clip_segment(
+  a : Point,
+  b : Point,
+  x : Range,
+  y : Range,
+  plot : PlotBox,
+  linear : Bool,
+  reverse_y~ : Bool = false,
+) -> (Point, Point)? {
+  clip_segment_details(a, b, x, y, plot, linear, reverse_y~).map(segment => {
+    (segment.a, segment.b)
+  })
 }
 
 ///|
@@ -1206,7 +1256,6 @@ fn series_paths(
   reverse_y~ : Bool = false,
 ) -> Array[Array[Point]] {
   let paths : Array[Array[Point]] = []
-  let mut previous : Point? = None
   let mut active : Array[Point]? = None
   let stepped = !(path_style is Linear)
   fn append_segment(from : Point, to : Point) {
@@ -1224,6 +1273,22 @@ fn series_paths(
       _ => active = None
     }
   }
+  visit_series_segments(x, samples, span_gaps, path_style, append_segment, () => {
+    active = None
+  })
+  paths
+}
+
+///|
+fn visit_series_segments(
+  x : Array[Double],
+  samples : Array[Sample],
+  span_gaps : Bool,
+  path_style : PathStyle,
+  append_segment : (Point, Point) -> Unit,
+  break_path : () -> Unit,
+) -> Unit {
+  let mut previous : Point? = None
   fn append_step(from : Point, corner : Point, to : Point) {
     // Equal X or Y can collapse a leg without interrupting the path.
     if from != corner {
@@ -1239,7 +1304,7 @@ fn series_paths(
       Null if span_gaps => ()
       Null => {
         previous = None
-        active = None
+        break_path()
       }
       Value(y) => {
         let point = { x: x[index], y, }
@@ -1256,5 +1321,4 @@ fn series_paths(
       }
     }
   }
-  paths
 }

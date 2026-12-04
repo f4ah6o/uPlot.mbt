@@ -420,6 +420,9 @@ function wrapRenderer(target, api, renderer) {
         // Require a primitive bar width in the cloned input as well as in JSON.
         barSeries = accepted.series;
         const sourceStyle = barSeries?.[0];
+        if (sourceStyle != null && hasOwn(sourceStyle, 'dash')) {
+          throw new TypeError('dash is only supported for line series.');
+        }
         if (sourceStyle == null || !hasOwn(sourceStyle, 'barWidthX') || !Number.isFinite(sourceStyle.barWidthX)) {
           throw new TypeError('barWidthX must be a finite positive number.');
         }
@@ -427,6 +430,14 @@ function wrapRenderer(target, api, renderer) {
         // Check the cloned line fields that JSON can drop or unbox.
         for (const style of accepted.series) {
           validateLinePoints(style);
+          if (style != null && hasOwn(style, 'dash')) {
+            const lengths = style.dash;
+            if (!Array.isArray(lengths) || lengths.length !== 2 ||
+                !Number.isFinite(lengths[0]) || !(lengths[0] > 0) ||
+                !Number.isFinite(lengths[1]) || !(lengths[1] > 0)) {
+              throw new TypeError('dash must contain two finite positive lengths.');
+            }
+          }
           if (style != null && hasOwn(style, 'fillTo') && !Number.isFinite(style.fillTo)) {
             throw new TypeError('fillTo must be a finite number.');
           }

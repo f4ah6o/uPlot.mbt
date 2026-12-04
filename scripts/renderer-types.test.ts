@@ -285,3 +285,12 @@ renderer.viewRanges().x_range;
 // @ts-expect-error The renderer borrows a native HTML canvas.
 renderer.prepare(config, new OffscreenCanvas(480, 240));
 renderer.destroy();
+
+const dashedLine: SeriesOptions = { color: '#222222', width: 2, dash: [6, 4] as const };
+renderer.prepare({ ...config, series: [dashedLine] }, canvas);
+// @ts-expect-error Only two dash lengths are supported.
+const invalidDash: SeriesOptions = { color: '#222222', width: 2, dash: [6, 4, 2] };
+void invalidDash;
+// @ts-expect-error Bars do not support dash.
+const dashedBar: BarSeriesOptions = { ...bar, dash: [6, 4] };
+void dashedBar;

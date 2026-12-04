@@ -97,7 +97,15 @@ fn Chart::draw_series_fill(
   let { plot, x_range, y_range, .. } = self.current
   let x_span = x_range.max - x_range.min
   let y_span = y_range.max - y_range.min
-  let baseline = fill_limit(-y_range.min / y_span)
+  let fill_to = self.fill_baselines[index]
+  let baseline = if fill_to == 0.0 || self.bar_half_width is Some(_) {
+    // Preserve the original calculation for the default (both zero signs).
+    fill_limit(-y_range.min / y_span)
+  } else {
+    // Clamping first keeps the offset within the finite resolved span.
+    let clamped = min_num(y_range.max, max_num(y_range.min, fill_to))
+    (clamped - y_range.min) / y_span
+  }
   let baseline_y = plot.top + plot.height * (1.0 - baseline)
   let span_gaps = !self.span_gaps.is_empty() && self.span_gaps[index]
   let style = if self.path_styles.is_empty() {

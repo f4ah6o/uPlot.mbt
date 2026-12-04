@@ -23,7 +23,7 @@ import { checkLinearDuplicates } from './linear-duplicates-browser.mjs';
 import { checkAutoYFromCrossingSegments } from './auto-y-crossing-browser.mjs';
 import { checkLinearClipPrecision } from './linear-clip-precision-browser.mjs';
 import { checkBrowserBars, checkNativeBars } from './bars.mjs';
-import { checkLinearFill } from './linear-fill-browser.mjs';
+import { checkLinearFill, checkLinearFillTo } from './linear-fill-browser.mjs';
 import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
 import { checkBrowserAxisTicks, checkNativeAxisTicks } from './axis-ticks.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
@@ -483,7 +483,8 @@ async function mutationCheck(browser, url, config) {
 }
 
 const command = process.argv[2];
-assert.ok(['verify', 'record', 'demo', 'bench'].includes(command), 'expected verify, record, demo or bench');
+assert.ok(['verify', 'record', 'demo', 'bench', 'fill-to'].includes(command),
+  'expected verify, record, demo, bench or fill-to');
 if (command === 'demo') {
   const server = await startServer(8000);
   console.log(`Demo running at ${server.url}/demo/index.html`);
@@ -508,7 +509,9 @@ if (command === 'demo') {
     if (command !== 'record') {
       assert.equal(environment.chromium, metadata.recorded.chromium, 'Chromium differs from the oracle');
     }
-    if (command === 'bench') {
+    if (command === 'fill-to') {
+      await checkLinearFillTo(browser, server.url);
+    } else if (command === 'bench') {
       await bench(browser, server.url, {
         ...environment, cpus: availableParallelism(), node: process.version,
         upstream: upstreamSha, browserMode: 'headless',
@@ -553,6 +556,7 @@ if (command === 'demo') {
         await checkConstantClip(browser, server.url);
         await checkLinearClipPrecision(browser, server.url);
         await checkLinearFill(browser, server.url);
+        await checkLinearFillTo(browser, server.url);
         await checkBrowserBars(browser, server.url);
         await checkBrowserAxisGrid(browser, server.url);
         await checkBrowserAxisTicks(browser, server.url);

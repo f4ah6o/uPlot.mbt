@@ -2016,6 +2016,55 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(canvas.pixels, pixels);
   });
 
+  test(`${target}: fillTo validates line options and keeps bar metadata inert`, async t => {
+    const x = [0, 1, 2];
+    const line = { color: '#005adc', width: 0, fill: '#11c6d277', fillTo: 50 };
+    const operations = [
+      { kind: 'data', x, series: [[40, 60, 40]] },
+      { kind: 'view', x: [0, 2], y: [0, 100] },
+    ];
+    const { renderer, canvas, config } = await setup(t, target, { series: [line], operations });
+    const withStyle = style => ({ ...config, series: [style] });
+    function drawPrepared() {
+      renderer.create();
+      operations.forEach((_, i) => renderer.apply(i));
+      renderer.draw();
+      return [renderer.layout(), canvas.dimensions(), canvas.pixels];
+    }
+
+    const active = drawPrepared();
+    assert.notDeepEqual(drawPreparedAfter(withStyle({ ...line, fillTo: 0 }))[2], active[2]);
+    assert.deepEqual(drawPreparedAfter(config), active);
+    const candidate = new Canvas();
+    for (const pathStyle of ['linear', 'stepAfter', 'stepBefore']) {
+      for (const width of [0, 2]) {
+        for (const fillTo of [undefined, null, '50', true, new Boolean(false), new Number(50), NaN, Infinity, -Infinity]) {
+          const invalid = withStyle({ color: line.color, width, pathStyle, fillTo });
+          assert.throws(() => renderer.prepare(invalid, candidate), `${pathStyle} width ${width}: ${fillTo}`);
+        }
+      }
+    }
+    assert.deepEqual([renderer.layout(), canvas.dimensions(), canvas.pixels], active);
+    assert.equal(candidate.allocations, 0);
+    assert.deepEqual(drawPrepared(), active);
+
+    const bar = { color: line.color, width: 2, pathStyle: 'bars', barWidthX: 0.5 };
+    const bars = drawPreparedAfter(withStyle(bar));
+    for (const pathStyle of ['bars', new String('bars')]) {
+      for (const fillTo of [undefined, null, '50', new Boolean(true), new Number(50), 50]) {
+        assert.deepEqual(drawPreparedAfter(withStyle({ ...bar, pathStyle, fillTo })), bars);
+      }
+      assert.throws(() => renderer.prepare(withStyle({ ...bar, pathStyle, fillTo: Infinity }), candidate),
+        /Chart configuration numbers must be finite/);
+      assert.deepEqual(drawPrepared(), bars);
+    }
+
+    function drawPreparedAfter(next) {
+      renderer.prepare(next, canvas);
+      return drawPrepared();
+    }
+  });
+
   test(`${target}: failed resize preserves layout, dimensions and drawn pixels`, async t => {
     const { renderer, canvas } = await setup(t, target);
     const layout = renderer.layout();

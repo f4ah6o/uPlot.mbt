@@ -87,15 +87,16 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 
 ### 系列の塗りつぶし
 
-ブラウザ、静的バンドル、native の JSON 設定では、系列に `"fill": "#11c6d277"` のような色文字列を指定すると、系列の線と Y=0 の間を単色で塗りつぶします。
+ブラウザ、静的バンドル、native の JSON 設定では、系列に `"fill": "#11c6d277"` のような色文字列を指定すると、系列の線と Y の基準値の間を単色で塗りつぶします。
+`"fillTo": 50` のように、データの Y 単位で系列ごとに有限の基準値を指定できます。既定値は 0 です。
 `linear` は点間を直線で結び、`stepAfter` は区間の左の値、`stepBefore` は右の値を区間全体で保ちます。
 色には線色と同じ形式を使えます。アルファ付きの色や `"transparent"` も指定できます。
 省略時は塗りつぶしを行いません。色として解釈できない文字列や、明示的な `null`、JavaScript の `undefined` など、文字列以外の値は拒否します。
 
-線が 0 をまたぐ場合は、正側と負側のそれぞれで線と 0 の間を塗ります。
+線が基準値をまたぐ場合は、基準値の上下それぞれで線との間を塗ります。
 `undefined` のサンプルは飛ばし、`null` で区間を分けます。`spanGaps: true` の系列では `null` の前後もつなぎます。
 幅のない区間は塗りません。塗りは XY の表示範囲でクリップされ、Y の自動範囲には影響しません。
-線が表示範囲の上下に外れていても、線と Y=0 の間が表示範囲と重なれば塗りが見えます。
+線が表示範囲の上下に外れていても、線と基準値の間が表示範囲と重なれば塗りが見えます。
 系列ごとに塗りを線の直前に描画し、系列の描画順を維持します。
 
 ### 固定幅の棒グラフ
@@ -339,13 +340,17 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。
 - `span_gaps=[true, false]` は、2 系列のうち先頭の系列だけで `Null` の前後の数値を結びます。空配列は全系列で `false` です。空でない配列は系列数と長さをそろえます。
 - `path_styles` には系列ごとに `PathStyle::Linear`、`PathStyle::StepAfter`、`PathStyle::StepBefore` を指定できます。`StepAfter` は次のサンプルの X で、`StepBefore` は前のサンプルの X で値を切り替えます。空配列は全系列で `Linear` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
-- `fills` には系列ごとの `Color?` を並べます。空配列または各スロットの `None` は塗りなしです。`Linear`、`StepAfter`、`StepBefore` のいずれも Y=0 まで塗ります。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
+- `fills` には系列ごとの `Color?` を並べます。空配列または各スロットの `None` は塗りなしです。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `show_isolated_points=[true, false]` は先頭の系列で孤立点を描画します。空配列は全系列で `false` です。空でない配列の長さが系列数と異なる場合は `InvalidSeries` になります。
 - `auto_y_from_crossing_segments=true` は、[X 表示区間をまたぐ線分からの Y 自動範囲](#x-表示区間をまたぐ線分からの-y-自動範囲)を有効にします。既定値は `false` です。
 - `hide_overlapping_x_labels=true` は、[重なる X 軸ラベルの非表示](#重なる-x-軸ラベルの非表示)を有効にします。既定値は `false` です。
 - `x_label_format=XLabelFormat::UtcUnixSeconds` は、[X 軸の UTC 時刻ラベル](#x-軸の-utc-時刻ラベル)を有効にします。既定値は `XLabelFormat::Numeric` です。
 
 `Chart::enable_bars(width)` は、単一系列のチャートを[固定幅の棒グラフ](#固定幅の棒グラフ)に切り替えます。既にデータがあれば、現在の表示範囲の指定でレイアウトを計算し直します。
+
+`Chart::set_series_fill_to(index, baseline)` は、折れ線・階段線の塗りの基準値を変更します。既定値は 0 です。
+棒グラフで呼び出した場合、系列番号が範囲外の場合、基準値が有限でない場合は、チャートの状態を変更せずに `InvalidSeries` を送出します。
+基準値を設定した折れ線を `Chart::enable_bars(width)` で切り替えると、棒は Y = 0 を起点に描画されます。
 
 `Chart::set_view` の `Auto` と `Explicit` は軸ごとに指定できます。
 Y の自動範囲には、X の表示区間内にある表示中の系列の数値を使います。

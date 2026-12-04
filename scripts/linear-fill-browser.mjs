@@ -65,6 +65,31 @@ const stepFixtures = [
   })),
 );
 
+const fillToFixtures = [
+  ...[1, -1].map(sign => ({
+    name: sign === 1 ? 'fillTo pinned crossing' : 'fillTo negative crossing',
+    x: [0, 1, 2], xView: [0, 2], y: [40, 60, 40].map(y => y * sign),
+    yView: sign === 1 ? [0, 100] : [-100, 0], width: 0, fillTo: 50 * sign,
+    samples: [[0.25, 38, false], [0.25, 47, true], [0.25, 53, false],
+      [0.75, 47, false], [0.75, 53, true], [0.75, 63, false], [1, 56, true]]
+      .map(([x, y, filled]) => [x, y * sign, filled]),
+  })),
+  ...['stepAfter', 'stepBefore'].map(pathStyle => ({
+    name: 'fillTo held step', x: [0, 2], xView: [0.2, 1.8], y: [40, 60], yView: [0, 100],
+    pathStyle, align: pathStyle === 'stepAfter' ? 1 : -1, width: 0, fillTo: 50,
+    samples: [[0.6, 45, pathStyle === 'stepAfter'], [1.4, 55, pathStyle === 'stepBefore']],
+  })),
+  ...[true, false].map(spanGaps => ({
+    name: 'fillTo undefined and null', x: [0, 1, 2, 3, 4, 5, 6],
+    y: [60, { kind: 'undefined' }, 60, null, 60, 60, 60], yView: [0, 100], xView: [0, 6],
+    width: 0, fillTo: 50, spanGaps,
+    samples: [[1, 55, true], [3, 55, spanGaps], [5, 55, true], [5, 45, false]],
+  })),
+  { name: 'fillTo separate runs in one column', x: [0, 2.01, 2.01, 2.01, 4],
+    y: [60, 60, null, 60, 60], yView: [0, 100], width: 0, fillTo: 50, localOnly: true,
+    samples: [[2.01, 55, true], [2.01, 45, false]] },
+];
+
 // SHA-256 of the unfilled control at ed8da2b7388e63cecdaebb078a68e1966ec67de2.
 const unfilledHashes = {
   1: 'd4a1df4b1c7e0cd086db3d88ea6c0285a49712437f9612228be61fb3f9b1fd51',
@@ -212,6 +237,15 @@ export async function checkLinearFillSubrow(browser, url) {
 
 export async function checkLinearFill(browser, url) {
   await checkLinearFillSubrow(browser, url);
+  await checkFillFixtures(browser, url, [...fixtures, ...stepFixtures]);
+}
+
+export async function checkLinearFillTo(browser, url) {
+  await checkFillFixtures(browser, url, fillToFixtures);
+  await checkFillToLifecycle(browser, url);
+}
+
+async function checkFillFixtures(browser, url, cases) {
   for (const dpr of [1, 1.25, 2]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
@@ -268,7 +302,8 @@ export async function checkLinearFill(browser, url) {
             axes: [0, 1].map(() => ({ size: 40, ...(f.pathStyle && { grid: { show: false } }) })),
             scales: { x: { time: false } },
             series: [{}, {
-              stroke: color, fill, width: 2, points: { show: false }, spanGaps: f.spanGaps ?? false,
+              stroke: color, fill, width: f.width ?? 2, points: { show: false }, spanGaps: f.spanGaps ?? false,
+              ...(f.fillTo !== undefined && { fillTo: f.fillTo }),
               ...(f.pathStyle && { paths: uPlot.paths.stepped({ align: f.align }) }),
             }],
           }, [f.x, data], host);
@@ -302,7 +337,7 @@ export async function checkLinearFill(browser, url) {
             for (const [i, renderer] of renderers.entries()) {
               const label = `${targets[i]} ${f.pathStyle ?? 'linear'} ${f.name}`;
               const canvas = document.createElement('canvas');
-              const style = { color, width: 2, spanGaps: f.spanGaps ?? false,
+              const style = { color, width: f.width ?? 2, spanGaps: f.spanGaps ?? false,
                 ...(f.pathStyle && { pathStyle: f.pathStyle }) };
               function render(series, data = [f.y], size = { width, height }) {
                 renderer.prepare({
@@ -325,7 +360,7 @@ export async function checkLinearFill(browser, url) {
               }
 
               const plain = render([style]);
-              const actual = render([{ ...style, fill }]);
+              const actual = render([{ ...style, fill, ...(f.fillTo !== undefined && { fillTo: f.fillTo }) }]);
               assert(JSON.stringify(actual.layout) === JSON.stringify(plain.layout), `${label} layout changed`);
               if (f.emptyStroke) assert(actual.layout.paths[0].length === 0, `${label} expected no stroke`);
               const { left, top, width: w, height: h } = actual.layout.plot;
@@ -340,6 +375,11 @@ export async function checkLinearFill(browser, url) {
               for (const [x, y, filled] of f.samples) {
                 const prior = at(plain, x, y);
                 near(at(actual, x, y), filled ? blend(prior, fill) : prior, `${label} at (${x}, ${y})`);
+              }
+              if (f.name === 'fillTo pinned crossing') {
+                const legacy = render([{ ...style, fill }]);
+                const mask = f.samples.map(([x, y]) => Number(at(legacy, x, y)[0] < 240)).join('');
+                assert(mask === '1001101', `${label} legacy mask ${mask}`);
               }
               if (f.name === 'null splits') {
                 const hash = await digest(plain.rgba);
@@ -386,10 +426,127 @@ export async function checkLinearFill(browser, url) {
         } finally {
           renderers.forEach(renderer => renderer.destroy());
         }
-      }, { fixtures: [...fixtures, ...stepFixtures], unfilledHashes });
+      }, { fixtures: cases, unfilledHashes });
       console.log(`PASS JS and WasmGC DPR ${dpr}: linear and step fills with pinned upstream interior samples`);
     } finally {
       await page.close();
     }
+  }
+}
+
+async function checkFillToLifecycle(browser, url) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async () => {
+      const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12,
+        grid: { show: false }, ticks: { show: false } };
+      const config = { width: 320, height: 192, dpr: 1, xAxis: axis, yAxis: axis, operations: [] };
+      const style = { color: '#2020f0', width: 0, fill: '#11c6d277' };
+      const x = [0, 1, 2];
+      const view = [0, 100];
+      for (const target of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = document.createElement('canvas');
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        function check(ok, label) {
+          if (!ok) throw new Error(`${target} fillTo: ${label}`);
+        }
+        function prepare(series, options = {}) {
+          renderer.prepare({ ...config, ...options, series }, canvas);
+        }
+        function frame() {
+          renderer.draw();
+          return { pixels: canvas.toDataURL(), layout: renderer.layout() };
+        }
+        function render(series, rows = [[40, 60, 40]], yView = view, xView = [0, 2], options) {
+          prepare(series, options);
+          renderer.create();
+          check(renderer.setView(xView, yView), 'explicit view');
+          check(renderer.setData(x, rows, { preserveView: true }), 'data');
+          return frame();
+        }
+        function pixel(x, y) {
+          const { plot, x_range: xr, y_range: yr } = renderer.layout();
+          const px = Math.floor(plot.left + plot.width * ((x - xr.min) / (xr.max - xr.min)));
+          const py = Math.floor(plot.top + plot.height * (1 - (y - yr.min) / (yr.max - yr.min)));
+          return [...canvas.getContext('2d').getImageData(px, py, 1, 1).data];
+        }
+        try {
+          const max = Number.MAX_VALUE;
+          for (const sign of [-1, 1]) {
+            const limits = sign < 0 ? [-1.7e308, -1.5e308] : [1.5e308, 1.7e308];
+            const rows = [[-1.6e308 * sign, -1.6e308 * sign, -1.6e308 * sign]];
+            const edge = sign < 0 ? limits[0] : limits[1];
+            const clipped = render([{ ...style, fillTo: max * sign }], rows, limits);
+            check(same(clipped, render([{ ...style, fillTo: edge }], rows, limits)), 'extreme clamp');
+            check(pixel(1, 1.6e308 * sign)[0] < 240, 'opposite off-view fill covers interior');
+            check(clipped.pixels !== render([{ ...style, fillTo: -max * sign }], rows, limits).pixels,
+              'same-side off-view fill has no area');
+            const extremeRows = [[1.6e308 * sign, 1.58e308 * sign, 1.6e308 * sign]];
+            const legacy = render([style], extremeRows, limits);
+            for (const fillTo of [0, -0]) {
+              check(same(render([{ ...style, fillTo }], extremeRows, limits), legacy), 'extreme legacy zero');
+            }
+          }
+          const legacy = render([style]);
+          for (const fillTo of [0, -0]) {
+            check(same(render([{ ...style, fillTo }]), legacy), 'ordinary legacy zero');
+          }
+          const inherited = Object.assign(Object.create({
+            get fillTo() { throw new Error('inherited fillTo getter'); },
+          }), style);
+          check(same(render([inherited]), legacy), 'ignore inherited fillTo');
+          const first = { ...style, width: 3, points: { show: true }, fillTo: 50 };
+          const second = { ...first, color: '#d01122', fill: '#c811a888', fillTo: 44 };
+          const rows = [[58, 58, 58], [64, 64, 64]];
+          render([first, second], rows);
+          const overlap = pixel(1, 54);
+          const front = pixel(1, 48);
+          const marker = pixel(1, 64);
+          check(!same(overlap, front), 'both fills contribute in the overlap');
+          check(same(marker, [208, 17, 34, 255]) && same(pixel(0.5, 64), marker),
+            'later marker and stroke over their own fill');
+          const tinted = pixel(0.5, 58);
+          check(tinted.every((channel, i) => Math.abs(channel - [122, 24, 203, 255][i]) <= 1),
+            'later fill over the earlier stroke');
+          check(renderer.setSeriesVisible(0, false), 'hide first series');
+          frame();
+          check(same(pixel(1, 54), front), 'hide removes only first fill');
+          check(renderer.setSeriesVisible(0, true), 'show first series');
+          const size = { width: 360, height: 224 };
+          const zoomX = [0.2, 1.8], zoomY = [42, 70];
+          const replacement = [[58, 60, 58], [64, 63, 64]];
+          check(renderer.setSize(size.width, size.height), 'resize');
+          check(renderer.setView(zoomX, zoomY), 'zoom');
+          check(renderer.setData(x, replacement, { preserveView: true }), 'replace and preserve view');
+          const active = frame();
+          const readouts = () => [renderer.viewRanges(), renderer.sampleAt(1), renderer.nearestXSample(145)];
+          const activeReadouts = readouts();
+          check(same(render([first, second], replacement, zoomY, zoomX, size), active), 'fresh equals updated');
+          const noFills = [first, second].map(({ fill, ...rest }) => rest);
+          const unfilled = render(noFills, replacement, zoomY, zoomX, size);
+          check(same(unfilled.layout, active.layout) && same(readouts(), activeReadouts), 'geometry and data independent');
+          check(same(render(noFills.map(({ fillTo, ...rest }) => rest), replacement, zoomY, zoomX, size), unfilled),
+            'finite baseline with no fill is inert');
+          const autoFrame = series => {
+            prepare(series);
+            renderer.create();
+            check(renderer.setData(x, rows), 'auto data');
+            return renderer.layout();
+          };
+          check(same(autoFrame([first, second]), autoFrame([
+            { ...first, fillTo: -max }, { ...second, fillTo: max },
+          ])), 'auto ranges and ticks ignore fillTo');
+        } finally {
+          renderer.destroy();
+        }
+      }
+    });
+    console.log('PASS JS and WasmGC fillTo extremes and lifecycle');
+  } finally {
+    await page.close();
   }
 }

@@ -1,4 +1,31 @@
 ///|
+test "fillTo uses finite JSON numbers even without a fill color" {
+  let axis =
+    #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
+  fn parse(style : String) -> Case raise {
+    let json =
+      $|{"width":320,"height":200,"dpr":1,"xAxis":\{axis},"yAxis":\{axis},"series":[{"color":"#ff0000","width":0\{style}}],"operations":[]}
+    Case::parse(json)
+  }
+  assert_eq(parse("").fill_baselines, [0.0])
+  for (value, expected) in [("-0", 0.0), ("50", 50.0), ("-34.5", -34.5)] {
+    assert_eq(parse(",\"fillTo\":\{value}").fill_baselines, [expected])
+  }
+  for value in ["null", "true", "\"50\"", "[]", "{}", "1e309"] {
+    let rejected = try {
+      ignore(parse(",\"fillTo\":\{value}"))
+      false
+    } catch {
+      _ => true
+    }
+    assert_true(rejected, msg=value)
+  }
+  let bar = parse(",\"pathStyle\":\"bars\",\"barWidthX\":1,\"fillTo\":null")
+  assert_eq(bar.bar_width_x, Some(1.0))
+  assert_true(bar.fill_baselines.is_empty())
+}
+
+///|
 test "common chart configuration requires boolean showIsolatedPoints" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}

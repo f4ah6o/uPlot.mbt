@@ -158,3 +158,123 @@ test "narrow point window includes both rows at each closed edge" {
     assert_true(marked.pixels[offset].to_int() < 255)
   }
 }
+
+///|
+test "dense marker union preserves the original full coverage" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  for dpr in [1.0, 1.25, 2.0] {
+    let chart = sample_points_chart(font, dpr)
+    chart.set_view(
+      Explicit({ min: -128, max: 128, }),
+      Explicit({ min: -10, max: 10, }),
+    )
+    fn mask(
+      x : Array[Double],
+      y : Array[Sample],
+    ) -> @canvas.Canvas raise ChartError {
+      chart.set_data_preserving_view(x, [y])
+      let canvas = @canvas.Canvas::new(
+        chart.size.pixel_width,
+        chart.size.pixel_height,
+      )
+      chart.draw_series_points(canvas.context(), 0)
+      canvas
+    }
+    let original = mask([0, 0], [Value(0), Null])
+    let coincident = mask([0, 0, 0, 0], [Value(0), Null, Value(0), Null])
+    assert_true(original.pixels == coincident.pixels)
+    let cx = chart.val_to_pos(0, X, canvas=true).floor().to_int()
+    let cy = chart.val_to_pos(0, Y, canvas=true).floor().to_int()
+    assert_eq(original.pixels[(cy * original.width + cx) * 4 + 3].to_int(), 119)
+    for count in [51, 1201, 2401] {
+      let x = Array::makei(count * 2, i => {
+        -4.0 + 8.0 * (i / 2).to_double() / (count - 1).to_double()
+      })
+      for vary_y in [false, true] {
+        let y = Array::makei(count * 2, i => {
+          if i % 2 == 1 {
+            Null
+          } else if vary_y && i != count - 1 {
+            Value((i / 2 % 7 - 3).to_double() * 0.075)
+          } else {
+            Value(0)
+          }
+        })
+        let dense = mask(x, y)
+        assert_true(chart.current.paths == [[]])
+        let margin = (3.0 * dpr).ceil().to_int()
+        for row in (cy - margin)..<(cy + margin + 1) {
+          for col in (cx - margin)..<(cx + margin + 1) {
+            let offset = (row * dense.width + col) * 4 + 3
+            let alpha = dense.pixels[offset].to_int()
+            assert_true(alpha <= 119)
+            if original.pixels[offset].to_int() == 119 {
+              assert_eq(
+                alpha,
+                119,
+                msg="DPR \{dpr}, \{count} marks, varied Y \{vary_y}",
+              )
+            }
+          }
+        }
+      }
+    }
+    let separated_x = Array::makei(204, i => {
+      let mark = i / 2
+      if mark < 51 {
+        -5.0 + mark.to_double() / 50.0
+      } else {
+        4.0 + (mark - 51).to_double() / 50.0
+      }
+    })
+    let separated = mask(
+      separated_x,
+      Array::makei(204, i => if i % 2 == 0 { Value(0) } else { Null }),
+    )
+    for x in [-4.5, 0.0, 4.5] {
+      let col = chart.val_to_pos(x, X, canvas=true).floor().to_int()
+      let alpha = separated.pixels[(cy * separated.width + col) * 4 + 3].to_int()
+      assert_eq(alpha, if x == 0.0 { 0 } else { 119 })
+    }
+  }
+}
+
+///|
+test "point union clips opaque circles at fractional plot edges" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let chart = sample_points_chart(font, 1.25)
+  chart.set_size(317.5, 191.5)
+  chart.set_data([-60, -60, 0, 0, 128, 128], [
+    [Value(5), Null, Value(-10), Null, Value(0), Null],
+  ])
+  chart.set_view(
+    Explicit({ min: -128, max: 128, }),
+    Explicit({ min: -10, max: 10, }),
+  )
+  let canvas = @canvas.Canvas::new(
+    chart.size.pixel_width,
+    chart.size.pixel_height,
+  )
+  let { left, top, width, height, } = chart.current.plot
+  let right = (left + width).floor().to_int()
+  let bottom = (top + height).floor().to_int()
+  let cx = (left + width / 2.0).floor().to_int()
+  let cy = (top + height / 2.0).floor().to_int()
+  fn alpha(px : Int32, py : Int32) -> Int32 {
+    canvas.pixels[(py * canvas.width + px) * 4 + 3].to_int()
+  }
+
+  chart.series[0] = { color: @canvas.Color::rgba(0, 90, 221, 0.0), width: 1, }
+  chart.draw_series_points(canvas.context(), 0)
+  assert_eq(alpha(right - 1, cy), 0)
+  assert_eq(alpha(cx, bottom - 1), 0)
+  chart.series[0] = { color: @canvas.Color::rgb(0, 90, 221), width: 1, }
+  chart.draw_series_points(canvas.context(), 0)
+  assert_eq(alpha(right - 1, cy), 255)
+  assert_eq(alpha(cx, bottom - 1), 255)
+  assert_true(alpha(right, cy) > 0 && alpha(right, cy) < 255)
+  assert_true(alpha(cx, bottom) > 0 && alpha(cx, bottom) < 255)
+  assert_eq(alpha(right + 1, cy), 0)
+  assert_eq(alpha(cx, bottom + 1), 0)
+  assert_eq(alpha(cx, cy), 0)
+}

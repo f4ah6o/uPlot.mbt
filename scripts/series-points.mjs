@@ -139,12 +139,91 @@ export async function checkUpstreamSeriesPoints(page, dpr) {
   assert.deepEqual(samples.overlap, [119, 0, 119, 119]);
 }
 
+async function checkDenseSeriesPoints(page, dpr) {
+  const frames = await page.evaluate(async ({ targets, base }) => {
+    const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+    const font = await loadFont();
+    const [xView, yView] = [base.operations[1].x, base.operations[1].y];
+    const counts = [1, 51, 1201, 2401];
+    const data = counts.map(count => {
+      const x = [], y = [];
+      for (let i = 0; i < count; i++) {
+        const value = count === 1 ? 0 : -4 + 8 * i / (count - 1);
+        x.push(value, value);
+        y.push(0, null);
+      }
+      return [x, y];
+    });
+    const pinned = [];
+    for (const [x, y] of data) {
+      const chart = new uPlot({
+        width: base.width, height: base.height, pxAlign: 0, legend: { show: false },
+        cursor: { show: false },
+        axes: Array.from({ length: 2 }, () => ({ size: 40, grid: { show: false } })),
+        scales: { x: { time: false, range: xView }, y: { range: yView } },
+        series: [{}, { stroke: null, width: 0, spanGaps: false,
+          points: { show: true, size: 6, width: 0, fill: base.series[0].color } }],
+      }, [x, y], document.querySelector('#upstream'));
+      try {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const cx = Math.floor(chart.valToPos(0, 'x', true));
+        const cy = Math.floor(chart.valToPos(0, 'y', true));
+        pinned.push(chart.ctx.getImageData(cx, cy - Math.floor(2 * devicePixelRatio), 1, 1).data[3]);
+      } finally {
+        chart.destroy();
+      }
+    }
+    const captures = [];
+    for (const target of targets) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      try {
+        renderer.prepare(base, canvas);
+        renderer.create();
+        captures.push(data.map(([x, y]) => {
+          if (!renderer.setData(x, [y]) || !renderer.setView(xView, yView)) {
+            throw new Error('dense marker setup failed');
+          }
+          renderer.draw();
+          const { plot, paths } = renderer.layout();
+          if (paths.length !== 1 || paths[0].length !== 0) throw new Error('unexpected line stroke');
+          const cx = Math.floor(plot.left + plot.width / 2);
+          const cy = Math.floor(plot.top + plot.height / 2);
+          const margin = Math.ceil(3 * devicePixelRatio);
+          const size = 2 * margin + 1;
+          const { data } = ctx.getImageData(cx - margin, cy - margin, size, size);
+          const reds = Array.from({ length: size * size }, (_, i) => data[4 * i]);
+          return { reds, probe: reds[(margin - Math.floor(2 * devicePixelRatio)) * size + margin] };
+        }));
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return { counts, captures, pinned };
+  }, { targets, base: config(dpr, { points: { show: true } }, [0, 0], [0, null]) });
+  const { counts, captures, pinned } = frames;
+  assert.deepEqual(pinned, [119, 119, 119, 119], `pinned Chromium DPR ${dpr}`);
+  assert.deepEqual(captures[0], captures[1], `JS and WasmGC dense markers DPR ${dpr}`);
+  for (const [target, rows] of captures.entries()) {
+    const full = rows[0].reds.flatMap((red, i) => red === 136 ? [i] : []);
+    assert.ok(full.length > 0);
+    for (const [index, { reds, probe }] of rows.entries()) {
+      const label = `${targets[target]} DPR ${dpr}, ${counts[index]} marks`;
+      assert.equal(probe, 255 - pinned[index], label);
+      assert.ok(full.every(i => reds[i] === 136), `${label}: original full coverage retained`);
+      assert.ok(reds.every(red => red >= 136), `${label}: single blend`);
+    }
+  }
+}
+
 export async function checkBrowserSeriesPoints(browser, url) {
   for (const dpr of dprs) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
       await checkUpstreamSeriesPoints(page, dpr);
+      await checkDenseSeriesPoints(page, dpr);
       const rows = await page.evaluate(async ({ targets, union, base, legacyBarPoints }) => {
         const { loadRenderer, loadFont } = await import('/demo/renderer.js');
         const font = await loadFont();

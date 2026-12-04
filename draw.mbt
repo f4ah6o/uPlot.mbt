@@ -767,23 +767,51 @@ fn Chart::draw_series_points(
   let end = self.x.length()
   let first = x_bound(self.x, 0, end, x_range.min)
   let until = x_bound(self.x, first, end, x_range.max, upper=true)
-  let points = @canvas.Path2D::new()
+  let centers : Array[Point] = []
   let samples = self.values[series_index]
   // Accepted X and Value samples are finite. Search the closed X range,
   // including all rows at either edge, then check Y on the original rows.
   for index in first..<until {
     if samples[index] is Value(y) && y >= y_range.min && y <= y_range.max {
-      self.append_sample_circle(
-        points,
-        x_position(plot, x_range, self.x[index]),
-        y_position(plot, y_range, y),
-      )
-      points.close()
+      let center = {
+        x: x_position(plot, x_range, self.x[index]),
+        y: y_position(plot, y_range, y),
+      }
+      // An exactly coincident run contributes the same circle.
+      if centers.last() != Some(center) {
+        centers.push(center)
+      }
     }
   }
-  // A single nonzero-winding fill composites the geometric union.
-  ctx.set_fill_style(self.series[series_index].color)
-  ctx.fill_path(points)
+  match centers {
+    [] => ()
+    [center] => {
+      let point = @canvas.Path2D::new()
+      self.append_sample_circle(point, center.x, center.y)
+      point.close()
+      ctx.set_fill_style(self.series[series_index].color)
+      ctx.fill_path(point)
+    }
+    _ => {
+      // Draw uses device-space coordinates and a rectangular plot clip.
+      let circle = @canvas.Path2D::new()
+      self.append_sample_circle(circle, 0.0, 0.0)
+      circle.close()
+      let outline = @canvas.flatten(
+          circle.commands,
+          @canvas.Matrix2D::identity(),
+          0.25,
+        )[0]
+      paint_sample_union(
+        ctx.canvas,
+        plot,
+        centers,
+        outline,
+        max_num(1.5, 3.0 * self.dpr),
+        self.series[series_index].color,
+      )
+    }
+  }
 }
 
 ///|

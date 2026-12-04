@@ -617,6 +617,13 @@ function wrapRenderer(target, api, renderer) {
       if (target === 'wasm-gc') positionCss = +positionCss;
       return renderer ? snapshot(api.nearest_x_sample(renderer, positionCss)) : null;
     },
+    nearestSeriesSample(seriesIndex, positionCss, maxDistanceCss) {
+      if (!currentSize || !Number.isInteger(seriesIndex) || seriesIndex < 0 || seriesIndex > 0x7fffffff ||
+          !Number.isFinite(positionCss) || !Number.isFinite(maxDistanceCss) || maxDistanceCss < 0) return null;
+      const generation = lifecycleGeneration;
+      const sample = snapshot(api.nearest_series_sample(renderer, seriesIndex, positionCss, maxDistanceCss));
+      return isCurrent(generation) ? sample : null;
+    },
     sampleAt(index) {
       // Wasm converts to i32, so reject values that would coerce or wrap.
       if (!renderer || !Number.isInteger(index) || index < 0 || index > 0x7fffffff) return null;

@@ -265,6 +265,18 @@ X と明示 Y は保持され、自動 Y は現在の X 表示範囲内にある
 対象の数値がなければ、全系列を非表示にした場合も含めて自動 Y は 0〜100 になります。
 データ差し替え、サイズ・表示範囲の変更、`apply()` は系列の表示状態を引き継ぎます。`create()` で新しいチャートを作成すると全系列が表示されます。
 
+### 系列ごとの最近傍サンプル
+
+JS と WasmGC の `renderer.nearestSeriesSample(seriesIndex, positionCss, maxDistanceCss)` は、指定した系列（0 始まり）の
+実測値を `[行番号, x, y]` で返します。 `positionCss` はプロット左端からの CSS px で、`xValToPos()` と同じ単位です。
+現在の X 表示範囲（両端を含む）にある数値だけを対象に、指定範囲内（距離の上限を含む）で水平距離が最小の値を選びます。
+同距離や同じ画面位置では最も小さい有効な行番号を選びます。 `null` と `undefined` は飛ばし、0 は有効です。補間は行いません。
+Y の表示範囲や系列の表示・非表示は検索に影響しません。無効な引数、描画領域外の座標、該当なしの場合は `null` です。
+
+たとえば `renderer.nearestSeriesSample(1, renderer.xValToPos(20), 18)` で、第2系列の表示範囲内にある実測値だけを 18 CSS px 以内で探せます。
+初回だけ指定系列のデータを調べ、後続の検索は索引で絞り込みます。索引はデータ差し替えの成功時に破棄します。
+`sampleAt()` や `nearestXSample()` の挙動、描画結果には影響しません。
+
 ### ブラウザのサイズ変更
 
 JS と WasmGC の両方で、`create()` 後に `renderer.setSize(width, height, dpr?)` を呼べます。
@@ -341,7 +353,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 
 破棄後の `prepare()`、`create()`、`apply()`、`draw()` は何もせず `undefined` を返します。
 `setSize()`、`setData()`、`setView()`、`setXRange()`、`resetXRange()`、`setSeriesVisible()` は `false` を返します。
-`layout()`、`plotBox()`、`viewRanges()`、`xValToPos()`、`nearestXSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
+`layout()`、`plotBox()`、`viewRanges()`、`xValToPos()`、`nearestXSample()`、`nearestSeriesSample()`、`sampleAt()`、`range()` は `null` を返します。チャートの状態を使わない `range()` にも同じ規則が適用されます。
 再描画するには `loadRenderer()` で新しいインスタンスを作成してください。同じ Canvas を渡せます。
 
 ## MoonBit API
@@ -349,6 +361,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::new` に CSS サイズ、DPR、X・Y 軸、系列の色と線幅、フォントのバイト列を渡します。`Chart::set_data` は昇順の共通 X と各系列の `Sample` を受け取り、両軸を自動範囲へ戻します。`Null` は線を分割し、`Undefined` は点を飛ばします。
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
+`Chart::nearest_series_sample(index, position_css, max_distance_css)` はブラウザ版と同じ規則で実測値を返します。
 `chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
 `chart.set_tick_visibility(x=false, y=true)` は、次の描画から X 軸の短い目盛線を隠して X 軸のラベルを描画領域に近づけ、Y 軸の目盛線を表示します。生成直後は両方とも表示します。
 

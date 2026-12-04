@@ -198,3 +198,129 @@ pub fn Chart::nearest_x_sample(
   let index = self.projected_x_bound(first, nearest, nearest_css)
   Some((index, x[index]))
 }
+
+///|
+priv enum SampleRows {
+  AllRows(Int32)
+  ObservedRows(Array[Int32])
+}
+
+///|
+fn SampleRows::length(self : SampleRows) -> Int32 {
+  match self {
+    AllRows(length) => length
+    ObservedRows(rows) => rows.length()
+  }
+}
+
+///|
+fn SampleRows::row(self : SampleRows, index : Int32) -> Int32 {
+  match self {
+    AllRows(_) => index
+    ObservedRows(rows) => rows[index]
+  }
+}
+
+///|
+fn SampleRows::bound(
+  self : SampleRows,
+  from : Int32,
+  until : Int32,
+  before : (Int32) -> Bool,
+) -> Int32 {
+  let mut lo = from
+  let mut hi = until
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if before(self.row(mid)) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
+fn Chart::indexed_samples(self : Chart, series_index : Int32) -> SampleRows {
+  if self.series_sample_indices[series_index] is Some(cached) {
+    return cached
+  }
+  let samples = self.values[series_index]
+  let mut first_gap = samples.length()
+  for index, sample in samples {
+    if !(sample is Value(_)) {
+      first_gap = index
+      break
+    }
+  }
+  let index = if first_gap == samples.length() {
+    AllRows(samples.length())
+  } else {
+    let valid = Array::makei(first_gap, row => row)
+    for row in (first_gap + 1)..<samples.length() {
+      if samples[row] is Value(_) {
+        valid.push(row)
+      }
+    }
+    ObservedRows(valid)
+  }
+  self.series_sample_indices[series_index] = Some(index)
+  index
+}
+
+///|
+/// Find (row index, X, Y) for an actual sample of the given zero-based series.
+/// X must be in the current view and within the inclusive CSS-pixel distance
+/// from position_css, measured relative to the plot's left edge. Only X
+/// affects selection, even for hidden series. Gaps and interpolation are
+/// excluded, and ties choose the lowest eligible row index.
+/// The first valid query per series after replacing data takes O(n); later
+/// queries take O(log n). Dense series do not need an array of row indexes.
+pub fn Chart::nearest_series_sample(
+  self : Chart,
+  series_index : Int32,
+  position_css : Double,
+  max_distance_css : Double,
+) -> (Int32, Double, Double)? {
+  guard series_index >= 0 &&
+    series_index < self.values.length() &&
+    position_css.is_finite() &&
+    position_css >= 0 &&
+    position_css <= self.size.plot_css_width &&
+    max_distance_css.is_finite() &&
+    max_distance_css >= 0 else {
+    return None
+  }
+  let index = self.indexed_samples(series_index)
+  let x = self.x
+  let range = self.current.x_range
+  let first = index.bound(0, index.length(), row => x[row] < range.min)
+  let end = index.bound(first, index.length(), row => x[row] <= range.max)
+  guard first < end else { return None }
+  fn projected(row : Int32) -> Double {
+    self.val_to_pos(x[row], X)
+  }
+  let right = index.bound(first, end, row => projected(row) < position_css)
+  let nearest = if right == first {
+    first
+  } else if right == end {
+    end - 1
+  } else {
+    let left_css = projected(index.row(right - 1))
+    let right_css = projected(index.row(right))
+    if position_css - left_css <= right_css - position_css {
+      right - 1
+    } else {
+      right
+    }
+  }
+  let nearest_css = projected(index.row(nearest))
+  guard (nearest_css - position_css).abs() <= max_distance_css else {
+    return None
+  }
+  let chosen = index.bound(first, nearest, row => projected(row) < nearest_css)
+  let row = index.row(chosen)
+  guard self.values[series_index][row] is Value(y) else { return None }
+  Some((row, x[row], y))
+}

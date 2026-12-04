@@ -17,6 +17,7 @@ type Readout = {
   viewRanges: { x_range: { min: number; max: number }; y_range: { min: number; max: number } } | null;
   xValToPos: number | null;
   nearestXSample: [number, number] | null;
+  nearestSeriesSample: [number, number, number] | null;
   sampleAt: [number, (number | null | undefined)[]] | null;
   range: { min: number; max: number } | null;
 };
@@ -152,6 +153,12 @@ if (layout) {
   layout.paths.push([[{ x: 0, y: 1 }]]);
 }
 const nearest = renderer.nearestXSample(20);
+const actual = renderer.nearestSeriesSample(0, 20, 12);
+if (actual) actual[2] = 0;
+// @ts-expect-error The CSS-pixel tolerance is required.
+renderer.nearestSeriesSample(0, 20);
+// @ts-expect-error Series indexes must be numbers.
+renderer.nearestSeriesSample('0', 20, 12);
 const ranges = renderer.viewRanges();
 if (ranges) {
   ranges.x_range.min = 0;

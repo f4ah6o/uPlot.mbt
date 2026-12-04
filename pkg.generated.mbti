@@ -39,6 +39,7 @@ pub struct Chart {
 pub fn Chart::draw(Self) -> @canvas.Canvas
 pub fn Chart::enable_bars(Self, Double) -> Unit raise ChartError
 pub fn Chart::layout(Self) -> Layout
+pub fn Chart::nearest_series_sample(Self, Int32, Double, Double) -> (Int32, Double, Double)?
 pub fn Chart::nearest_x_sample(Self, Double) -> (Int32, Double)?
 pub fn Chart::new(Double, Double, Double, Axis, Axis, Array[Series], Bytes) -> Self raise ChartError
 pub fn Chart::new_with_options(Double, Double, Double, Axis, Axis, Array[Series], Bytes, y_auto_range? : YAutoRange, span_gaps? : Array[Bool], path_styles? : Array[PathStyle], show_isolated_points? : Array[Bool], auto_y_from_crossing_segments? : Bool, hide_overlapping_x_labels? : Bool, x_label_format? : XLabelFormat, fills? : Array[@canvas.Color?], reverse_y? : Bool, x_axis_visible? : Bool, y_axis_visible? : Bool) -> Self raise ChartError

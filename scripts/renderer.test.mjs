@@ -121,6 +121,7 @@ function checkDestroyed(renderer, config, canvas) {
   assert.equal(renderer.plotBox(), null);
   assert.equal(renderer.xValToPos(index), null);
   assert.equal(renderer.nearestXSample(index), null);
+  assert.equal(renderer.nearestSeriesSample(index, index, index), null);
   assert.equal(renderer.sampleAt(0), null);
   assert.equal(renderer.range(unread), null);
 }

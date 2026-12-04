@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { createServer } from 'node:http';
 import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
+import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
 
 const bundle = 'dist/browser';
 const prefixes = ['/examples/a/', '/nested/elsewhere/charts/'];
@@ -46,12 +47,13 @@ async function startStaticServer(root, wasmResponses) {
       const wasm = wasmResponses.get(path);
       if (wasm) {
         wasm.requests.push(request.method);
+        const reply = wasm.requests.length === 1 && wasm.first ? { ...wasm, ...wasm.first } : wasm;
         const headers = { 'Cache-Control': 'no-store' };
-        if (wasm.contentType !== undefined) headers['Content-Type'] = wasm.contentType;
-        response.writeHead(wasm.status, headers).end(wasm.body ?? bytes);
+        if (reply.contentType !== undefined) headers['Content-Type'] = reply.contentType;
+        response.writeHead(reply.status, headers).end(reply.body ?? bytes);
         return;
       }
-      response.writeHead(200, { 'Content-Type': mime[extname(file)] }).end(bytes);
+      response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': mime[extname(file)] }).end(bytes);
     } catch {
       response.writeHead(404).end();
     }
@@ -879,7 +881,7 @@ async function captureRendererLoad(page, target) {
   return page.evaluate(async target => {
     const { loadFont, loadRenderer } = await import('./renderer.js');
     const font = await loadFont();
-    const calls = { instantiateStreaming: 0, arrayBuffer: 0, instantiate: 0 };
+    const calls = { compileStreaming: 0, arrayBuffer: 0, compile: 0, instantiate: 0 };
     let fetchedResponse;
     let nativeError;
     const fetch = window.fetch.bind(window);
@@ -893,15 +895,18 @@ async function captureRendererLoad(page, target) {
       if (this !== fetchedResponse) throw new Error('Expected to read the fetched response');
       return arrayBuffer.call(this);
     };
-    for (const method of ['instantiateStreaming', 'instantiate']) {
-      const instantiate = WebAssembly[method];
+    for (const method of ['compileStreaming', 'compile', 'instantiate']) {
+      const native = WebAssembly[method];
       WebAssembly[method] = async (...args) => {
         calls[method]++;
-        if (method === 'instantiateStreaming' && args[0] !== fetchedResponse) {
+        if (method === 'compileStreaming' && args[0] !== fetchedResponse) {
           throw new Error('Expected to stream the fetched response');
         }
+        if (method === 'instantiate' && !(args[0] instanceof WebAssembly.Module)) {
+          throw new Error('Expected to instantiate a compiled module');
+        }
         try {
-          return await instantiate(...args);
+          return await native(...args);
         } catch (error) {
           nativeError = error;
           throw error;
@@ -939,10 +944,10 @@ async function captureRendererLoad(page, target) {
   }, target);
 }
 
-async function checkWasmLoads(browser, origin, wasmResponses) {
-  const noWasmCalls = { instantiateStreaming: 0, arrayBuffer: 0, instantiate: 0 };
+async function checkWasmLoads(browser, origin, scenarios) {
+  const noWasmCalls = { compileStreaming: 0, arrayBuffer: 0, compile: 0, instantiate: 0 };
   let reference;
-  for (const wasm of wasmResponses.values()) {
+  for (const wasm of scenarios) {
     if (wasm.name === 'canonical') {
       await checkPage(browser, origin, wasm.prefix, wasmHost,
         runtime.filter(name => name !== wasmAsset), async page => {
@@ -967,9 +972,10 @@ async function checkWasmLoads(browser, origin, wasmResponses) {
           assert.equal(error.bodyUsed, false, wasm.name);
           return;
         }
+        const instantiate = wasm.body === undefined ? 1 : 0;
         assert.deepEqual(calls, wasm.streaming
-          ? { instantiateStreaming: 1, arrayBuffer: 0, instantiate: 0 }
-          : { instantiateStreaming: 0, arrayBuffer: 1, instantiate: 1 }, wasm.name);
+          ? { compileStreaming: 1, arrayBuffer: 0, compile: 0, instantiate }
+          : { compileStreaming: 0, arrayBuffer: 1, compile: 1, instantiate }, wasm.name);
         if (wasm.body !== undefined) {
           assert.equal(error?.nativeCompileError, true, wasm.name);
         } else {
@@ -982,8 +988,7 @@ async function checkWasmLoads(browser, origin, wasmResponses) {
   console.log('PASS detached WasmGC loads under /apps/: exact RGBA and sample, MIME dispatch, HTTP errors and native compile failures');
 }
 
-export async function checkStaticBundle(browser, checkIntegrity) {
-  const fixture = await readFile(new URL('./browser-embed.html', import.meta.url), 'utf8');
+async function withStaticBundle(check) {
   await mkdir('test-results', { recursive: true });
   const root = await mkdtemp('test-results/browser-static-');
   let server;
@@ -992,7 +997,7 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       await cp(bundle, join(root, prefix), { recursive: true });
     }
     const wasmResponses = new Map();
-    for (const scenario of wasmCases) {
+    for (const scenario of [...wasmCases, ...wasmRecoveryCases]) {
       const prefix = `/apps/${scenario.name}/nested/charts/`;
       await cp(bundle, join(root, prefix), { recursive: true });
       await writeFile(join(root, prefix, wasmHost),
@@ -1000,44 +1005,61 @@ export async function checkStaticBundle(browser, checkIntegrity) {
       wasmResponses.set(prefix + wasmAsset, { status: 200, ...scenario, prefix, requests: [] });
     }
     server = await startStaticServer(root, wasmResponses);
-    await checkWasmLoads(browser, server.origin, wasmResponses);
+    await check(server.origin, wasmResponses);
+  } finally {
+    if (server) await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function checkStaticWasm(browser, origin, wasmResponses) {
+  const scenarios = [...wasmResponses.values()];
+  await checkWasmLoads(browser, origin, scenarios.filter(wasm => !wasm.recovery));
+  await checkWasmModuleReuse(browser, origin, scenarios, wasmHost);
+}
+
+export async function checkDetachedWasm(browser) {
+  await withStaticBundle((origin, wasmResponses) => checkStaticWasm(browser, origin, wasmResponses));
+}
+
+export async function checkStaticBundle(browser, checkIntegrity) {
+  const fixture = await readFile(new URL('./browser-embed.html', import.meta.url), 'utf8');
+  await withStaticBundle(async (origin, wasmResponses) => {
+    await checkStaticWasm(browser, origin, wasmResponses);
     for (const [index, prefix] of prefixes.entries()) {
       for (const name of ['', 'index.html']) {
-        const response = await fetch(server.origin + prefix + name);
+        const response = await fetch(origin + prefix + name);
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('content-type'), 'text/html');
         assert.equal(await response.text(), await readFile(join(bundle, 'index.html'), 'utf8'));
       }
       for (const path of ['/', '/demo/renderer.js', '/_build/js/release/build/bridge/bridge.js',
         '/vendor/cousine/Cousine-Regular.ttf', '/scripts/oracle.html']) {
-        const response = await fetch(server.origin + path);
+        const response = await fetch(origin + path);
         assert.equal(response.status, 404, path);
       }
-      await checkPage(browser, server.origin, prefix, index === 0 ? '' : 'index.html',
+      await checkPage(browser, origin, prefix, index === 0 ? '' : 'index.html',
         demo.slice(1), checkDemo);
-      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+      await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedPlotBox, { fixture, dpr: 1.25 });
-      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+      await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedIsolatedPoints, { fixture });
-      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+      await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedLiveDpr, { fixture });
       console.log(`PASS detached browser bundle at ${prefix}: live DPR, exact fresh RGBA/layout and observer reuse`);
       for (const dpr of [1, 2, 1.25]) {
-        await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+        await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });
-        await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+        await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedData(page, dpr), { fixture, dpr });
       }
-      await checkPage(browser, server.origin, prefix, 'host/embed.html', runtime,
+      await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
         checkEmbedDestroy, { fixture, dpr: 1.25 });
       console.log(`PASS detached browser bundle at ${prefix}: JS/WasmGC destroy and borrowed Canvas reuse at DPR 1.25`);
-      await checkPage(browser, server.origin, prefix, responsive,
+      await checkPage(browser, origin, prefix, responsive,
         runtime.filter(name => !name.endsWith('.wasm')), checkResponsive, { width: 296, setup: trackResponsive });
       console.log(`PASS detached browser bundle at ${prefix}: demo, independent JS/WasmGC resizing and data replacement (DPR 1, 2, 1.25), keyboard visibility toggle and observer disconnect`);
     }
-    await checkIntegrity(server.origin + prefixes.at(-1) + responsive);
-  } finally {
-    if (server) await server.close();
-    await rm(root, { recursive: true, force: true });
-  }
+    await checkIntegrity(origin + prefixes.at(-1) + responsive);
+  });
 }

@@ -27,9 +27,11 @@
   const host = document.querySelector('#host');
   const button = document.querySelector('#disconnect');
   const renderer = await loadRenderer('js', await loadFont());
+  const positive = value => Number.isFinite(value) && value > 0;
+  const initialDpr = window.devicePixelRatio;
   const axis = { title: '', size: 32, titleSize: 0, spacing: 50, fontSize: 12 };
   renderer.prepare({
-    width: 280, height: 240, dpr: devicePixelRatio,
+    width: 280, height: 240, dpr: positive(initialDpr) ? initialDpr : 1,
     xAxis: axis, yAxis: axis,
     series: [{ color: '#005adc', width: 2 }, { color: '#a44900', width: 2 }],
     operations: [{ kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 3, 2, 5, 4], [8, 7, 9, 8, 7]] }],
@@ -58,13 +60,41 @@
     }
   });
 
-  const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
-    if (width > 0 && height > 0 && renderer.setSize(width, height)) renderer.draw();
-  });
+  let watching = true;
+  let frame = null;
+  let resolution;
+  let watchedDpr;
+  function syncSize() {
+    frame = null;
+    if (!watching) return;
+    const dpr = window.devicePixelRatio;
+    if (!positive(dpr)) return;
+    if (dpr !== watchedDpr) {
+      // A resolution query stops matching after the move; watch the new
+      // resolution so later moves without a CSS resize are also observed.
+      resolution?.removeEventListener('change', scheduleSize);
+      resolution = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      resolution.addEventListener('change', scheduleSize);
+      watchedDpr = dpr;
+    }
+    // This host has no border, padding or transform. Measure it at flush
+    // time: a DPR change and a layout change can arrive in either order.
+    const { width, height } = host.getBoundingClientRect();
+    if (positive(width) && positive(height) && renderer.setSize(width, height, dpr)) renderer.draw();
+  }
+  function scheduleSize() {
+    if (watching && frame === null) frame = requestAnimationFrame(syncSize);
+  }
+  const observer = new ResizeObserver(scheduleSize);
   observer.observe(host);
+  syncSize();
   button.disabled = false;
   button.addEventListener('click', () => {
+    watching = false;
     observer.disconnect();
+    resolution?.removeEventListener('change', scheduleSize);
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
     button.textContent = 'Resizing stopped';
     button.disabled = true;
   }, { once: true });

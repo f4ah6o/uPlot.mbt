@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { loadRenderer } from '../demo/renderer.js';
+import { alignSeries, loadRenderer } from '../demo/renderer.js';
 import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
 import { checkTickFrames, tickConfig, tickModes } from './axis-ticks.mjs';
@@ -2476,3 +2476,62 @@ for (const throws of [false, true]) {
     assert.deepEqual(barFrame(renderer, successor), accepted);
   });
 }
+
+test('alignSeries returns owned dense columns without changing finite values or missing markers', () => {
+  const x = Object.freeze([-0, 2, 4]);
+  const y = Object.freeze([0, null, undefined]);
+  const foreign = runInNewContext('new Float32Array([1, 4])');
+  const data = alignSeries(Object.freeze([
+    Object.freeze({ x, y }),
+    Object.freeze({ x: foreign, y: new Int16Array([10, 40]) }),
+    Object.freeze({ x: [], y: [] }),
+  ]));
+  assert.deepEqual(data, {
+    x: [0, 1, 2, 4],
+    series: [[0, undefined, null, undefined], [undefined, 10, undefined, 40], [
+      undefined, undefined, undefined, undefined,
+    ]],
+  });
+  assert.ok(Object.hasOwn(data.series[0], 1), 'missing cells must be ordinary own entries');
+  data.x[0] = 42;
+  data.series[1][1] = 21;
+  assert.equal(foreign[0], 1);
+  assert.equal(y[0], 0);
+  assert.deepEqual(alignSeries([]), { x: [], series: [] });
+  assert.deepEqual(alignSeries([{ x: [], y: [] }]), { x: [], series: [[]] });
+});
+
+test('alignSeries rejects malformed snapshots without calling accessors', () => {
+  let accessed = 0;
+  function getter() {
+    accessed++;
+    return 1;
+  }
+  const badValue = Object.defineProperty([0], 0, { get: getter });
+  const badColumn = Object.defineProperty({ y: [] }, 'x', { get: getter });
+  const detached = new Float64Array([1]);
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
+  const invalid = [
+    null, {}, [null], [{ x: [0], y: [] }], [{ x: [], y: [0] }],
+    [{ x: [-0, 0], y: [0, 0] }], [{ x: [2, 1], y: [0, 0] }],
+    [{ x: [Infinity], y: [0] }], [{ x: [0], y: [NaN] }], [{ x: ['0'], y: [0] }],
+    [{ x: [0], y: ['0'] }], [{ x: [0], y: new Array(1) }],
+    [{ x: [0], y: badValue }], [badColumn], new Array(1),
+    [{ x: detached, y: [] }], [{ x: new BigInt64Array(0), y: [] }],
+    [{ x: new DataView(new ArrayBuffer(0)), y: [] }],
+  ];
+  for (const input of invalid) assert.throws(() => alignSeries(input), TypeError);
+  assert.equal(accessed, 0);
+});
+
+test('alignSeries counts the actual union before allocating at the dense cap', () => {
+  assert.throws(() => alignSeries(Array.from({ length: 65 }, () => ({ x: [], y: [] }))), TypeError);
+  const x = Float64Array.from({ length: 15_384 }, (_, i) => i);
+  const y = new Float64Array(x.length);
+  const inputs = new Array(64).fill({ x, y });
+  const data = alignSeries(inputs);
+  assert.equal(data.x.length, 15_384);
+  assert.equal(data.series.at(-1).at(-1), 0);
+  inputs[63] = { x: [15_384], y: [0] };
+  assert.throws(() => alignSeries(inputs), RangeError);
+});

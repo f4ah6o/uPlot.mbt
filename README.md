@@ -78,6 +78,32 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 `grid` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
 設定はサイズ、データ、表示範囲、系列の表示状態を更新しても維持されます。目盛線、ラベル、描画領域は従来どおりです。
 
+### 異なる時刻で採った系列をそろえる
+
+別々の時刻で計測した折れ線を同じグラフに描くには、ブラウザの `renderer.js` から
+`alignSeries` を使い、戻り値を既存の `setData` に渡します。
+
+```js
+import { alignSeries } from './renderer.js';
+
+const { x, series } = alignSeries([
+  { x: [0, 2, 4, 6], y: [0, null, 4, 6] },
+  { x: [1, 4, 5], y: [10, 40, 50] },
+]);
+renderer.setData(x, series);
+```
+
+X は時刻の昇順の和集合です。未採取は `undefined`（描画時に飛ばす）、
+観測行に明示した欠測は `null`（通常は線を切る）で、0 は実測値のまま残ります。
+補間は行いません。MoonBit では `align_series([{ x, values: y }, ...])` を使い、戻り値の
+`x` と `series` を `Chart::set_data` に渡せます。それぞれ `Undefined`、`Null`、`Value(0)` に対応します。
+
+1 入力につき X/Y 各 1 列で、長さは同じでなければなりません。X は有限で重複のない厳密な昇順、
+Y は有限な数値・明示した `null`・`undefined` のいずれかです。ブラウザでは数値型付き配列も使えます。
+最大 64 系列、出力の X と全 Y を合わせて 1,000,000 セルまでです。不正な値や上限超過はエラーとなり、
+入力を変更せず、新しい配列を返します。これは uPlot の `join` の全モードではなく、欠測の扱いを変更する
+オプションや多列の入力には対応しません。
+
 ### 軸ごとの目盛線
 
 ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.ticks.show: false` または `yAxis.ticks.show: false` で、その軸の短い目盛線を隠せます。

@@ -110,10 +110,10 @@ function backingSize(width, height, dpr) {
   return [pixelsWide, pixelsHigh];
 }
 
-function copyDataArray(array, convert) {
+function copyDataArray(array, convert, maxLength = 0xffff_ffff) {
   if (!Array.isArray(array)) throw new TypeError('Expected an array.');
   const { value: length } = Object.getOwnPropertyDescriptor(array, 'length');
-  if (!Number.isInteger(length) || length < 0 || length > 0xffff_ffff) {
+  if (!Number.isInteger(length) || length < 0 || length > maxLength) {
     throw new TypeError('Invalid array length.');
   }
   // Serialize fresh arrays without running caller methods or inherited toJSON hooks.
@@ -126,8 +126,8 @@ function copyDataArray(array, convert) {
   return result;
 }
 
-function copyDataColumn(column, convert) {
-  if (Array.isArray(column)) return copyDataArray(column, convert);
+function copyDataColumn(column, convert, maxLength = 0xffff_ffff) {
+  if (Array.isArray(column)) return copyDataArray(column, convert, maxLength);
   if (!isView || !typedName || !typedLength || !isView(undefined, column)) {
     throw new TypeError('Expected an array or a numeric typed array.');
   }
@@ -142,7 +142,7 @@ function copyDataColumn(column, convert) {
       throw new TypeError('Expected a numeric typed array.');
   }
   const length = typedLength(column);
-  if (!Number.isInteger(length) || length < 0 || length > 0xffff_ffff) {
+  if (!Number.isInteger(length) || length < 0 || length > maxLength) {
     throw new TypeError('Invalid typed array length.');
   }
   if (length === 0) {
@@ -160,6 +160,72 @@ function copyDataColumn(column, convert) {
 function finiteNumber(value) {
   if (!Number.isFinite(value)) throw new TypeError('Expected a finite number.');
   return value;
+}
+
+// Keep these limits consistent with the typed MoonBit helper.
+const ALIGN_MAX_SERIES = 64;
+const ALIGN_MAX_CELLS = 1_000_000;
+
+function ownColumn(input, name) {
+  const entry = getOwnPropertyDescriptor(input, name);
+  if (!entry || !hasOwn(entry, 'value')) throw new TypeError('Expected an own data column.');
+  return entry.value;
+}
+
+function nextAlignmentX(inputs, cursors) {
+  let next = Infinity;
+  for (let i = 0; i < inputs.length; i++) {
+    const { x } = inputs[i];
+    const index = cursors[i];
+    if (index < x.length && x[index] < next) next = x[index];
+  }
+  return next;
+}
+
+function visitAlignment(inputs, limit, result) {
+  const cursors = new Uint32Array(inputs.length);
+  let row = 0;
+  for (let next = nextAlignmentX(inputs, cursors); next !== Infinity;
+    next = nextAlignmentX(inputs, cursors)) {
+    if (row >= limit) throw new RangeError('Aligned series exceed the dense cell limit.');
+    if (result) result.x[row] = next === 0 ? 0 : next;
+    for (let i = 0; i < inputs.length; i++) {
+      const index = cursors[i];
+      const input = inputs[i];
+      if (index < input.x.length && input.x[index] === next) {
+        if (result) result.series[i][row] = input.y[index];
+        cursors[i] = index + 1;
+      }
+    }
+    row++;
+  }
+  return row;
+}
+
+/** Align one X/Y pair per series onto a bounded, owned, sorted union. */
+export function alignSeries(inputs) {
+  const entries = copyDataArray(inputs, value => value, ALIGN_MAX_SERIES);
+  const rowLimit = Math.floor(ALIGN_MAX_CELLS / (entries.length + 1));
+  for (let i = 0; i < entries.length; i++) {
+    const input = entries[i];
+    if (input === null || typeof input !== 'object') throw new TypeError('Expected a series.');
+    const x = copyDataColumn(ownColumn(input, 'x'), finiteNumber, rowLimit);
+    const y = copyDataColumn(ownColumn(input, 'y'), value =>
+      value === null || value === undefined ? value : finiteNumber(value), x.length);
+    if (x.length !== y.length) throw new TypeError('Expected equal X and Y lengths.');
+    for (let j = 1; j < x.length; j++) {
+      if (!(x[j] > x[j - 1])) throw new TypeError('Expected strictly increasing X.');
+    }
+    entries[i] = { x, y };
+  }
+  // Count the exact union before allocating dense output.
+  const rows = visitAlignment(entries, rowLimit);
+  const aligned = {
+    x: new Array(rows),
+    series: Array.from({ length: entries.length }, () => new Array(rows).fill(undefined)),
+  };
+  visitAlignment(entries, rows, aligned);
+  return aligned;
 }
 
 function readViewDomain(domain) {

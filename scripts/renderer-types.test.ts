@@ -1,4 +1,4 @@
-import { fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
+import { alignSeries, fontUrl, loadFont, loadRenderer } from '../dist/browser/renderer.js';
 import type { BarChartConfig, BarRenderer, BarSeriesOptions, ChartConfig, Layout, Renderer, RenderTarget, SeriesOptions, ViewRanges } from '../dist/browser/renderer.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -7,7 +7,7 @@ type MethodReturns<Keys extends keyof Renderer> = { [K in Keys]: ReturnType<Rend
 
 type ValueExports = Assert<Equal<
   keyof typeof import('../dist/browser/renderer.js'),
-  'fontUrl' | 'loadFont' | 'loadRenderer'
+  'alignSeries' | 'fontUrl' | 'loadFont' | 'loadRenderer'
 >>;
 type VoidMethod = 'destroy' | 'prepare' | 'create' | 'apply' | 'draw';
 type BooleanMethod = 'setData' | 'setSize' | 'setSeriesVisible' | 'setView' | 'setXRange' | 'resetXRange';
@@ -294,3 +294,14 @@ void invalidDash;
 // @ts-expect-error Bars do not support dash.
 const dashedBar: BarSeriesOptions = { ...bar, dash: [6, 4] };
 void dashedBar;
+
+const aligned = alignSeries([
+  { x: new Float64Array([0, 2]), y: [0, null] },
+  { x: [1, 2] as const, y: new Int16Array([1, 2]) },
+] as const);
+type AlignedOutput = Assert<Equal<typeof aligned, { x: number[]; series: (number | null | undefined)[][] }>>;
+const acceptsAligned = (renderer: Renderer) => renderer.setData(aligned.x, aligned.series);
+// @ts-expect-error independent X is numeric, not string
+alignSeries([{ x: ['0'], y: [0] }]);
+// @ts-expect-error BigInt views are not numeric columns
+alignSeries([{ x: [0], y: new BigInt64Array(1) }]);

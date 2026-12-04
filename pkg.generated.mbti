@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn align_series(Array[UnalignedSeries]) -> AlignedSeries raise ChartError
+
 pub fn linear_ticks(Range, Double, Double) -> Array[Tick] raise ChartError
 
 pub fn range_num(Double, Double, Double, Bool) -> Range raise ChartError
@@ -24,6 +26,11 @@ pub suberror ChartError {
 }
 
 // Types and methods
+pub(all) struct AlignedSeries {
+  x : Array[Double]
+  series : Array[Array[Sample]]
+}
+
 pub(all) struct Axis {
   title : String
   size : Double
@@ -133,6 +140,11 @@ pub(all) struct Series {
 pub(all) struct Tick {
   value : Double
   label : String
+}
+
+pub(all) struct UnalignedSeries {
+  x : Array[Double]
+  values : Array[Sample]
 }
 
 #derive(Eq, @json.ToJson)

@@ -257,3 +257,51 @@ test "reversed numeric Y projects ascending values downward and survives updates
     }
   }
 }
+
+///|
+test "hidden axes reclaim only their own extent and keep coordinate conversions" {
+  let axis = Axis::new("Range", 40, 40)
+  let style = [{ color: @canvas.Color::black(), width: 1, }]
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  for
+    (show_x, show_y) in [
+      (true, true),
+      (false, true),
+      (true, false),
+      (false, false),
+    ] {
+    let chart = Chart::new_with_options(
+      260,
+      136,
+      1.25,
+      axis,
+      axis,
+      style,
+      font,
+      x_axis_visible=show_x,
+      y_axis_visible=show_y,
+    )
+    chart.set_data([0, 1, 2, 3], [[Value(14), Value(20), Value(13), Value(28)]])
+    chart.set_view(
+      Explicit({ min: 0, max: 3, }),
+      Explicit({ min: 0, max: 40, }),
+    )
+    let layout = chart.layout()
+    let left = if show_y { 76.0 } else { 12.0 }
+    let height = if show_x { 48.0 } else { 112.0 }
+    assert_eq(layout.plot.left, left * 1.25)
+    assert_eq(layout.plot.width, (248.0 - left) * 1.25)
+    assert_eq(layout.plot.height, height * 1.25)
+    assert_eq(layout.x_ticks.is_empty(), !show_x)
+    assert_eq(layout.y_ticks.is_empty(), !show_y)
+    assert_eq(chart.pos_to_val(0, X), 0)
+    assert_eq(chart.pos_to_val(0, Y), 40)
+    assert_eq(chart.nearest_x_sample(chart.val_to_pos(2, X)), Some((2, 2.0)))
+    if !show_x && !show_y {
+      chart.set_size(112, 56)
+      assert_eq(chart.plot_box().width, 110)
+      assert_eq(chart.plot_box().height, 40)
+      assert_eq(chart.nearest_x_sample(chart.val_to_pos(2, X)), Some((2, 2.0)))
+    }
+  }
+}

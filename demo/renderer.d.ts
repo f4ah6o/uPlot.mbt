@@ -6,6 +6,8 @@ export interface AxisOptions {
   titleSize: number;
   spacing: number;
   fontSize: number;
+  /** Show the whole axis and reserve its space. Defaults to true. */
+  show?: boolean;
   /** Show this axis's grid guides. Defaults to true. */
   grid?: { show?: boolean };
   /** Show this axis's tick marks. Defaults to true. Hidden marks move labels toward the plot. */

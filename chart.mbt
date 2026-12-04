@@ -90,7 +90,7 @@ pub(all) struct PositionedTick {
 ///|
 /// Positions and clipped paths in backing-store pixels. Each path is a
 /// separate polyline and the outer array follows the configured series order.
-/// A hidden series has an empty array in its slot.
+/// A hidden series has an empty array in its slot. Hidden axes have no ticks.
 #derive(ToJson)
 pub(all) struct Layout {
   plot : PlotBox
@@ -116,6 +116,8 @@ pub struct Chart {
   priv mut dpr : Double
   priv x_axis : Axis
   priv y_axis : Axis
+  priv x_axis_visible : Bool
+  priv y_axis_visible : Bool
   priv mut x_grid_visible : Bool
   priv mut y_grid_visible : Bool
   priv mut x_ticks_visible : Bool
@@ -203,10 +205,15 @@ fn ChartSize::new(
   dpr : Double,
   x_axis : Axis,
   y_axis : Axis,
+  x_axis_visible~ : Bool,
+  y_axis_visible~ : Bool,
 ) -> ChartSize raise ChartError {
-  let left = OUTER_PADDING + y_axis.extent()
+  let left = OUTER_PADDING +
+    (if y_axis_visible { y_axis.extent() } else { 0.0 })
   let plot_width = width - left - OUTER_PADDING
-  let plot_height = height - OUTER_PADDING * 2.0 - x_axis.extent()
+  let plot_height = height -
+    OUTER_PADDING * 2.0 -
+    (if x_axis_visible { x_axis.extent() } else { 0.0 })
   let w = width * dpr
   let h = height * dpr
   let pixel_width = (w + 0.5).floor()
@@ -258,6 +265,7 @@ pub fn Chart::new(
 /// Empty arrays default to false flags, Linear paths and no fills.
 /// Fills extend from the selected path to Y=0 by default.
 /// Set reverse_y=true to draw increasing Y values downward without changing bounds.
+/// A hidden axis reserves no axis space and draws no labels, ticks or guides.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -275,9 +283,19 @@ pub fn Chart::new_with_options(
   x_label_format~ : XLabelFormat = Numeric,
   fills~ : Array[@canvas.Color?] = [],
   reverse_y~ : Bool = false,
+  x_axis_visible~ : Bool = true,
+  y_axis_visible~ : Bool = true,
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
-  let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
+  let size = ChartSize::new(
+    width,
+    height,
+    dpr,
+    x_axis,
+    y_axis,
+    x_axis_visible~,
+    y_axis_visible~,
+  )
   validate_axis_dpr(x_axis, y_axis, dpr)
   guard span_gaps.is_empty() || span_gaps.length() == series.length() else {
     raise InvalidSeries
@@ -314,12 +332,16 @@ pub fn Chart::new_with_options(
     x_label_format,
     None,
     reverse_y,
+    x_axis_visible~,
+    y_axis_visible~,
   )
   {
     size,
     dpr,
     x_axis,
     y_axis,
+    x_axis_visible,
+    y_axis_visible,
     x_grid_visible: true,
     y_grid_visible: true,
     x_ticks_visible: true,
@@ -568,7 +590,15 @@ pub fn Chart::set_size_with_dpr(
   height : Double,
   dpr : Double,
 ) -> Unit raise ChartError {
-  let size = ChartSize::new(width, height, dpr, self.x_axis, self.y_axis)
+  let size = ChartSize::new(
+    width,
+    height,
+    dpr,
+    self.x_axis,
+    self.y_axis,
+    x_axis_visible=self.x_axis_visible,
+    y_axis_visible=self.y_axis_visible,
+  )
   if dpr != self.dpr {
     validate_axis_dpr(self.x_axis, self.y_axis, dpr)
     validate_series_dpr(self.series, dpr)
@@ -615,6 +645,8 @@ fn Chart::make_layout(
     self.x_label_format,
     bar_half_width,
     self.reverse_y,
+    x_axis_visible=self.x_axis_visible,
+    y_axis_visible=self.y_axis_visible,
   )
 }
 
@@ -862,6 +894,7 @@ fn y_layout(
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
   bar_half_width : Double?,
+  show_ticks~ : Bool,
 ) -> (Range, Array[Tick]) raise ChartError {
   let range = match y_view {
     Explicit(range) => range
@@ -889,7 +922,12 @@ fn y_layout(
       }
     }
   }
-  (range, linear_ticks(range, height, spacing))
+  if show_ticks {
+    (range, linear_ticks(range, height, spacing))
+  } else {
+    guard range.valid() else { raise InvalidRange }
+    (range, [])
+  }
 }
 
 ///|
@@ -911,6 +949,8 @@ fn build_layout(
   x_label_format : XLabelFormat,
   bar_half_width : Double?,
   reverse_y : Bool,
+  x_axis_visible~ : Bool,
+  y_axis_visible~ : Bool,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto =>
@@ -935,21 +975,32 @@ fn build_layout(
     path_styles,
     auto_y_from_crossing_segments,
     bar_half_width,
+    show_ticks=y_axis_visible,
   )
-  let x_values = linear_ticks(x_range, width, x_axis.spacing)
-  if x_label_format is UtcUnixSeconds {
-    format_x_ticks_as_utc(x_range, x_values)
+  let x_ticks = if x_axis_visible {
+    let x_values = linear_ticks(x_range, width, x_axis.spacing)
+    if x_label_format is UtcUnixSeconds {
+      format_x_ticks_as_utc(x_range, x_values)
+    }
+    x_values.map(tick => {
+      value: tick.value,
+      label: tick.label,
+      position: x_position(plot, x_range, tick.value),
+    })
+  } else {
+    []
   }
-  let x_ticks = x_values.map(tick => {
-    value: tick.value,
-    label: tick.label,
-    position: x_position(plot, x_range, tick.value),
-  })
-  let y_ticks = ticks.map(tick => {
-    value: tick.value,
-    label: tick.label,
-    position: y_position(plot, y_range, tick.value, reverse_y~),
-  })
+  // Decide the Y scale before masking display ticks: TickAware also uses the
+  // tick calculation for the auto domain of charts that hide this axis.
+  let y_ticks = if y_axis_visible {
+    ticks.map(tick => {
+      value: tick.value,
+      label: tick.label,
+      position: y_position(plot, y_range, tick.value, reverse_y~),
+    })
+  } else {
+    []
+  }
   let paths = values.mapi((index, samples) => {
     guard bar_half_width is None && series_visible[index] else { return [] }
     series_paths(

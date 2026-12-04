@@ -77,6 +77,14 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 `grid` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
 設定はサイズ、データ、表示範囲、系列の表示状態を更新しても維持されます。目盛線、ラベル、描画領域は従来どおりです。
 
+### 軸ごとの目盛線
+
+ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.ticks.show: false` または `yAxis.ticks.show: false` で、その軸の短い目盛線を隠せます。
+ラベルは表示したまま、目盛線の描画長（5 CSS px をバッキングストアのピクセル単位に丸めた長さ）だけ描画領域に近づきます。
+`ticks` や `show` の省略、`ticks: {}`、`show: true` は、いずれも目盛線を表示します。
+`ticks` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
+`grid.show` とは独立して指定でき、サイズ、データ、表示範囲、系列の表示状態を更新しても設定を維持します。
+
 ### 系列の塗りつぶし
 
 ブラウザ、静的バンドル、native の JSON 設定では、系列に `"fill": "#11c6d277"` のような色文字列を指定すると、系列の線と Y=0 の間を単色で塗りつぶします。
@@ -284,6 +292,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::set_data_preserving_view` は、各軸に指定した明示範囲を維持し、自動範囲を新しいデータから再計算します。
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 `chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
+`chart.set_tick_visibility(x=false, y=true)` は、次の描画から X 軸の短い目盛線を隠して X 軸のラベルを描画領域に近づけ、Y 軸の目盛線を表示します。生成直後は両方とも表示します。
 
 `Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`fills` を指定できます。
 

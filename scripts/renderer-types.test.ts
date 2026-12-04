@@ -62,6 +62,17 @@ renderer.prepare({ ...config, xAxis: { ...axis, grid: undefined } }, canvas);
 renderer.prepare({ ...config, yAxis: { ...axis, grid: { show: undefined } } }, canvas);
 // @ts-expect-error Strings are not Boolean grid flags.
 renderer.prepare({ ...config, xAxis: { ...axis, grid: { show: 'false' } } }, canvas);
+renderer.prepare({
+  ...config, xAxis: { ...axis, ticks: { show: false } }, yAxis: { ...axis, ticks: {} },
+}, canvas);
+// @ts-expect-error An explicitly present ticks option must be an object.
+renderer.prepare({ ...config, xAxis: { ...axis, ticks: undefined } }, canvas);
+// @ts-expect-error An explicitly present show must be a boolean.
+renderer.prepare({ ...config, yAxis: { ...axis, ticks: { show: undefined } } }, canvas);
+// @ts-expect-error Strings are rejected as tick flags.
+renderer.prepare({ ...config, xAxis: { ...axis, ticks: { show: 'false' } } }, canvas);
+// @ts-expect-error Tick size is outside the configuration API.
+renderer.prepare({ ...config, xAxis: { ...axis, ticks: { show: true, size: 5 } } }, canvas);
 renderer.create();
 renderer.apply(0);
 if (renderer.setView(bounds, [0, 4])) renderer.draw();

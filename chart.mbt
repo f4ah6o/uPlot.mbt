@@ -118,6 +118,8 @@ pub struct Chart {
   priv y_axis : Axis
   priv mut x_grid_visible : Bool
   priv mut y_grid_visible : Bool
+  priv mut x_ticks_visible : Bool
+  priv mut y_ticks_visible : Bool
   priv series : Array[Series]
   priv mut series_visible : Array[Bool]
   priv y_auto_range : YAutoRange
@@ -310,6 +312,8 @@ pub fn Chart::new_with_options(
     y_axis,
     x_grid_visible: true,
     y_grid_visible: true,
+    x_ticks_visible: true,
+    y_ticks_visible: true,
     series: series.copy(),
     series_visible,
     y_auto_range,
@@ -334,6 +338,13 @@ pub fn Chart::new_with_options(
 pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
   self.x_grid_visible = x
   self.y_grid_visible = y
+}
+
+///|
+/// Set visibility of the X and Y tick marks and their label offsets.
+pub fn Chart::set_tick_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
+  self.x_ticks_visible = x
+  self.y_ticks_visible = y
 }
 
 ///|

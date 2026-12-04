@@ -827,6 +827,8 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let grid = @canvas.Path2D::new()
   let marks = @canvas.Path2D::new()
   let mark_size = pixel(TICK_SIZE * dpr)
+  let x_mark_size = if self.x_ticks_visible { mark_size } else { 0.0 }
+  let y_mark_size = if self.y_ticks_visible { mark_size } else { 0.0 }
   let gap = pixel(TICK_GAP * dpr)
   let black = @canvas.Color::black()
   ctx.set_fill_style(black)
@@ -836,9 +838,11 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     if self.x_grid_visible {
       line(grid, x, top, x, bottom)
     }
-    line(marks, x, bottom, x, bottom + mark_size)
+    if self.x_ticks_visible {
+      line(marks, x, bottom, x, bottom + mark_size)
+    }
   }
-  self.draw_x_labels(ctx, x_font, bottom + mark_size + gap)
+  self.draw_x_labels(ctx, x_font, bottom + x_mark_size + gap)
   if !self.x_axis.title.is_empty() {
     text(
       ctx,
@@ -857,13 +861,15 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     if self.y_grid_visible {
       line(grid, left, y, right, y)
     }
-    line(marks, left - mark_size, y, left, y)
+    if self.y_ticks_visible {
+      line(marks, left - mark_size, y, left, y)
+    }
     text(
       ctx,
       self.font,
       y_font,
       tick.label,
-      left - mark_size - gap,
+      left - y_mark_size - gap,
       y,
       Right,
       Middle,

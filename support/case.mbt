@@ -7,6 +7,8 @@ pub struct Case {
   y_axis : @uplot.Axis
   priv x_grid_visible : Bool
   priv y_grid_visible : Bool
+  priv x_ticks_visible : Bool
+  priv y_ticks_visible : Bool
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
   priv auto_y_from_crossing_segments : Bool
@@ -89,16 +91,16 @@ fn axis(json : Json) -> @uplot.Axis raise InvalidFixture {
 }
 
 ///|
-fn grid_visible(axis : Json) -> Bool raise InvalidFixture {
-  match optional_field(axis, "grid") {
+fn axis_part_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
+  match optional_field(axis, name) {
     None => true
-    Some(Object(grid)) =>
-      match grid.get("show") {
+    Some(Object(part)) =>
+      match part.get("show") {
         None | Some(True) => true
         Some(False) => false
-        _ => raise InvalidFixture("invalid grid.show")
+        _ => raise InvalidFixture("invalid " + name + ".show")
       }
-    _ => raise InvalidFixture("invalid grid")
+    _ => raise InvalidFixture("invalid " + name)
   }
 }
 
@@ -199,8 +201,10 @@ pub fn Case::parse(text : String) -> Case raise {
     dpr,
     x_axis,
     y_axis,
-    x_grid_visible: grid_visible(x_axis_json),
-    y_grid_visible: grid_visible(y_axis_json),
+    x_grid_visible: axis_part_visible(x_axis_json, "grid"),
+    y_grid_visible: axis_part_visible(y_axis_json, "grid"),
+    x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
+    y_ticks_visible: axis_part_visible(y_axis_json, "ticks"),
     series: styles.map(style => {
       let color = @canvas.Color::parse(str(field(style, "color")))
       { color, width: number(field(style, "width")), }
@@ -241,6 +245,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     fills=self.fills,
   )
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
+  chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)
   chart
 }
 

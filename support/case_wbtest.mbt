@@ -128,10 +128,10 @@ test "common chart configuration requires a fill color string" {
 }
 
 ///|
-test "common chart configuration validates both grid objects independently" {
-  fn axis(grid : String) -> String {
+test "common chart configuration validates grid and ticks independently" {
+  fn axis(visibility : String) -> String {
     (
-      $|{"title":"","size":40,"titleSize":0,"spacing":50,"fontSize":12\{grid}}
+      $|{"title":"","size":40,"titleSize":0,"spacing":50,"fontSize":12\{visibility}}
     )
   }
   fn parse(x : String, y : String) -> Case raise {
@@ -141,40 +141,47 @@ test "common chart configuration validates both grid objects independently" {
       ),
     )
   }
-  let disabled = ",\"grid\":{\"show\":false}"
-  let enabled = ",\"grid\":{\"show\":true}"
-  let empty = ",\"grid\":{}"
-  for
-    (x, y, expected_x, expected_y) in [
-      ("", "", true, true),
-      (empty, enabled, true, true),
-      (disabled, empty, false, true),
-      ("", disabled, true, false),
-      (disabled, disabled, false, false),
-    ] {
-    let parsed = parse(x, y)
-    assert_eq(parsed.x_grid_visible, expected_x)
-    assert_eq(parsed.y_grid_visible, expected_y)
-  }
-  for bad in ["null", "false", "1", "\"false\"", "[]"] {
+  for name in ["grid", "ticks"] {
+    let disabled = ",\"\{name}\":{\"show\":false}"
+    let enabled = ",\"\{name}\":{\"show\":true}"
+    let empty = ",\"\{name}\":{}"
     for
-      (fragment, message) in [
-        (",\"grid\":\{bad}", "invalid grid"),
-        (",\"grid\":{\"show\":\{bad}}", "invalid grid.show"),
+      (x, y, expected_x, expected_y) in [
+        ("", "", true, true),
+        (empty, enabled, true, true),
+        (disabled, empty, false, true),
+        ("", disabled, true, false),
+        (disabled, disabled, false, false),
       ] {
-      // false is a valid show value.
-      if bad == "false" && message == "invalid grid.show" {
-        continue
+      let parsed = parse(x, y)
+      let (grid, ticks) = if name == "grid" {
+        ((expected_x, expected_y), (true, true))
+      } else {
+        ((true, true), (expected_x, expected_y))
       }
-      for (x, y) in [(fragment, disabled), (disabled, fragment)] {
-        let rejected = try {
-          ignore(parse(x, y))
-          false
-        } catch {
-          InvalidFixture(actual) => actual == message
-          _ => false
+      assert_eq((parsed.x_grid_visible, parsed.y_grid_visible), grid)
+      assert_eq((parsed.x_ticks_visible, parsed.y_ticks_visible), ticks)
+    }
+    for bad in ["null", "false", "1", "\"false\"", "[]", "{}"] {
+      for
+        (fragment, message) in [
+          (",\"\{name}\":\{bad}", "invalid \{name}"),
+          (",\"\{name}\":{\"show\":\{bad}}", "invalid \{name}.show"),
+        ] {
+        if (bad == "false" && message == "invalid \{name}.show") ||
+          (bad == "{}" && message == "invalid \{name}") {
+          continue
         }
-        assert_true(rejected, msg=fragment)
+        for (x, y) in [(fragment, disabled), (disabled, fragment)] {
+          let rejected = try {
+            ignore(parse(x, y))
+            false
+          } catch {
+            InvalidFixture(actual) => actual == message
+            _ => false
+          }
+          assert_true(rejected, msg=fragment)
+        }
       }
     }
   }

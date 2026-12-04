@@ -1,0 +1,36 @@
+///|
+fn format_x_ticks_as_utc(range : Range, ticks : Array[Tick]) -> Unit {
+  guard range.max - range.min < 86400 else { return }
+  // Validate the whole viewport before changing any label.
+  for tick in ticks {
+    let value = tick.value
+    guard value.is_finite() &&
+      value.abs() <= 9007199254740991.0 &&
+      value == value.floor() else {
+      return
+    }
+  }
+  for index, tick in ticks {
+    ticks[index] = { ..tick, label: utc_clock_label(tick.value.to_int64()), }
+  }
+}
+
+///|
+fn utc_clock_label(unix_seconds : Int64) -> String {
+  let remainder = unix_seconds % 86400L
+  let seconds = if remainder < 0L {
+    (remainder + 86400L).to_int()
+  } else {
+    remainder.to_int()
+  }
+  "\{two_digits(seconds / 3600)}:\{two_digits(seconds / 60 % 60)}:\{two_digits(seconds % 60)}"
+}
+
+///|
+fn two_digits(value : Int32) -> String {
+  if value < 10 {
+    "0\{value}"
+  } else {
+    value.to_string()
+  }
+}

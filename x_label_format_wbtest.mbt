@@ -1,0 +1,78 @@
+///|
+test "UTC tick labels wrap exactly at days and safe integer limits" {
+  let values : Array[Double] = [
+    -9007199254740991, -86401, -86400, -86399, -1, 0, 1, 86400, 9007199254740991,
+  ]
+  // Put each tick into a short viewport so the span guard is also exercised.
+  let actual = values.map(value => {
+    let ticks : Array[Tick] = [{ value, label: "numeric", }]
+    format_x_ticks_as_utc({ min: value - 1, max: value + 1, }, ticks)
+    ticks[0].label
+  })
+  assert_eq(actual, [
+    "16:23:29", "23:59:59", "00:00:00", "00:00:01", "23:59:59", "00:00:00", "00:00:01",
+    "00:00:00", "07:36:31",
+  ])
+}
+
+///|
+test "UTC tick validation preserves all original strings on fallback" {
+  for
+    invalid in [
+      -9007199254740992.0, 0.5, 9007199254740992.0, @double.infinity, @double.not_a_number,
+    ] {
+    let ticks : Array[Tick] = [
+      { value: 0, label: "0.0", },
+      { value: invalid, label: "unchanged", },
+    ]
+    format_x_ticks_as_utc({ min: 0, max: 1, }, ticks)
+    assert_eq(ticks.map(tick => tick.label), ["0.0", "unchanged"])
+  }
+  for span in [86400.0, 86401.0] {
+    let ticks : Array[Tick] = [{ value: 0, label: "0", }]
+    format_x_ticks_as_utc({ min: 0, max: span, }, ticks)
+    assert_eq(ticks[0].label, "0")
+  }
+  let ticks : Array[Tick] = [{ value: 0, label: "0", }]
+  format_x_ticks_as_utc({ min: 0, max: 86399, }, ticks)
+  assert_eq(ticks[0].label, "00:00:00")
+}
+
+///|
+test "UTC label band matches independently painted clock strings" {
+  let axis = { ..Axis::new("", 36, 50), title_size: 0, }
+  let chart = Chart::new_with_options(
+    360,
+    200,
+    1,
+    axis,
+    axis,
+    [{ color: @canvas.Color::rgb(0, 90, 220), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    x_label_format=UtcUnixSeconds,
+    hide_overlapping_x_labels=true,
+  )
+  chart.set_data([1700000000, 1700000001, 1700000002, 1700000003, 1700000004], [
+    [Value(1), Value(3), Value(2), Value(3), Value(1)],
+  ])
+  chart.set_view(
+    Explicit({ min: 1699999999.75, max: 1700000004.75, }),
+    Explicit({ min: 0, max: 4, }),
+  )
+  let expected = @canvas.Canvas::new(360, 200)
+  expected.pixels.fill(b'\xff')
+  let pen = expected.context()
+  pen.set_fill_style(@canvas.Color::black())
+  for
+    (label, x) in [
+      ("22:13:20", 63),
+      ("22:13:21", 123),
+      ("22:13:22", 183),
+      ("22:13:23", 243),
+      ("22:13:24", 303),
+    ] {
+    text(pen, chart.font, 12, label, x.to_double(), 161, Center, Top)
+  }
+  let split = 161 * 360 * 4
+  assert_true(chart.draw().pixels[split:] == expected.pixels[split:])
+}

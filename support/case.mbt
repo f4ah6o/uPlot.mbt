@@ -9,6 +9,7 @@ pub struct Case {
   y_auto_range : @uplot.YAutoRange
   priv auto_y_from_crossing_segments : Bool
   priv hide_overlapping_x_labels : Bool
+  priv x_label_format : @uplot.XLabelFormat
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
   show_isolated_points : Array[Bool]
@@ -144,6 +145,12 @@ pub fn Case::parse(text : String) -> Case raise {
     Some(String("tickAware")) => TickAware
     _ => raise InvalidFixture("invalid yAutoRange")
   }
+  let x_label_format : @uplot.XLabelFormat = match
+    optional_field(config, "xLabelFormat") {
+    None | Some(String("numeric")) => Numeric
+    Some(String("utcUnixSeconds")) => UtcUnixSeconds
+    _ => raise InvalidFixture("invalid xLabelFormat")
+  }
   {
     width: number(field(config, "width")),
     height: number(field(config, "height")),
@@ -159,6 +166,7 @@ pub fn Case::parse(text : String) -> Case raise {
       config, "autoYFromCrossingSegments",
     ),
     hide_overlapping_x_labels: optional_bool(config, "hideOverlappingXLabels"),
+    x_label_format,
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles: styles.map(style => {
       match optional_field(style, "pathStyle") {
@@ -191,6 +199,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     show_isolated_points=self.show_isolated_points,
     auto_y_from_crossing_segments=self.auto_y_from_crossing_segments,
     hide_overlapping_x_labels=self.hide_overlapping_x_labels,
+    x_label_format=self.x_label_format,
   )
 }
 

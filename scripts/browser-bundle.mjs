@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { createServer } from 'node:http';
 import { extname, join, relative } from 'node:path';
 import { fillXRange } from './demo-samples.mjs';
-import { checkXLabelOverlap } from './x-label-overlap-browser.mjs';
+import { checkUtcXLabels, checkXLabelOverlap } from './x-label-overlap-browser.mjs';
 import { checkWasmModuleReuse, wasmRecoveryCases } from './wasm-module-browser.mjs';
 
 const bundle = 'dist/browser';
@@ -72,10 +72,10 @@ async function startStaticServer(root, wasmResponses) {
 }
 
 async function checkPage(browser, origin, prefix, entry, assets, check, {
-  fixture, dpr = 1, width = 1000, setup, wasmResponse,
+  fixture, dpr = 1, width = 1000, setup, wasmResponse, timezoneId,
 } = {}) {
   const page = await browser.newPage({
-    viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block',
+    viewport: { width, height: 720 }, deviceScaleFactor: dpr, serviceWorkers: 'block', timezoneId,
   });
   page.setDefaultTimeout(10_000);
   const urls = new Set([entry, ...assets].map(name => origin + prefix + name));
@@ -1112,6 +1112,14 @@ export async function checkStaticBundle(browser, checkIntegrity) {
           await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
             page => checkXLabelOverlap(page, dpr), { fixture, dpr });
           console.log(`PASS detached browser bundle: JS/WasmGC X label overlap, exact RGBA at DPR ${dpr}`);
+          const utcFrames = [];
+          for (const timezoneId of ['UTC', 'Asia/Tokyo']) {
+            await checkPage(browser, origin, prefix, 'host/embed.html', runtime, async page => {
+              utcFrames.push(await checkUtcXLabels(page, dpr, timezoneId));
+            }, { fixture, dpr, timezoneId });
+          }
+          assert.deepEqual(utcFrames[0], utcFrames[1], 'UTC X label RGBA across host timezones');
+          console.log(`PASS detached browser bundle: UTC X labels on JS/WasmGC in UTC/Asia/Tokyo at DPR ${dpr}`);
         }
         await checkPage(browser, origin, prefix, 'host/embed.html', runtime,
           page => checkEmbedResize(page, dpr), { fixture, dpr });

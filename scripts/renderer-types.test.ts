@@ -44,6 +44,7 @@ const config = {
   yAutoRange: 'tickAware',
   autoYFromCrossingSegments: true,
   hideOverlappingXLabels: true,
+  xLabelFormat: 'utcUnixSeconds',
   series: [{ color: '#005adc', width: 2, spanGaps: false, pathStyle: 'stepAfter', showIsolatedPoints: true }],
   operations: [
     { kind: 'data', x, series: [[1, { kind: 'undefined' }, null]] },
@@ -112,6 +113,13 @@ renderer.prepare({ ...config, autoYFromCrossingSegments: undefined }, canvas);
 renderer.prepare({ ...config, hideOverlappingXLabels: 'true' }, canvas);
 // @ts-expect-error Present undefined is rejected by prepare.
 renderer.prepare({ ...config, hideOverlappingXLabels: undefined }, canvas);
+renderer.prepare({ ...config, xLabelFormat: 'numeric' }, canvas);
+// @ts-expect-error Only the two named X label formats are accepted.
+renderer.prepare({ ...config, xLabelFormat: 'UTC' }, canvas);
+// @ts-expect-error A present xLabelFormat must name a format.
+renderer.prepare({ ...config, xLabelFormat: undefined }, canvas);
+// @ts-expect-error X label formats are strings.
+renderer.prepare({ ...config, xLabelFormat: true }, canvas);
 // @ts-expect-error Prepared data uses a JSON gap marker.
 renderer.prepare({ ...config, operations: [{ kind: 'data', x, series: [[undefined]] }] }, canvas);
 // @ts-expect-error Live data uses JavaScript undefined.

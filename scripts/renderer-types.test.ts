@@ -180,6 +180,12 @@ renderer.prepare({ ...config, hideOverlappingXLabels: 'true' }, canvas);
 // @ts-expect-error Present undefined is rejected by prepare.
 renderer.prepare({ ...config, hideOverlappingXLabels: undefined }, canvas);
 renderer.prepare({ ...config, xLabelFormat: 'numeric' }, canvas);
+renderer.prepare({ ...config, reverseY: true }, canvas);
+renderer.prepare({ ...config, reverseY: false }, canvas);
+// @ts-expect-error Only a boolean can choose Y orientation.
+renderer.prepare({ ...config, reverseY: -1 }, canvas);
+// @ts-expect-error Present undefined is rejected by prepare.
+renderer.prepare({ ...config, reverseY: undefined }, canvas);
 // @ts-expect-error Only the two named X label formats are accepted.
 renderer.prepare({ ...config, xLabelFormat: 'UTC' }, canvas);
 // @ts-expect-error A present xLabelFormat must name a format.

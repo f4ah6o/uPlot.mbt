@@ -110,15 +110,23 @@ fn Chart::draw_series_fill(
     let clamped = min_num(y_range.max, max_num(y_range.min, fill_to))
     ((clamped - y_range.min) / y_span, Some(clamped))
   }
-  let baseline_y = plot.top + plot.height * (1.0 - baseline)
+  fn top_offset(value : Double, ymin : BigInt, ymax : BigInt) -> BigInt {
+    let sample = fill_dyadic(value)
+    if self.reverse_y {
+      sample - ymin
+    } else {
+      ymax - sample
+    }
+  }
+  let baseline_y = y_fraction_position(plot, baseline, self.reverse_y)
   let baseline_subrow = if custom_baseline is Some(clamped) {
     let y = (baseline_y * 4.0).floor() * 0.25 + 0.125
     if (baseline_y - y).abs() <= FILL_SUBROW_EPSILON {
+      let ymin = fill_dyadic(y_range.min)
       let ymax = fill_dyadic(y_range.max)
-      let offset = (fill_dyadic(y) - fill_dyadic(plot.top)) *
-        (ymax - fill_dyadic(y_range.min))
+      let offset = (fill_dyadic(y) - fill_dyadic(plot.top)) * (ymax - ymin)
       // Cache the strict comparison once, including the exact half-open tie.
-      let above = fill_dyadic(plot.height) * (ymax - fill_dyadic(clamped)) >
+      let above = fill_dyadic(plot.height) * top_offset(clamped, ymin, ymax) >
         offset
       Some((y, above))
     } else {
@@ -193,11 +201,11 @@ fn Chart::draw_series_fill(
       return None
     }
     let height = fill_dyadic(plot.height)
+    let ymin = fill_dyadic(y_range.min)
     let ymax = fill_dyadic(y_range.max)
-    let sample_offset = (fill_dyadic(y) - fill_dyadic(plot.top)) *
-      (ymax - fill_dyadic(y_range.min))
-    let ra = height * (ymax - fill_dyadic(a.y)) - sample_offset
-    let rb = height * (ymax - fill_dyadic(b.y)) - sample_offset
+    let sample_offset = (fill_dyadic(y) - fill_dyadic(plot.top)) * (ymax - ymin)
+    let ra = height * top_offset(a.y, ymin, ymax) - sample_offset
+    let rb = height * top_offset(b.y, ymin, ymax) - sample_offset
     // A positive residual puts the frontier below the sample.
     let above_baseline = is_above_baseline(y)
     let inside_a = if above_baseline { ra <= 0N } else { ra > 0N }
@@ -306,7 +314,7 @@ fn Chart::draw_series_fill(
   fn project(fx : Double, fy : Double) -> Point {
     {
       x: plot.left + plot.width * fx,
-      y: plot.top + plot.height * (1.0 - fill_limit(fy)),
+      y: y_fraction_position(plot, fill_limit(fy), self.reverse_y),
     }
   }
 

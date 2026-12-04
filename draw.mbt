@@ -186,10 +186,11 @@ fn columns_touch(a : (Double, Double)?, b : (Double, Double)?) -> Bool {
 fn TextOutline::fit_away_from(
   self : TextOutline,
   ctx : @canvas.Context,
-  neighbor : (Double, Double)?,
+  other_edge : (Double, Double)?,
 ) -> Double {
   let dx = self.fit_offset(ctx)
-  if dx != 0 && columns_touch(self.columns(ctx, dx), neighbor) {
+  guard dx != 0 else { return 0 }
+  if columns_touch(self.columns(ctx, dx), other_edge) {
     0
   } else {
     dx
@@ -272,45 +273,51 @@ fn Chart::draw_x_labels(
       false,
     )
   }
-  // Keep the first outline until its neighbor is known. After the first
-  // pair is painted, only the preceding label's columns are needed.
-  let mut previous = {
-    let first = outline(ticks[0])
-    guard ticks.length() > 1 else {
-      first.paint(ctx, first.fit_offset(ctx))
-      return
-    }
-    let second = outline(ticks[1])
-    let second_columns = second.columns(ctx, 0)
-    let first_dx = first.fit_away_from(ctx, second_columns)
-    if ticks.length() == 2 {
-      let second_dx = second.fit_away_from(ctx, first.columns(ctx, 0))
-      // Both moves can be safe against the original positions yet collide
-      // together. In that case keep both original placements.
-      if columns_touch(
-          first.columns(ctx, first_dx),
-          second.columns(ctx, second_dx),
-        ) {
-        first.paint(ctx, 0)
-        second.paint(ctx, 0)
-      } else {
-        first.paint(ctx, first_dx)
-        second.paint(ctx, second_dx)
+  let first = outline(ticks[0])
+  let last_index = ticks.length() - 1
+  guard last_index > 0 else {
+    first.paint(ctx, first.fit_offset(ctx))
+    return
+  }
+  let last = outline(ticks[last_index])
+  let mut first_dx = first.fit_away_from(ctx, last.columns(ctx, 0))
+  let mut last_dx = last.fit_away_from(ctx, first.columns(ctx, 0))
+  if first_dx != 0 || last_dx != 0 {
+    let first_proposed = first.columns(ctx, first_dx)
+    let last_proposed = last.columns(ctx, last_dx)
+    // Any interior label can reach an edge. The envelope only grows, so
+    // stop scanning as soon as neither edge can move.
+    let mut bounds = None
+    for index in 1..<last_index {
+      if outline(ticks[index]).columns(ctx, 0) is Some((left, right)) {
+        bounds = Some(
+          match bounds {
+            Some((lo, hi)) => (min_num(lo, left), max_num(hi, right))
+            None => (left, right)
+          },
+        )
+        if columns_touch(first_proposed, bounds) {
+          first_dx = 0
+        }
+        if columns_touch(last_proposed, bounds) {
+          last_dx = 0
+        }
+        if first_dx == 0 && last_dx == 0 {
+          break
+        }
       }
-      return
     }
-    first.paint(ctx, first_dx)
-    second.paint(ctx, 0)
-    second_columns
+    // Both moves can clear the original placements yet touch each other.
+    if columns_touch(first.columns(ctx, first_dx), last.columns(ctx, last_dx)) {
+      first_dx = 0
+      last_dx = 0
+    }
   }
-  let last = ticks.length() - 1
-  for index in 2..<last {
-    let current = outline(ticks[index])
-    current.paint(ctx, 0)
-    previous = current.columns(ctx, 0)
+  first.paint(ctx, first_dx)
+  for index in 1..<last_index {
+    outline(ticks[index]).paint(ctx, 0)
   }
-  let outer = outline(ticks[last])
-  outer.paint(ctx, outer.fit_away_from(ctx, previous))
+  last.paint(ctx, last_dx)
 }
 
 ///|

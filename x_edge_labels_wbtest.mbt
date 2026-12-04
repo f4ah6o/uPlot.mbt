@@ -40,15 +40,18 @@ test "text without ink or a whole-pixel fit preserves the old mask" {
 fn check_x_label_placements(
   pixel_width : Int32,
   labels : Array[(String, Double, Double)],
+  font_path~ : String = "vendor/cousine/Cousine-Regular.ttf",
+  font_size~ : Double = 12,
 ) -> Unit raise {
+  let x_axis = Axis::new("Horizontal", 36, 50)
   let chart = Chart::new(
     pixel_width.to_double() / 1.25,
     160,
     1.25,
-    Axis::new("Horizontal", 36, 50),
+    { ..x_axis, font_size, },
     Axis::new("Vertical", 32, 30),
     [{ color: @canvas.Color::rgb(0, 90, 220), width: 2, }],
-    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    @test_fs.read_file_to_bytes(font_path),
   )
   chart.set_data([0, 5, 10], [[Value(1), Value(3), Value(2)]])
   let layout = chart.layout()
@@ -74,9 +77,37 @@ fn check_x_label_placements(
   let pen = expected.context()
   for entry in labels {
     let (label, _, expected_x) = entry
-    text(pen, chart.font, 15, label, expected_x, y, Center, Top)
+    text(
+      pen,
+      chart.font,
+      pixel(font_size * 1.25),
+      label,
+      expected_x,
+      y,
+      Center,
+      Top,
+    )
   }
   assert_true(actual.pixels == expected.pixels)
+}
+
+///|
+test "outer labels check distant visible ink" {
+  let font_path = "fixtures/x-edge-labels.ttf"
+  let font_size = 32.0 // 40 backing pixels at the helper's DPR.
+  // The narrow 9 leaves room for 8 to fit against it. The original 10
+  // reaches across 9 and intersects the proposed 8 columns [0, 60).
+  let labels = [("8", 12.0, 12.0), ("9", 67.0, 67.0), ("10", 122.0, 122.0)]
+  check_x_label_placements(134, labels, font_path~, font_size~)
+  // Make the far visible label interior, with an inkless outer label.
+  labels.push(("", 123, 123))
+  check_x_label_placements(134, labels, font_path~, font_size~)
+  check_x_label_placements(
+    134,
+    [("10", 12, 12), ("9", 67, 67), ("8", 122, 122)],
+    font_path~,
+    font_size~,
+  )
 }
 
 ///|

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { compareLayout, compareSegments, segmentPairs, visibleSegments } from './compare.mjs';
 
 export async function checkXEdgeLabels(browser, url) {
@@ -131,10 +132,102 @@ export async function checkXEdgeLabels(browser, url) {
       console.log(`PASS JS and WasmGC DPR ${dpr}: both full X edge label masks and pinned upstream geometry`);
       checkCollisionMasks(await page.evaluate(captureXEdgeCollisions, dpr), dpr);
       console.log(`PASS JS and WasmGC DPR ${dpr}: both tight X edges preserve clipped masks and adjacent ink`);
+      if (dpr === 1) {
+        await checkDistantCollision(page);
+        await checkClippedCenter(page);
+      }
     } finally {
       await page.close();
     }
   }
+}
+
+async function checkClippedCenter(page) {
+  const masks = await page.evaluate(async () => {
+    const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+    const font = await loadFont();
+    const xAxis = { title: '', titleSize: 0, size: 19, spacing: 20, fontSize: 128 };
+    const config = { xAxis, yAxis: { ...xAxis, size: 0 }, width: 64, height: 100, dpr: 1,
+      series: [{ color: '#264ead', width: 2 }], operations: [] };
+    const rows = [];
+    for (const target of ['js', 'wasm-gc']) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      try {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        if (!renderer.setData([0, 1, 2], [[1, 2, 3]]) || !renderer.setView([0, 2], [0, 4])) {
+          throw new Error('Expected clipped-center fixture view');
+        }
+        renderer.draw();
+        const { plot, x_ticks: ticks } = renderer.layout();
+        const data = canvas.getContext('2d').getImageData(0, plot.top + plot.height + 9,
+          canvas.width, canvas.height - plot.top - plot.height - 9).data;
+        const ink = [];
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 240) ink.push(i / 4);
+        rows.push({ target, ticks: ticks.map(t => t.position), ink });
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return rows;
+  });
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  // Only the final raster row (99) has text ink. The middle digit is fully
+  // clipped vertically, so it must not hide a potential meeting of the edges.
+  const last = (99 - 78) * 64;
+  for (const { target, ticks, ink } of masks) {
+    assert.deepEqual(ticks, [12, 32, 52], target);
+    assert.deepEqual(ink, [...range(3, 20), ...range(43, 61)].map(i => last + i), target);
+  }
+  console.log('PASS JS and WasmGC: both X edges stay separate when the center label has no visible ink');
+}
+
+async function checkDistantCollision(page) {
+  const font = await readFile(new URL('../fixtures/x-edge-labels.ttf', import.meta.url));
+  const frames = await page.evaluate(async fontBytes => {
+    const { loadRenderer } = await import('/demo/renderer.js');
+    const xAxis = { title: '', size: 70, titleSize: 0, spacing: 50, fontSize: 40 };
+    const config = {
+      width: 134, height: 180, dpr: 1, xAxis, yAxis: { ...xAxis, size: 0 },
+      series: [{ color: '#264ead', width: 2 }], operations: [],
+    };
+    const frames = [];
+    for (const target of ['js', 'wasm-gc']) {
+      const renderer = await loadRenderer(target, new Uint8Array(fontBytes));
+      const canvas = document.createElement('canvas');
+      try {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        if (!renderer.setData([8, 9, 10], [[1, 2, 3]]) || !renderer.setView([8, 10], [0, 4])) {
+          throw new Error('Expected the variable-width collision view');
+        }
+        renderer.draw();
+        const { plot, x_ticks: ticks } = renderer.layout();
+        const ctx = canvas.getContext('2d');
+        const y = plot.top + plot.height + 9;
+        const row = offset => {
+          const { data } = ctx.getImageData(0, y + offset, canvas.width, 1);
+          return Array.from({ length: canvas.width }, (_, x) => data[x * 4]);
+        };
+        frames.push({ target, ticks, wideRow: row(8), narrowRow: row(26) });
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return frames;
+  }, [...font]);
+  for (const { target, ticks, wideRow, narrowRow } of frames) {
+    assert.deepEqual(ticks.map(({ label, position }) => [label, position]),
+      [['8', 12], ['9', 67], ['10', 122]], target);
+    // Original wide marks leave columns 42–55 white. The proposed 8
+    // reaches column 59 and joins the 10 even though it clears the 9.
+    assert.deepEqual(wideRow, wideRow.map((_, x) => x < 42 || x >= 56 ? 0 : 255),
+      `${target} preserves both clipped wide labels and their gap`);
+    assert.deepEqual(narrowRow, narrowRow.map((_, x) => x >= 65 && x < 69 ? 0 : 255),
+      `${target} preserves the narrow interior label`);
+  }
+  console.log('PASS JS and WasmGC: variable-width X labels preserve the gap between opposite edges');
 }
 
 async function captureXEdgeCollisions(dpr) {

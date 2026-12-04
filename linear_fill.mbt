@@ -80,6 +80,13 @@ fn fill_limit(value : Double) -> Double {
 }
 
 ///|
+priv struct FillPoint {
+  x : Double
+  y : Double
+  fraction : Double
+}
+
+///|
 fn Chart::draw_linear_fill(
   self : Chart,
   target : @canvas.Canvas,
@@ -92,6 +99,18 @@ fn Chart::draw_linear_fill(
   let y_span = y_range.max - y_range.min
   let baseline = fill_limit(-y_range.min / y_span)
   let baseline_y = plot.top + plot.height * (1.0 - baseline)
+  let plot_bottom = plot.top + plot.height
+  let plot_first_row = max_num(0.0, plot.top.floor())
+  let plot_end_row = min_num(target.height.to_double(), plot_bottom.ceil())
+  let sample_start = plot_first_row.to_int()
+  // Share the four normalized samples per plot row across columns.
+  let sample_fractions = FixedArray::makei(
+    (plot_end_row - plot_first_row).to_int() * 4,
+    i => {
+      let y = plot_first_row + i.to_double() * 0.25 + 0.125
+      (plot_bottom - y) / plot.height
+    },
+  )
   let span_gaps = !self.span_gaps.is_empty() && self.span_gaps[index]
   let mut previous : Point? = None
   // Slabs arrive in increasing X. Keep coverage for one column so adjoining
@@ -119,10 +138,13 @@ fn Chart::draw_linear_fill(
     end_row = 0
   }
 
-  fn paint_slab(a : Point, b : Point) {
+  fn paint_slab(a : FillPoint, b : FillPoint) {
     let dx = b.x - a.x
-    guard dx > 0 && (a.y != baseline_y || b.y != baseline_y) else { return }
+    guard dx > 0 && (a.fraction != baseline || b.fraction != baseline) else {
+      return
+    }
     let dy = b.y - a.y
+    let fraction_delta = b.fraction - a.fraction
     let start = a.x.floor().to_int()
     let stop = min_num(b.x.ceil(), target.width.to_double()).to_int()
     for px in start..<stop {
@@ -132,12 +154,16 @@ fn Chart::draw_linear_fill(
       }
       let left = max_num(px.to_double(), a.x)
       let right = min_num(px.to_double() + 1.0, b.x)
-      let yl = a.y + dy * ((left - a.x) / dx)
-      let yr = a.y + dy * ((right - a.x) / dx)
+      let tl = (left - a.x) / dx
+      let tr = (right - a.x) / dx
+      let yl = a.y + dy * tl
+      let yr = a.y + dy * tr
+      let left_offset = fraction_delta * tl
+      let right_offset = fraction_delta * tr
       let top = min_num(baseline_y, min_num(yl, yr))
       let bottom = max_num(baseline_y, max_num(yl, yr))
-      let first = max_num(0.0, top.floor()).to_int()
-      let end = min_num(target.height.to_double(), bottom.ceil()).to_int()
+      let first = max_num(plot_first_row, top.floor()).to_int()
+      let end = min_num(plot_end_row, bottom.ceil()).to_int()
       if first < first_row {
         first_row = first
       }
@@ -146,19 +172,23 @@ fn Chart::draw_linear_fill(
       }
       for row in first..<end {
         let mut covered = 0.0
+        let sample_index = (row - sample_start) * 4
         // Use Canvas's four vertical sample positions and integrate the
         // horizontal intervals without dropping edges within a scanline.
         for sub in 0..<4 {
           let y = row.to_double() + (sub.to_double() + 0.5) * 0.25
+          // Distinct fractions can project to the same backing Y. Compare
+          // offsets in fraction space so adding the origin cannot erase a slope.
+          let relative_y = sample_fractions[sample_index + sub] - a.fraction
           let (inside_left, inside_right) = if y < baseline_y {
-            (yl <= y, yr <= y)
+            (left_offset >= relative_y, right_offset >= relative_y)
           } else {
-            (yl > y, yr > y)
+            (left_offset < relative_y, right_offset < relative_y)
           }
           if inside_left && inside_right {
             covered += right - left
           } else if inside_left != inside_right {
-            let t = (y - yl) / (yr - yl)
+            let t = (relative_y - left_offset) / (right_offset - left_offset)
             covered += (right - left) * (if inside_left { t } else { 1.0 - t })
           }
         }
@@ -167,10 +197,12 @@ fn Chart::draw_linear_fill(
     }
   }
 
-  fn project(fx : Double, fy : Double) -> Point {
+  fn project(fx : Double, fy : Double) -> FillPoint {
+    let fraction = fill_limit(fy)
     {
       x: plot.left + plot.width * fx,
-      y: plot.top + plot.height * (1.0 - fill_limit(fy)),
+      y: plot.top + plot.height * (1.0 - fraction),
+      fraction,
     }
   }
 

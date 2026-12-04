@@ -58,6 +58,93 @@ test "linear fill intersects finite extreme segments in local view units" {
 }
 
 ///|
+test "linear fill resolves signed subrow slopes and collinear midpoints" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let fill = @canvas.Color::rgba(17, 198, 210, 119.0 / 255.0)
+  let chart = Chart::new_with_options(
+    320,
+    192,
+    1,
+    axis,
+    axis,
+    [{ color: @canvas.Color::transparent(), width: 2, }],
+    font,
+    fills=[Some(fill)],
+  )
+  for (min_y, anchor) in [(0.0, 39.875), (-89.0, -49.125), (-128.0, -88.125)] {
+    let other = anchor - 1.0 / 70368744177664.0 // 2^-46
+    let middle = anchor - 1.0 / 140737488355328.0 // 2^-47
+    fn render(xs : Array[Double], ys : Array[Sample]) -> @canvas.Canvas raise {
+      chart.set_data(xs, [ys])
+      chart.set_view(
+        Explicit({ min: 0.0, max: 4.0, }),
+        Explicit({ min: min_y, max: min_y + 128.0, }),
+      )
+      chart.draw()
+    }
+
+    let flat = render([0.0, 4.0], [Value(other), Value(other)])
+    let anchor_flat = render([0.0, 4.0], [Value(anchor), Value(anchor)])
+    let changed = []
+    for pixel in 0..<(flat.width * flat.height) {
+      let offset = pixel * 4
+      for i in 0..<4 {
+        if flat.pixels[offset + i] != anchor_flat.pixels[offset + i] {
+          changed.push(pixel)
+          break
+        }
+      }
+    }
+    assert_eq(
+      changed,
+      Array::makei(256, x => 100 * flat.width + 52 + x),
+      msg="flat coverage at Y min \{min_y}",
+    )
+    if min_y != -89.0 {
+      let (anchor_rgba, other_rgba) = if min_y == 0.0 {
+        ([144, 228, 234, 255], [172, 235, 239, 255])
+      } else {
+        ([255, 255, 255, 255], [227, 248, 250, 255])
+      }
+      for x in [63, 177, 182, 301] {
+        let offset = (100 * flat.width + x) * 4
+        assert_eq(
+          Array::makei(4, i => anchor_flat.pixels[offset + i].to_int()),
+          anchor_rgba,
+        )
+        assert_eq(
+          Array::makei(4, i => flat.pixels[offset + i].to_int()),
+          other_rgba,
+        )
+      }
+    }
+
+    // Only the anchor endpoint touches sample 100.125, with zero
+    // horizontal coverage there. Inserting a collinear point adds no area.
+    for (start, end) in [(anchor, other), (other, anchor)] {
+      let slope = render([0.0, 4.0], [Value(start), Value(end)])
+      assert_true(
+        slope.pixels == flat.pixels,
+        msg="slope at Y min \{min_y}, start \{start}",
+      )
+      // The older negative case cannot represent the exact midpoint.
+      if min_y != -128.0 {
+        let split = render([0.0, 2.0, 4.0], [
+          Value(start),
+          Value(middle),
+          Value(end),
+        ])
+        assert_true(
+          split.pixels == flat.pixels,
+          msg="split slope at Y min \{min_y}, start \{start}",
+        )
+      }
+    }
+  }
+}
+
+///|
 test "linear fill validates count and declines both step styles" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)

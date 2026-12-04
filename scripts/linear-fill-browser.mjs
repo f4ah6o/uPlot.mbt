@@ -41,7 +41,100 @@ const unfilledHashes = {
   2: 'ac00f325946a5362c98a019de7a58e4fe5aa8a60a7a1dc624eeb9bbfd4882161',
 };
 
+export async function checkLinearFillSubrow(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    await page.evaluate(async () => {
+      const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
+      const series = [{ color: 'transparent', width: 2, fill: '#11c6d277' }];
+      for (const target of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = document.createElement('canvas');
+        try {
+          for (const [minY, anchor, flatRGBA] of [
+            [0, 39.875, [[144, 228, 234, 255], [172, 235, 239, 255]]],
+            [-89, -49.125],
+            [-128, -88.125, [[255, 255, 255, 255], [227, 248, 250, 255]]],
+          ]) {
+            const other = anchor - 2 ** -46;
+            const middle = anchor - 2 ** -47;
+            const label = `${target} Y min ${minY}`;
+            function render(x, values) {
+              renderer.prepare({
+                width: 320, height: 192, dpr: devicePixelRatio, xAxis: axis, yAxis: axis, series,
+                operations: [
+                  { kind: 'data', x, series: [values] },
+                  { kind: 'view', x: [0, 4], y: [minY, minY + 128] },
+                ],
+              }, canvas);
+              renderer.create();
+              renderer.apply(0);
+              renderer.apply(1);
+              renderer.draw();
+              return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            }
+
+            const anchorFlat = render([0, 4], [anchor, anchor]);
+            const flat = render([0, 4], [other, other]);
+            for (let offset = 0; offset < flat.length; offset += 4) {
+              const pixel = offset / 4;
+              const x = pixel % canvas.width;
+              const y = Math.floor(pixel / canvas.width);
+              const differs = flat.subarray(offset, offset + 4)
+                .some((byte, i) => byte !== anchorFlat[offset + i]);
+              if (differs !== (y === 100 && x >= 52 && x <= 307)) {
+                throw new Error(`${label} flat coverage at (${x},${y}): differs=${differs}`);
+              }
+            }
+            if (flatRGBA) {
+              for (const x of [63, 177, 182, 301]) {
+                const offset = 4 * (100 * canvas.width + x);
+                for (const [i, image] of [anchorFlat, flat].entries()) {
+                  const actual = image.subarray(offset, offset + 4);
+                  if (actual.some((byte, channel) => byte !== flatRGBA[i][channel])) {
+                    throw new Error(`${label} flat ${i} (${x},100): got ${actual}, expected ${flatRGBA[i]}`);
+                  }
+                }
+              }
+            }
+
+            // The anchor touches sample 100.125 only at an endpoint, which
+            // contributes zero coverage. Splitting at a collinear point adds no area.
+            const slopes = [
+              ['forward', [0, 4], [anchor, other]],
+              ['reverse', [0, 4], [other, anchor]],
+            ];
+            // The older negative case cannot represent the exact midpoint.
+            if (minY !== -128) {
+              slopes.push(
+                ['split forward', [0, 2, 4], [anchor, middle, other]],
+                ['split reverse', [0, 2, 4], [other, middle, anchor]],
+              );
+            }
+            for (const [name, x, values] of slopes) {
+              const actual = render(x, values);
+              const mismatch = flat.findIndex((byte, i) => byte !== actual[i]);
+              if (actual.length !== flat.length || mismatch !== -1) {
+                throw new Error(`${label} ${name}: full RGBA mismatch at byte ${mismatch}`);
+              }
+            }
+          }
+        } finally {
+          renderer.destroy();
+        }
+      }
+    });
+    console.log('PASS Chromium JS and WasmGC DPR 1: signed linear fill subrow coverage with collinear midpoints');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkLinearFill(browser, url) {
+  await checkLinearFillSubrow(browser, url);
   for (const dpr of [1, 1.25, 2]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {

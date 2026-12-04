@@ -358,8 +358,11 @@ function wrapRenderer(target, api, renderer) {
       const serializedConfig = JSON.parse(serialized);
       // Require a primitive bar width in the cloned input as well as in JSON.
       const serializedStyle = serializedConfig.series[0];
-      if (serializedStyle != null && hasOwn(serializedStyle, 'pathStyle') && serializedStyle.pathStyle === 'bars') {
-        const sourceStyle = accepted.series?.[0];
+      const bars = serializedStyle != null && hasOwn(serializedStyle, 'pathStyle') && serializedStyle.pathStyle === 'bars';
+      let barSeries;
+      if (bars) {
+        barSeries = accepted.series;
+        const sourceStyle = barSeries?.[0];
         if (sourceStyle == null || !hasOwn(sourceStyle, 'barWidthX') || !Number.isFinite(sourceStyle.barWidthX)) {
           throw new TypeError('barWidthX must be a finite positive number.');
         }
@@ -381,11 +384,22 @@ function wrapRenderer(target, api, renderer) {
         dpr: api.prepared_dpr(parsed),
       };
       const { width, height, dpr } = size;
+      if (bars) {
+        for (const op of operations) {
+          if (op === null) continue;
+          backingSize(op.width, op.height, dpr);
+          if (!isCurrent(generation)) return;
+        }
+      }
       const allocation = stageCanvasSize(nextContext, width, height, dpr, generation, clonedWidth, clonedHeight);
       if (!allocation) return;
+      // Detached chart work can reenter JS. Commit only after it finishes
+      // and only if the same lifecycle still owns this prepare attempt.
+      if (bars) api.validate_prepared_bars(renderer, parsed);
+      if (!isCurrent(generation)) return;
       api.commit_prepared(renderer, parsed);
       const preparedGeneration = ++lifecycleGeneration;
-      config = { series: accepted.series, operations };
+      config = { series: bars ? barSeries : accepted.series, operations };
       preparedSize = size;
       canvas = nextCanvas;
       context = nextContext;

@@ -306,7 +306,7 @@ fn Chart::draw_series_fill(
 
   if self.bar_half_width is Some(half) {
     for row, center in self.x {
-      let left = center - half
+      let left = bar_left_edge(self.x, row, half)
       if left >= x_range.max {
         break
       }

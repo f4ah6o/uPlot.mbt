@@ -8,6 +8,15 @@ const dprs = [1, 1.25, 2];
 const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12, grid: { show: false } };
 const x = [0, 1.25, 3, 5, 7.25];
 const y = [4, 0, null, -4, { kind: 'undefined' }];
+const contact = .55;
+const roundedLeft = .5499999999999999;
+const invalidBands = [
+  [[.5, .59999], .1, [1, null]],
+  [[.5, .5], .1],
+  [[2 ** 52], .1],
+  [[2 ** 52 + 1, 2 ** 52 + 2], 2],
+  [[2 ** 52, 2 ** 52 + 2], 2.5],
+];
 
 // First two profiles follow the fixed-width disp oracle, including centers
 // outside the zoomed viewport. The others exercise the omitted and Y-clipped bars.
@@ -41,6 +50,8 @@ function view([x, y]) {
 function configurations(dpr) {
   const base = barConfig(dpr);
   const operations = [...base.operations, ...profiles.map(profile => view(profile.view))];
+  const seamView = view([[.47, .625], [-1, 5]]);
+  const leftOfSeam = view([[roundedLeft, contact], null]);
   return [
     { ...barConfig(dpr, x, y, { showIsolatedPoints: true, spanGaps: true }), operations },
     { ...barConfig(dpr, x, y, { color: '#123456', fill: '#ff000077' }), operations },
@@ -49,6 +60,18 @@ function configurations(dpr) {
     ].map(([xs, ys, barWidthX]) => {
       const config = barConfig(dpr, xs, ys, { barWidthX });
       return { ...config, operations: [...config.operations, view([[0, 512], [-2, 2]])] };
+    }),
+    ...[
+      [[.5, .6], [4, 4], .1, seamView],
+      [[.55], [4], .2, seamView],
+      [[.5, .6], [1, 80], .1, leftOfSeam, view([[contact, .6], null])],
+      [[.5], [1], .1, leftOfSeam],
+      [[.4, .5, .6, .7, .8], [1, 2, 3, 4, 5], .1, view([[.36, .84], null])],
+      [[.04, .05, .06, .07, .08], [1, 2, 3, 4, 5], .01, view([[.036, .084], null])],
+      [[.5, .60001], [1, 80], .1, view([[contact, .60001 - .05], null])],
+    ].map(([xs, ys, barWidthX, ...views]) => {
+      const config = barConfig(dpr, xs, ys, { barWidthX });
+      return { ...config, operations: [...config.operations, ...views] };
     }),
   ];
 }
@@ -63,7 +86,8 @@ function rgbaAt(frame, x, y) {
 }
 
 function checkFrames(rows, dpr, target) {
-  const [fallback, override, [touching], [singleton], [gapped]] = rows;
+  const [fallback, override, [touching], [singleton], [gapped], [decimal], [wide],
+    [left, right], [leftOnly], [chain], [smallChain], [separated]] = rows;
   const prefix = `${target} DPR ${dpr}`;
   for (const [index, stage] of profiles.entries()) {
     const frame = fallback[index];
@@ -88,6 +112,15 @@ function checkFrames(rows, dpr, target) {
   const expected = 255 - 119 * dpr / 4;
   assert.ok(r === 255 && a === 255 && g === b && Math.abs(g - expected) <= 1,
     `${prefix}: gapped bars in one column: ${r},${g},${b},${a}; green ~= ${expected}`);
+  assert.deepEqual(decimal.data, wide.data, `${prefix}: decimal seam has continuous single alpha`);
+  assert.deepEqual(left.layout.y_range, { min: 0, max: 1.1 }, `${prefix}: only left bar in AutoY`);
+  assert.deepEqual(left.data, leftOnly.data, `${prefix}: only left bar paints at decimal seam`);
+  assert.deepEqual(right.layout.y_range, { min: 0, max: 88 }, `${prefix}: only right bar in AutoY`);
+  assert.deepEqual(rgbaAt(right, .56, 40), [255, 136, 136, 255], prefix);
+  assert.deepEqual(chain.layout.y_range, { min: 0, max: 5.5 }, prefix);
+  assert.deepEqual(smallChain.layout.y_range, chain.layout.y_range, prefix);
+  assert.deepEqual(separated.layout.y_range, { min: 0, max: 100 }, `${prefix}: real gap remains empty`);
+  assert.deepEqual(rgbaAt(separated, .550005, 50), [255, 255, 255, 255], prefix);
 }
 
 export function checkNativeBars(executable) {
@@ -111,13 +144,15 @@ export function checkNativeBars(executable) {
       });
       checkFrames(rows, dpr, 'Native');
     }
-    const output = mkdtempSync(join(dir, 'invalid-'));
-    const config = barConfig(1);
-    config.operations.push({ kind: 'data', x: [1, 1.75], series: [[1, null]] });
-    writeFileSync(input, JSON.stringify(config));
-    const rejected = spawnSync(executable, [input, output]);
-    assert.equal(rejected.status, 1, rejected.stderr?.toString());
-    assert.deepEqual(readdirSync(output), [], 'invalid bar case wrote partial output');
+    for (const [x, barWidthX, samples = x.map(() => 1)] of invalidBands) {
+      const output = mkdtempSync(join(dir, 'invalid-'));
+      const config = barConfig(1, [.5], [1], { barWidthX });
+      config.operations.push({ kind: 'data', x, series: [samples] });
+      writeFileSync(input, JSON.stringify(config));
+      const rejected = spawnSync(executable, [input, output]);
+      assert.equal(rejected.status, 1, rejected.stderr?.toString());
+      assert.deepEqual(readdirSync(output), [], 'invalid bar case wrote partial output');
+    }
     console.log('PASS Native bars at DPR 1, 1.25, 2: gaps, sign, clipping, fill alpha and atomic validation');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -130,7 +165,7 @@ export async function checkBrowserBars(browser, url) {
     try {
       await page.goto(url + '/scripts/oracle.html');
       const configs = configurations(dpr);
-      const images = await page.evaluate(async ({ configs, profiles }) => {
+      const images = await page.evaluate(async ({ configs, profiles, contact, roundedLeft, invalidBands }) => {
         const { loadRenderer, loadFont } = await import('/demo/renderer.js');
         const font = await loadFont();
         const { width, height, operations, series: [style] } = configs[0];
@@ -205,12 +240,55 @@ export async function checkBrowserBars(browser, url) {
             if (!renderer.setSeriesVisible(0, true)) throw Error(`${target}: show rejected`);
             renderer.draw();
             if (before !== canvas.toDataURL()) throw Error(`${target}: show did not restore pixels`);
+
+            const decimalConfig = configs[5];
+            renderer.prepare(decimalConfig, canvas);
+            renderer.create();
+            renderer.apply(0);
+            const xViewAtContact = [roundedLeft, contact];
+            if (!renderer.setView(xViewAtContact, null) ||
+                !renderer.setData([.5, .6], [[1, 80]], { preserveView: true })) {
+              throw Error(`${target}: valid decimal preserveView rejected`);
+            }
+            renderer.draw();
+            const decimalPixels = canvas.toDataURL();
+            const decimalLayout = JSON.stringify(renderer.layout());
+            const { x_range, y_range } = renderer.viewRanges();
+            if (x_range.min !== roundedLeft || x_range.max !== contact ||
+                y_range.min !== 0 || y_range.max !== 1.1) {
+              throw Error(`${target}: wrong preserved decimal ranges`);
+            }
+            if (renderer.setData([.5, .59999], [[1, 80]], { preserveView: true })) {
+              throw Error(`${target}: real decimal overlap accepted`);
+            }
+            for (const [x, barWidthX, samples = x.map(() => 1)] of invalidBands) {
+              const other = document.createElement('canvas');
+              let rejected = false;
+              try {
+                renderer.prepare({
+                  ...decimalConfig,
+                  series: [{ ...decimalConfig.series[0], barWidthX }],
+                  operations: [
+                    { kind: 'data', x: [.5], series: [[1]] },
+                    { kind: 'data', x, series: [samples] },
+                  ],
+                }, other);
+              } catch {
+                rejected = true;
+              }
+              renderer.draw();
+              if (!rejected || other.width !== 300 || other.height !== 150 ||
+                  decimalLayout !== JSON.stringify(renderer.layout()) ||
+                  decimalPixels !== canvas.toDataURL()) {
+                throw Error(`${target}: rejection changed canvas or layout at ${x}, width ${barWidthX}`);
+              }
+            }
           } finally {
             renderer.destroy();
           }
         }
         return result;
-      }, { configs, profiles });
+      }, { configs, profiles, contact, roundedLeft, invalidBands });
       const decode = rows => rows.map(stages => stages.map(({ png, layout }) => ({
         ...PNG.sync.read(Buffer.from(png.split(',')[1], 'base64')), layout,
       })));

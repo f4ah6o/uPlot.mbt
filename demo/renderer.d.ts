@@ -111,8 +111,6 @@ export interface Layout {
 
 export interface Renderer {
   destroy(): void;
-  /** Borrow a canvas and copy the bar chart configuration. */
-  prepare(config: BarChartConfig, canvas: HTMLCanvasElement): void;
   /** Borrow a canvas and copy the configuration. */
   prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
   create(): void;
@@ -138,6 +136,12 @@ export interface Renderer {
   range(options: RangeOptions): Range | null;
 }
 
+export interface BarRenderer extends Renderer {
+  /** Borrow a canvas and copy the bar chart configuration. */
+  prepare(config: BarChartConfig, canvas: HTMLCanvasElement): void;
+  prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
+}
+
 export const fontUrl: string;
 export function loadFont(): Promise<Uint8Array & { readonly buffer: ArrayBuffer }>;
-export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<Renderer>;
+export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<BarRenderer>;

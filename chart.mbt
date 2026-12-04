@@ -607,16 +607,78 @@ fn auto_x(x : Array[Double]) -> Range raise ChartError {
 }
 
 ///|
+fn bar_contact_limit(half : Double) -> Double {
+  // Bound the correction to 2^-18 of the width (under 4 ppm), independent
+  // of the origin. This still allows decimal steps on Unix-second axes.
+  half / 131072.0
+}
+
+///|
+fn bar_contact_spacing(
+  previous : Double,
+  center : Double,
+  half : Double,
+) -> Bool {
+  let width = half * 2.0
+  let scale = max_num(width, max_num(previous.abs(), center.abs()))
+  let spacing_error = (center - previous - width).abs()
+  spacing_error <= min_num(bar_contact_limit(half), scale * (2.0 * EPSILON))
+}
+
+///|
+fn bar_left_edge(x : Array[Double], index : Int32, half : Double) -> Double {
+  let center = x[index]
+  let left = center - half
+  guard index > 0 else { return left }
+  let previous = x[index - 1]
+  let right = previous + half
+  guard left != right &&
+    left < center &&
+    (right - left).abs() <= bar_contact_limit(half) else {
+    return left
+  }
+  // Cancellation near zero can move the two endpoints several ULPs even
+  // when the measured center spacing is exact.
+  if center - previous == half * 2.0 {
+    return right
+  }
+  let upper = max_num(left, right)
+  let bits = upper.reinterpret_as_uint64()
+  let predecessor = if upper > 0.0 {
+    (bits - 1UL).reinterpret_as_double()
+  } else if upper < 0.0 {
+    (bits + 1UL).reinterpret_as_double()
+  } else {
+    -1UL.reinterpret_as_double()
+  }
+  if min_num(left, right) == predecessor &&
+    bar_contact_spacing(previous, center, half) {
+    right
+  } else {
+    left
+  }
+}
+
+///|
 fn validate_bands(x : Array[Double], half : Double) -> Unit raise ChartError {
+  let width = half * 2.0
   let mut previous_right = @double.neg_infinity
-  for center in x {
-    let left = center - half
+  for index, center in x {
+    let left = bar_left_edge(x, index, half)
     let right = center + half
     guard left.is_finite() &&
       right.is_finite() &&
       left < center &&
       center < right &&
       previous_right <= left else {
+      raise InvalidData
+    }
+    // At coarse precision even equal rounded edges can mask a material
+    // shortfall in center spacing. Exact center spacing passes at any scale.
+    if index > 0 &&
+      previous_right == left &&
+      center - x[index - 1] < width &&
+      !bar_contact_spacing(x[index - 1], center, half) {
       raise InvalidData
     }
     previous_right = right
@@ -633,7 +695,7 @@ fn bar_y_bounds(
   let mut min = 0.0
   let mut max = 0.0
   for index, center in x {
-    if center - half >= range.max {
+    if bar_left_edge(x, index, half) >= range.max {
       break
     }
     if center + half > range.min && samples[index] is Value(y) && y != 0 {

@@ -10,6 +10,52 @@ test "text bounds admit only the smallest whole-pixel translation" {
 }
 
 ///|
+test "a clipped outline that crosses one column keeps its backing pixel phase" {
+  let ctx = @canvas.Canvas::new(8, 4).context()
+  let path = @canvas.Path2D::new()
+  path.move_to(1.25, -2)
+  path.line_to(1.75, -2)
+  path.line_to(1.75, 6)
+  path.line_to(1.25, 6)
+  path.close()
+  let matrix = @canvas.Matrix2D::identity()
+  let outline : TextOutline = {
+    path,
+    matrix,
+    left: 1.25,
+    top: -2,
+    right: 1.75,
+    bottom: 6,
+  }
+  guard outline.make_mask(ctx, 2, track_columns=true) is Some(mask) else {
+    fail("missing clipped mask")
+  }
+  assert_eq(mask.columns, Some((3.0, 4.0)))
+  assert_true(outline.make_mask(ctx, -2, track_columns=true) is None)
+  mask.paint(ctx)
+  for y in 0..<4 {
+    for x in 0..<8 {
+      assert_eq(ctx.canvas.pixels[(y * 8 + x) * 4 + 3] != b'\x00', x == 3)
+    }
+  }
+}
+
+///|
+test "Cousine 210 has an allocated mask with zero visible alpha" {
+  let font = @font.parse_font(
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+  ).unwrap()
+  let ctx = @canvas.Canvas::new(64, 100).context()
+  let outline = text_outline(ctx, font, 128, "210", 12, 78, Center, Top, false)
+  assert_eq(outline.fit_offset(ctx), 0)
+  guard outline.make_mask(ctx, 0, track_columns=true) is Some(mask) else {
+    fail("expected visible outline bounds")
+  }
+  assert_eq(mask.columns, None)
+  assert_true(mask.canvas.pixels.all(byte => byte == b'\x00'))
+}
+
+///|
 test "text without ink or a whole-pixel fit preserves the old mask" {
   let font = @font.parse_font(
     @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),

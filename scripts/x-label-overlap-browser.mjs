@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises';
 
 export async function checkXLabelOverlap(page, dpr, rendererUrl = '../renderer.js') {
   const seconds = JSON.parse(await readFile(new URL('../fixtures/x-label-overlap.json', import.meta.url)));
-  const results = await page.evaluate(async ({ dpr, rendererUrl, seconds }) => {
+  const edgeFont = dpr === 1
+    ? (await readFile(new URL('../fixtures/x-edge-labels.ttf', import.meta.url))).toString('base64')
+    : null;
+  const results = await page.evaluate(async ({ dpr, rendererUrl, seconds, edgeFont }) => {
     const { loadFont, loadRenderer } = await import(new URL(rendererUrl, location.href).href);
     const font = await loadFont();
     const cases = [
@@ -34,8 +37,7 @@ export async function checkXLabelOverlap(page, dpr, rendererUrl = '../renderer.j
     const results = [];
     for (const target of ['js', 'wasm-gc']) {
       const canvas = document.createElement('canvas');
-      const renderer = await loadRenderer(target, font);
-      const render = config => {
+      const render = (renderer, config) => {
         renderer.prepare({ ...config, dpr }, canvas);
         renderer.create();
         config.operations.forEach((_, i) => renderer.apply(i));
@@ -46,16 +48,17 @@ export async function checkXLabelOverlap(page, dpr, rendererUrl = '../renderer.j
           pixels: canvas.getContext('2d').getImageData(0, 0, width, height).data,
         };
       };
+      const renderer = await loadRenderer(target, font);
       try {
         for (const { name, config, sparseSpacing } of cases) {
-          const omitted = render(config);
-          const off = render({ ...config, hideOverlappingXLabels: false });
-          const on = render({ ...config, hideOverlappingXLabels: true });
+          const omitted = render(renderer, config);
+          const off = render(renderer, { ...config, hideOverlappingXLabels: false });
+          const on = render(renderer, { ...config, hideOverlappingXLabels: true });
           const { plot, x_ticks: ticks } = omitted.layout;
           const labelTop = Math.ceil(plot.top + plot.height + Math.round(5 * dpr) + Math.round(4 * dpr));
           const split = labelTop * omitted.width * 4;
           const sparse = sparseSpacing === undefined ? omitted
-            : render({ ...config, xAxis: { ...config.xAxis, spacing: sparseSpacing } });
+            : render(renderer, { ...config, xAxis: { ...config.xAxis, spacing: sparseSpacing } });
           let baselineChangedPixels = 0;
           for (let i = split; i < omitted.pixels.length; i += 4) {
             if (omitted.pixels[i] !== sparse.pixels[i] ||
@@ -77,15 +80,73 @@ export async function checkXLabelOverlap(page, dpr, rendererUrl = '../renderer.j
       } finally {
         renderer.destroy();
       }
+      if (edgeFont !== null) {
+        for (const test of [
+          {
+            name: 'clipped custom font', width: 160, size: 18, spacing: 55, fontSize: 40,
+            ySize: 12, x: [88.5, 90.5], font: Uint8Array.from(atob(edgeFont), c => c.charCodeAt(0)),
+            expectedLabels: ['89', '90'], expectedColumns: [[23, 83], [86, 152]],
+          },
+          {
+            name: 'inkless Cousine middle tick', width: 64, size: 19, spacing: 20, fontSize: 128,
+            ySize: 0, x: [0, 2], font,
+            expectedLabels: ['0', '1', '2'], expectedColumns: [[3, 21], [43, 62]],
+          },
+          {
+            name: 'inkless Cousine first tick', width: 64, size: 19, spacing: 40, fontSize: 128,
+            ySize: 0, x: [210, 220], font,
+            expectedLabels: ['210', '220'], expectedColumns: [[43, 62]],
+          },
+        ]) {
+          const { name, width, size, spacing, fontSize, ySize, x } = test;
+          const xAxis = { title: '', titleSize: 0, size, spacing, fontSize };
+          const config = {
+            width, height: 100, xAxis, yAxis: { ...xAxis, size: ySize, fontSize: 12 },
+            series: [], operations: [{ kind: 'view', x, y: [0, 4] }],
+          };
+          const clipped = await loadRenderer(target, test.font);
+          try {
+            const omitted = render(clipped, config);
+            const off = render(clipped, { ...config, hideOverlappingXLabels: false });
+            const on = render(clipped, { ...config, hideOverlappingXLabels: true });
+            const { plot, x_ticks: ticks } = omitted.layout;
+            const top = Math.ceil(plot.top + plot.height + 9);
+            const columns = [];
+            for (let x = 0; x < width; x++) {
+              for (let y = top; y < 100; y++) {
+                if (omitted.pixels[(y * width + x) * 4] === 255) continue;
+                if (columns.at(-1)?.[1] === x) columns.at(-1)[1]++;
+                else columns.push([x, x + 1]);
+                break;
+              }
+            }
+            results.push({
+              target, name, ticks, columns,
+              expectedLabels: test.expectedLabels, expectedColumns: test.expectedColumns,
+              sameLayout: [off, on].every(frame => JSON.stringify(frame.layout) === JSON.stringify(omitted.layout)),
+              sameOffPixels: off.pixels.every((byte, i) => byte === omitted.pixels[i]),
+              sameOnPixels: on.pixels.every((byte, i) => byte === omitted.pixels[i]),
+            });
+          } finally {
+            clipped.destroy();
+          }
+        }
+      }
     }
     return results;
-  }, { dpr, rendererUrl, seconds });
+  }, { dpr, rendererUrl, seconds, edgeFont });
 
   for (const row of results) {
     const where = `${row.target}, ${row.name}, DPR ${dpr}`;
-    assert.equal(row.ticks.length, 5, where);
     assert.ok(row.sameLayout, where + ': original layout, ticks and labels');
     assert.ok(row.sameOffPixels, where + ': false and omitted RGBA');
+    if (row.columns) {
+      assert.deepEqual(row.ticks.map(t => t.label), row.expectedLabels, where);
+      assert.deepEqual(row.columns, row.expectedColumns, where);
+      assert.ok(row.sameOnPixels, where + ': opt-in preserves the whole clipped frame RGBA');
+      continue;
+    }
+    assert.equal(row.ticks.length, 5, where);
     assert.ok(row.samePlotPixels, where + ': dense grid, ticks and plot RGBA');
     if (row.name === 'rebased') {
       assert.deepEqual(row.ticks.map(t => t.label), ['0', '1', '2', '3', '4'], where);

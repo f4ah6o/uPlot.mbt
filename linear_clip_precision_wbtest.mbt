@@ -512,3 +512,23 @@ test "linear clip shares the original join across segments and preserves the fal
   assert_true((stop.x - 345.25).abs() < 1.0e-10)
   assert_true(((start.x + stop.x) / 2 - middle.x).abs() < 1.0e-10)
 }
+
+///|
+test "reversed Y preserves the relative clip in translated numeric domains" {
+  let m = 1.7e15
+  let plot = { left: 48, top: 12, width: 580, height: 300, }
+  let x = { min: m - 1, max: m + 1, }
+  let y = { min: m - 1, max: m + 1, }
+  let paths = series_paths(
+    [m - 2, m, m + 2],
+    [Value(m - 2), Value(m), Value(m + 2)],
+    x,
+    y,
+    plot,
+    false,
+    reverse_y=true,
+  )
+  assert_true(
+    paths == [[{ x: 48, y: 12, }, { x: 338, y: 162, }, { x: 628, y: 312, }]],
+  )
+}

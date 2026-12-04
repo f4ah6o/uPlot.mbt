@@ -775,7 +775,7 @@ fn Chart::draw_series_points(
     if samples[index] is Value(y) && y >= y_range.min && y <= y_range.max {
       let center = {
         x: x_position(plot, x_range, self.x[index]),
-        y: y_position(plot, y_range, y),
+        y: y_position(plot, y_range, y, reverse_y=self.reverse_y),
       }
       // An exactly coincident run contributes the same circle.
       if centers.last() != Some(center) {
@@ -825,7 +825,12 @@ fn Chart::draw_singleton(self : Chart, ctx : @canvas.Context) -> Unit {
       samples[0] is Value(y) &&
       y >= y_range.min &&
       y <= y_range.max {
-      self.paint_sample_dot(ctx, index, center_x, y_position(plot, y_range, y))
+      self.paint_sample_dot(
+        ctx,
+        index,
+        center_x,
+        y_position(plot, y_range, y, reverse_y=self.reverse_y),
+      )
     }
   }
 }
@@ -849,7 +854,7 @@ fn Chart::draw_isolated_points(
         ctx,
         series_index,
         x_position(plot, x_range, x),
-        y_position(plot, y_range, y),
+        y_position(plot, y_range, y, reverse_y=self.reverse_y),
       )
     }
   }

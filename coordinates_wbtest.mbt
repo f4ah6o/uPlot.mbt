@@ -212,3 +212,48 @@ test "nearest X distinguishes adjacent CSS positions" {
   assert_true(left_css < right_css)
   assert_eq(chart.nearest_x_sample(right_css), Some((1, right)))
 }
+
+///|
+test "reversed numeric Y projects ascending values downward and survives updates" {
+  let dpr = 1.25
+  let chart = Chart::new_with_options(
+    501.25,
+    320.75,
+    dpr,
+    Axis::new("X", 28, 50),
+    Axis::new("Depth", 56, 30),
+    [{ color: @canvas.Color::black(), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    reverse_y=true,
+  )
+  chart.set_data([0, 1, 2], [[Value(4), Value(10), Value(36)]])
+  let auto = chart.view_ranges()
+  assert_true(auto.y_range.min <= 4 && auto.y_range.max >= 36)
+  let domain = Explicit({ min: 0, max: 40, })
+  chart.set_view(Explicit({ min: 0, max: 2, }), domain)
+  for pass in 0..<2 {
+    let { plot, y_ticks, paths, .. } = chart.layout()
+    assert_eq(chart.view_ranges().y_range.min, 0)
+    assert_eq(chart.view_ranges().y_range.max, 40)
+    assert_eq(chart.val_to_pos(0, Y, canvas=true), plot.top)
+    assert_eq(chart.val_to_pos(40, Y, canvas=true), plot.top + plot.height)
+    assert_eq(chart.val_to_pos(10, Y), plot.height / dpr * 0.25)
+    assert_eq(
+      chart.val_to_pos(50, Y, canvas=true),
+      plot.top + plot.height * 1.25,
+    )
+    assert_eq(chart.pos_to_val(plot.top, Y, canvas=true), 0)
+    assert_eq(chart.pos_to_val(plot.top + plot.height, Y, canvas=true), 40)
+    let body = chart.val_to_pos(10, Y, canvas=true)
+    assert_true((chart.pos_to_val(body, Y, canvas=true) - 10).abs() < 1.0e-12)
+    assert_eq(chart.val_to_pos(0, X, canvas=true), plot.left)
+    assert_eq(chart.val_to_pos(2, X, canvas=true), plot.left + plot.width)
+    assert_eq(paths[0][0][1].y, body)
+    for tick in y_ticks {
+      assert_eq(tick.position, chart.val_to_pos(tick.value, Y, canvas=true))
+    }
+    if pass == 0 {
+      chart.set_size(437, 269)
+    }
+  }
+}

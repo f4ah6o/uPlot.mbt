@@ -365,6 +365,9 @@ function wrapRenderer(target, api, renderer) {
           typeof accepted.hideOverlappingXLabels !== 'boolean') {
         throw new TypeError('hideOverlappingXLabels must be a boolean.');
       }
+      if (accepted != null && hasOwn(accepted, 'reverseY') && typeof accepted.reverseY !== 'boolean') {
+        throw new TypeError('reverseY must be a boolean.');
+      }
       if (accepted != null && hasOwn(accepted, 'xLabelFormat') &&
           accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds') {
         throw new TypeError('xLabelFormat must be "numeric" or "utcUnixSeconds".');

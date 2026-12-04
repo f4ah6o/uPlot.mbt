@@ -6,10 +6,14 @@ pub(all) enum ScaleAxis {
 }
 
 ///|
-fn ScaleAxis::orient(self : ScaleAxis, fraction : Double) -> Double {
+fn ScaleAxis::orient(
+  self : ScaleAxis,
+  fraction : Double,
+  reverse_y : Bool,
+) -> Double {
   match self {
     X => fraction
-    Y => 1.0 - fraction
+    Y => if reverse_y { fraction } else { 1.0 - fraction }
   }
 }
 
@@ -20,6 +24,7 @@ fn axis_position(
   value : Double,
   origin : Double,
   length : Double,
+  reverse_y~ : Bool = false,
 ) -> Double {
   let span = range.max - range.min
   let offset = value - range.min
@@ -29,7 +34,7 @@ fn axis_position(
     // Extrapolation can overflow in the subtraction even with a finite span.
     (value * 0.5 - range.min * 0.5) / (span * 0.5)
   }
-  origin + length * axis.orient(fraction)
+  origin + length * axis.orient(fraction, reverse_y)
 }
 
 ///|
@@ -38,8 +43,22 @@ fn x_position(plot : PlotBox, range : Range, value : Double) -> Double {
 }
 
 ///|
-fn y_position(plot : PlotBox, range : Range, value : Double) -> Double {
-  axis_position(Y, range, value, plot.top, plot.height)
+fn y_fraction_position(
+  plot : PlotBox,
+  fraction : Double,
+  reverse_y : Bool,
+) -> Double {
+  plot.top + plot.height * Y.orient(fraction, reverse_y)
+}
+
+///|
+fn y_position(
+  plot : PlotBox,
+  range : Range,
+  value : Double,
+  reverse_y~ : Bool = false,
+) -> Double {
+  axis_position(Y, range, value, plot.top, plot.height, reverse_y~)
 }
 
 ///|
@@ -68,7 +87,7 @@ pub fn Chart::val_to_pos(
   canvas~ : Bool = false,
 ) -> Double {
   let (range, origin, length) = self.axis_geometry(axis, canvas)
-  axis_position(axis, range, value, origin, length)
+  axis_position(axis, range, value, origin, length, reverse_y=self.reverse_y)
 }
 
 ///|
@@ -87,7 +106,7 @@ pub fn Chart::pos_to_val(
   } else {
     (position - origin) / length
   }
-  let fraction = axis.orient(proportion)
+  let fraction = axis.orient(proportion, self.reverse_y)
   if fraction == 1.0 {
     return range.max
   }

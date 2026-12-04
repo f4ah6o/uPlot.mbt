@@ -122,6 +122,7 @@ pub struct Chart {
   priv mut y_ticks_visible : Bool
   priv series : Array[Series]
   priv mut series_visible : Array[Bool]
+  priv reverse_y : Bool
   priv y_auto_range : YAutoRange
   priv auto_y_from_crossing_segments : Bool
   priv hide_overlapping_x_labels : Bool
@@ -256,6 +257,7 @@ pub fn Chart::new(
 /// Configure the automatic Y range, X labels and per-series drawing options.
 /// Empty arrays default to false flags, Linear paths and no fills.
 /// Fills extend from the selected path to Y=0 by default.
+/// Set reverse_y=true to draw increasing Y values downward without changing bounds.
 pub fn Chart::new_with_options(
   width : Double,
   height : Double,
@@ -272,6 +274,7 @@ pub fn Chart::new_with_options(
   hide_overlapping_x_labels~ : Bool = false,
   x_label_format~ : XLabelFormat = Numeric,
   fills~ : Array[@canvas.Color?] = [],
+  reverse_y~ : Bool = false,
 ) -> Chart raise ChartError {
   guard x_axis.valid() && y_axis.valid() else { raise InvalidAxis }
   let size = ChartSize::new(width, height, dpr, x_axis, y_axis)
@@ -310,6 +313,7 @@ pub fn Chart::new_with_options(
     auto_y_from_crossing_segments,
     x_label_format,
     None,
+    reverse_y,
   )
   {
     size,
@@ -322,6 +326,7 @@ pub fn Chart::new_with_options(
     y_ticks_visible: true,
     series: series.copy(),
     series_visible,
+    reverse_y,
     y_auto_range,
     auto_y_from_crossing_segments,
     hide_overlapping_x_labels,
@@ -609,6 +614,7 @@ fn Chart::make_layout(
     self.auto_y_from_crossing_segments,
     self.x_label_format,
     bar_half_width,
+    self.reverse_y,
   )
 }
 
@@ -904,6 +910,7 @@ fn build_layout(
   auto_y_from_crossing_segments : Bool,
   x_label_format : XLabelFormat,
   bar_half_width : Double?,
+  reverse_y : Bool,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto =>
@@ -941,7 +948,7 @@ fn build_layout(
   let y_ticks = ticks.map(tick => {
     value: tick.value,
     label: tick.label,
-    position: y_position(plot, y_range, tick.value),
+    position: y_position(plot, y_range, tick.value, reverse_y~),
   })
   let paths = values.mapi((index, samples) => {
     guard bar_half_width is None && series_visible[index] else { return [] }
@@ -952,6 +959,7 @@ fn build_layout(
       y_range,
       plot,
       !span_gaps.is_empty() && span_gaps[index],
+      reverse_y~,
       path_style=if path_styles.is_empty() {
         Linear
       } else {
@@ -1063,6 +1071,7 @@ fn clip_segment(
   y : Range,
   plot : PlotBox,
   linear : Bool,
+  reverse_y~ : Bool = false,
 ) -> (Point, Point)? {
   guard clip_axis(a.x, b.x, x) is Some((x0, x1)) else { return None }
   guard clip_axis(a.y, b.y, y) is Some((y0, y1)) else { return None }
@@ -1108,7 +1117,7 @@ fn clip_segment(
           )
           {
             x: plot.left + plot.width * fx,
-            y: plot.top + plot.height * (1.0 - fy),
+            y: y_fraction_position(plot, fy, reverse_y),
           }
         }
         return Some(
@@ -1123,7 +1132,7 @@ fn clip_segment(
   fn project(t : Double) {
     let xv = if a.x == b.x { a.x } else { interpolate(a.x, b.x, t, x) }
     let yv = if a.y == b.y { a.y } else { interpolate(a.y, b.y, t, y) }
-    { x: x_position(plot, x, xv), y: y_position(plot, y, yv), }
+    { x: x_position(plot, x, xv), y: y_position(plot, y, yv, reverse_y~), }
   }
   Some((project(start), project(stop)))
 }
@@ -1137,13 +1146,14 @@ fn series_paths(
   plot : PlotBox,
   span_gaps : Bool,
   path_style~ : PathStyle = Linear,
+  reverse_y~ : Bool = false,
 ) -> Array[Array[Point]] {
   let paths : Array[Array[Point]] = []
   let mut previous : Point? = None
   let mut active : Array[Point]? = None
   let stepped = !(path_style is Linear)
   fn append_segment(from : Point, to : Point) {
-    match clip_segment(from, to, x_range, y_range, plot, !stepped) {
+    match clip_segment(from, to, x_range, y_range, plot, !stepped, reverse_y~) {
       Some((a, b)) if a != b =>
         match active {
           Some(path) if path[path.length() - 1] == a => path.push(b)

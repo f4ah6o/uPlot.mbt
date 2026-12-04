@@ -9,6 +9,7 @@ pub struct Case {
   priv y_grid_visible : Bool
   priv x_ticks_visible : Bool
   priv y_ticks_visible : Bool
+  priv reverse_y : Bool
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
   priv auto_y_from_crossing_segments : Bool
@@ -259,6 +260,7 @@ pub fn Case::parse(text : String) -> Case raise {
     y_grid_visible: axis_part_visible(y_axis_json, "grid"),
     x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
     y_ticks_visible: axis_part_visible(y_axis_json, "ticks"),
+    reverse_y: optional_bool(config, "reverseY"),
     series: styles.map(style => {
       let color = @canvas.Color::parse(str(field(style, "color")))
       { color, width: number(field(style, "width")), }
@@ -300,6 +302,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     hide_overlapping_x_labels=self.hide_overlapping_x_labels,
     x_label_format=self.x_label_format,
     fills=self.fills,
+    reverse_y=self.reverse_y,
   )
   if self.bar_width_x is Some(width) {
     chart.enable_bars(width)

@@ -65,6 +65,8 @@ export interface ChartConfig {
   yAutoRange?: 'padded' | 'tickAware' | undefined;
   autoYFromCrossingSegments?: boolean;
   hideOverlappingXLabels?: boolean;
+  /** Draw increasing numeric Y values downward. The default is false. */
+  reverseY?: boolean;
   xLabelFormat?: 'numeric' | 'utcUnixSeconds';
   operations: readonly ChartOperation[];
 }

@@ -329,3 +329,103 @@ test "mixed sparse bar contact survives long runs of line-only rows" {
     }
   }
 }
+
+///|
+test "mixed zero bars contribute to automatic Y with a visible line" {
+  let axis = Axis::new("", 40, 50)
+  let style = { color: @canvas.Color::black(), width: 2, }
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let x = [1.0, 2.0, 3.0, 4.0]
+  let line = [Value(75), Value(80), Value(85), Value(90)]
+  let zero_bars = [Value(5), Value(0), Value(0), Value(0)]
+  let zoom = Explicit({ min: 2.0, max: 4.0, })
+  let fallback = { min: 0.0, max: 100.0, }
+  for mode in [Padded, TickAware] {
+    let chart = Chart::new_with_options(
+      400,
+      200,
+      1,
+      axis,
+      axis,
+      [style, style],
+      font,
+      y_auto_range=mode,
+      auto_y_from_crossing_segments=true,
+    )
+    chart.enable_series_bars(0, 0.6)
+    chart.set_data(x, [zero_bars, line])
+    assert_crossing_scale(chart, mode, 0, 90)
+    chart.set_view(zoom, Auto)
+    assert_crossing_scale(chart, mode, 0, 90)
+    if mode is Padded {
+      assert_true(chart.view_ranges().y_range == { min: 0, max: 99, })
+    }
+    assert_true(chart.set_series_visible(0, false))
+    assert_crossing_scale(chart, mode, 80, 90)
+    if mode is Padded {
+      assert_true(chart.view_ranges().y_range == { min: 79, max: 91, })
+    }
+    assert_true(chart.set_series_visible(0, true))
+    assert_crossing_scale(chart, mode, 0, 90)
+    assert_true(chart.set_series_visible(1, false))
+    assert_true(chart.view_ranges().y_range == fallback)
+    assert_true(chart.set_series_visible(1, true))
+    chart.set_view(Explicit({ min: 1.3, max: 3.7, }), Auto)
+    chart.set_data_preserving_view(x, [
+      zero_bars,
+      [Value(75), Null, Undefined, Value(90)],
+    ])
+    assert_true(chart.view_ranges().y_range == fallback)
+    chart.set_view(zoom, Auto)
+    chart.set_data_preserving_view(x, [
+      [Value(5), Undefined, Value(0), Null],
+      line,
+    ])
+    assert_crossing_scale(chart, mode, 0, 90)
+    chart.set_data_preserving_view(x, [[Value(5), Null, Null, Null], line])
+    assert_crossing_scale(chart, mode, 80, 90)
+    chart.set_data_preserving_view(x, [
+      [Value(5), Undefined, Undefined, Undefined],
+      line,
+    ])
+    assert_crossing_scale(chart, mode, 80, 90)
+    chart.set_data_preserving_view(x, [
+      [Value(5), Value(1), Value(0), Value(0)],
+      line,
+    ])
+    assert_crossing_scale(chart, mode, 0, 90)
+    let manual = { min: 70.0, max: 95.0, }
+    chart.set_view(zoom, Explicit(manual))
+    chart.set_data_preserving_view(x, [zero_bars, line])
+    assert_true(chart.view_ranges().y_range == manual)
+
+    chart.set_data_preserving_view(x, [
+      [Value(0), Null, Undefined, Value(0)],
+      line,
+    ])
+    // The zeros touch opposite edges. A smaller minimum or larger maximum
+    // admits a sliver of one bar without adding a line sample.
+    chart.set_view(Explicit({ min: 1.3, max: 3.7, }), Auto)
+    assert_crossing_scale(chart, mode, 80, 85)
+    chart.set_view(Explicit({ min: 1.4, max: 3.6, }), Auto)
+    assert_crossing_scale(chart, mode, 80, 85)
+    for view in [{ min: 1.29, max: 3.7, }, { min: 1.3, max: 3.71, }] {
+      chart.set_view(Explicit(view), Auto)
+      assert_crossing_scale(chart, mode, 0, 85)
+    }
+    let standalone = Chart::new_with_options(
+      400,
+      200,
+      1,
+      axis,
+      axis,
+      [style],
+      font,
+      y_auto_range=mode,
+    )
+    standalone.enable_bars(0.6)
+    standalone.set_data(x, [zero_bars])
+    standalone.set_view(zoom, Auto)
+    assert_true(standalone.view_ranges().y_range == fallback)
+  }
+}

@@ -885,6 +885,7 @@ fn bar_y_bounds(
 ) -> Range? {
   let mut min = 0.0
   let mut max = 0.0
+  let mut has_value = false
   let mut previous_index = -1
   for index, center in x {
     let sample = samples[index]
@@ -896,15 +897,18 @@ fn bar_y_bounds(
       break
     }
     previous_index = index
-    if center + half > range.min && sample is Value(y) && y != 0 {
-      min = min_num(min, y)
-      max = max_num(max, y)
+    if center + half > range.min && sample is Value(y) {
+      has_value = true
+      if y != 0 {
+        min = min_num(min, y)
+        max = max_num(max, y)
+      }
     }
   }
-  if min == max {
-    None
-  } else {
+  if has_value {
     Some({ min, max, })
+  } else {
+    None
   }
 }
 
@@ -1043,8 +1047,10 @@ fn y_layout(
             min: min_num(bar.min, line.min),
             max: max_num(bar.max, line.max),
           })
-        (Some(bar), None) => Some(bar)
-        (None, line) => line
+        // A zero-only bar range needs a visible companion range. On its
+        // own it keeps the existing no-data fallback.
+        (Some(bar), None) if bar.min != bar.max => Some(bar)
+        (_, line) => line
       }
       match bounds {
         None => { min: 0, max: 100, }

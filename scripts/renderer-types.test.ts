@@ -281,8 +281,13 @@ renderer.prepare({ ...config, series: [targetLine, bar] }, canvas);
 renderer.prepare({ ...config, series: [targetLine, targetLine, targetLine] }, canvas);
 // @ts-expect-error A mixed chart has exactly two series.
 renderer.prepare({ ...config, series: [targetLine, bar, targetLine] }, canvas);
-// @ts-expect-error Mixed charts support linear companion paths.
-renderer.prepare({ ...config, series: [bar, { ...targetLine, pathStyle: 'stepAfter' }] }, canvas);
+for (const pathStyle of ['stepAfter', 'stepBefore'] as const) {
+  const stepped = { ...targetLine, pathStyle };
+  renderer.prepare({ ...config, series: [bar, stepped] }, canvas);
+  renderer.prepare({ ...config, series: [stepped, bar] }, canvas);
+}
+// @ts-expect-error A stepped line cannot specify a bar width.
+renderer.prepare({ ...config, series: [bar, { ...targetLine, pathStyle: 'stepAfter', barWidthX: .6 }] }, canvas);
 renderer.prepare({ ...config, series: [{ ...bar, fill: 'red' }, targetLine] }, canvas);
 renderer.prepare({ ...config, series: [targetLine, { ...bar, fill: 'red' }] }, canvas);
 // @ts-expect-error Mixed bars do not support stacking.

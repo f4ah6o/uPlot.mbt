@@ -431,7 +431,8 @@ pub fn Chart::enable_bars(
 
 ///|
 /// Draw one of two shared-axis series as centered solid bars of fixed X
-/// width. The companion series must use linear paths. The index is zero-based.
+/// width. The zero-based bar index must have the default linear path style.
+/// The companion can use a linear or stepped path.
 /// The fill color overrides the bar series color when present.
 pub fn Chart::enable_series_bars(
   self : Chart,
@@ -440,7 +441,7 @@ pub fn Chart::enable_series_bars(
 ) -> Unit raise ChartError {
   guard self.series.length() == 2 &&
     self.bar_half_width is None &&
-    self.path_styles.all(style => style is Linear) &&
+    (self.path_styles.is_empty() || self.path_styles.get(index) is Some(Linear)) &&
     !(self.show_points.get(index) is Some(true)) &&
     !(self.show_isolated_points.get(index) is Some(true)) &&
     !(self.span_gaps.get(index) is Some(true)) &&

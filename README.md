@@ -161,19 +161,19 @@ X の自動範囲は最初と最後の X から幅の半分ずつ外に広げま
 
 ### 実績の棒と目標の折れ線
 
-固定幅の棒 1 系列と通常の折れ線 1 系列の計 2 系列を、同じ X・Y 軸に描画できます。どちらを先に指定してもよく、系列は `series` の順に重なります。次の例では、実績の棒の手前に目標の赤線を描きます。
+固定幅の棒 1 系列と折れ線または階段線 1 系列の計 2 系列を、同じ X・Y 軸に描画できます。どちらを先に指定してもよく、系列は `series` の順に重なります。次の例では、実績の棒の手前に次の時刻まで目標値を保つ赤い階段線を描きます。
 
 ```ts
 import type { MixedBarChartConfig } from './renderer.js';
 
 const series = [
   { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: 0.6 },
-  { color: '#dc3000', width: 3 },
+  { color: '#dc3000', width: 3, pathStyle: 'stepAfter' },
 ] as const;
 const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
 const config: MixedBarChartConfig<typeof series> = {
   width: 400, height: 200, dpr: 1, xAxis: axis, yAxis: axis, series,
-  operations: [{ kind: 'data', x: [1, 2, 3, 4], series: [[4, 9, 12, 6], [8, 8, 8, 8]] }],
+  operations: [{ kind: 'data', x: [1, 2, 3, 4], series: [[4, 9, 7, 6], [3, 3, 8, 8]] }],
 };
 renderer.prepare(config, canvas);
 renderer.create();
@@ -181,7 +181,7 @@ renderer.apply(0);
 renderer.draw();
 ```
 
-混在時の棒には `color`、`width`、`pathStyle: 'bars'`、`barWidthX` を指定します。`fill` を指定すると棒の塗り色を上書きできます。折れ線は `linear` の各オプションを使えます。複数の棒系列、グループ化、積み上げ、自動幅、別々の Y 軸、ステップ線との混在には対応していません。
+混在時の棒には `color`、`width`、`pathStyle: 'bars'`、`barWidthX` を指定します。`fill` を指定すると棒の塗り色を上書きできます。線系列の `pathStyle` は `linear`（既定）、`stepAfter`、`stepBefore` から選べます。複数の棒系列、グループ化、積み上げ、自動幅、別々の Y 軸には対応していません。
 
 `alignSeries` で別々の時刻に採取した棒と折れ線をそろえられます。混在時は棒の値が `undefined` の行を棒の区間検証と端の計算から除外し、共有 X と折れ線のデータはそのまま使います。`null` と 0 は描画を省き、棒の区間は確保します。
 
@@ -449,7 +449,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 - `x_label_format` の `XLabelFormat::UtcUnixSeconds` と `XLabelFormat::UtcUnixSecondsDateTime` は、[X 軸の UTC 時刻ラベル](#x-軸の-utc-時刻ラベル)を有効にします。既定値は `XLabelFormat::Numeric` です。
 
 `Chart::enable_bars(width)` は、単一系列のチャートを[固定幅の棒グラフ](#固定幅の棒グラフ)に切り替えます。既にデータがあれば、現在の表示範囲の指定でレイアウトを計算し直します。
-2 つの折れ線系列のうち 1 系列を棒に切り替えるには `Chart::enable_series_bars(index, width)` を使います。系列番号は 0 始まりで、幅の単位は X のデータ単位です。
+2 つの線系列のうち 1 系列を棒に切り替えるには `Chart::enable_series_bars(index, width)` を使います。系列番号は 0 始まりで、幅の単位は X のデータ単位です。棒に切り替える系列のパスは `Linear`（既定）とし、もう一方の系列には `StepAfter` や `StepBefore` も指定できます。
 
 `Chart::set_series_fill_to(index, baseline)` は、折れ線・階段線の塗りの基準値を変更します。既定値は 0 です。
 棒系列に対して呼び出した場合、系列番号が範囲外の場合、基準値が有限でない場合は、チャートの状態を変更せずに `InvalidSeries` を送出します。

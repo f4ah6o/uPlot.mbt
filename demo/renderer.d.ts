@@ -105,8 +105,7 @@ export interface MixedBarSeriesOptions extends Pick<BarSeriesOptions, 'color' | 
   spanGaps?: never;
 }
 
-export interface MixedLineSeriesOptions extends Omit<SeriesOptions, 'pathStyle'> {
-  pathStyle?: 'linear' | undefined;
+export interface MixedLineSeriesOptions extends SeriesOptions {
   barWidthX?: never;
 }
 
@@ -116,7 +115,7 @@ type MixedSeriesPair =
   | readonly [MixedBarSeriesOptions, MixedLineSeriesOptions]
   | readonly [MixedLineSeriesOptions, MixedBarSeriesOptions];
 
-/** One fixed-width bar and one linear series in back-to-front order. */
+/** One fixed-width bar series and one line series in back-to-front order. */
 export type MixedBarChartConfig<Styles extends readonly MixedSeriesOptions[]> =
   Omit<ChartConfig, 'series'> & {
     series: Styles extends MixedSeriesPair ? Styles : never;

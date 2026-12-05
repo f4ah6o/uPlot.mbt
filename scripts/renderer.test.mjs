@@ -2278,7 +2278,7 @@ for (const target of ['js', 'wasm-gc']) {
       const invalid = [
         { ...config, series: [bar, bar] },
         triple,
-        { ...config, series: ordered(bar, { ...line, pathStyle: 'stepAfter' }) },
+        { ...config, series: ordered(bar, { ...line, pathStyle: 'stepAfter', barWidthX: .6 }) },
         { ...config, series: ordered(bar, { ...line, scale: 'y2' }) },
         { ...config, series: ordered(bar, { ...line, points: { show: true, radius: 22 } }) },
         { ...config, series: ordered(bar, { ...line, points: new Boolean(true) }) },
@@ -2302,6 +2302,66 @@ for (const target of ['js', 'wasm-gc']) {
       renderer.apply(0);
       renderer.draw();
       assert.deepEqual(barFrame(renderer, canvas), prepared);
+    }
+  });
+
+  test(`${target}: mixed stepped target renders and zooms in both declaration orders`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const canvas = new Canvas();
+    const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+    const bars = [4, 9, 7, 6], targets = [3, 3, 8, 8];
+    const red = [220, 48, 0, 255], blue = [20, 113, 218, 255], white = [255, 255, 255, 255];
+    function activate(series, samples) {
+      renderer.prepare(chartConfig({
+        width: 400, height: 200, dpr: 1,
+        xAxis: { ...xAxis, show: false }, yAxis: { ...yAxis, show: false },
+        autoYFromCrossingSegments: true,
+        series, operations: [{ kind: 'data', x: [1, 2, 3, 4], series: samples }],
+      }), canvas);
+      renderer.create();
+      renderer.apply(0);
+      assert.equal(renderer.setView([.5, 4.5], [0, 12]), true);
+      renderer.draw();
+      return canvas.pixels;
+    }
+    function rgba(x, y) {
+      const { left, top, height } = renderer.plotBox();
+      const col = Math.floor(left + renderer.xValToPos(x));
+      const row = Math.floor(top + height * (1 - y / 12));
+      const offset = (row * canvas.width + col) * 4;
+      return [...canvas.pixels.subarray(offset, offset + 4)];
+    }
+    const barPixels = activate([bar], [bars]);
+    for (const [pathStyle, plateau] of [['stepAfter', 3], ['stepBefore', 8]]) {
+      const line = { color: '#dc3000', width: 3, pathStyle };
+      const linePixels = activate([line], [targets]);
+      assert.equal(renderer.setView([2.4, 2.6], null), true);
+      const lineRange = renderer.viewRanges().y_range;
+      for (const barFirst of [true, false]) {
+        const [barIndex, lineIndex] = barFirst ? [0, 1] : [1, 0];
+        if (barFirst) activate([bar, line], [bars, targets]);
+        else activate([line, bar], [targets, bars]);
+        const { paths } = renderer.layout();
+        assert.deepEqual(paths[barIndex], []);
+        assert.ok(paths[lineIndex].length);
+        assert.deepEqual(rgba(2.5, plateau), red);
+        assert.deepEqual(rgba(2.5, 5.5), white);
+        assert.deepEqual(rgba(2, 1), blue);
+        assert.deepEqual(rgba(1.9, 3), barFirst ? red : blue);
+        assert.equal(renderer.setSeriesVisible(barIndex, false), true);
+        renderer.draw();
+        assert.deepEqual(canvas.pixels, linePixels);
+        assert.equal(renderer.setSeriesVisible(barIndex, true), true);
+        assert.equal(renderer.setSeriesVisible(lineIndex, false), true);
+        renderer.draw();
+        assert.deepEqual(canvas.pixels, barPixels);
+        assert.equal(renderer.setSeriesVisible(lineIndex, true), true);
+        // The zoom excludes all bar bands and sample centers.
+        assert.equal(renderer.setView([2.4, 2.6], null), true);
+        assert.deepEqual(renderer.viewRanges().y_range, lineRange);
+      }
     }
   });
 

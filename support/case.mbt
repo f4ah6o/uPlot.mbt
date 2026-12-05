@@ -260,8 +260,8 @@ pub fn Case::parse(text : String) -> Case raise {
       match optional_field(style, "pathStyle") {
         None | Some(String("linear")) => Linear
         Some(String("bars")) if index == bar_series_index => Linear
-        Some(String("stepAfter")) if bar_width_x is None => StepAfter
-        Some(String("stepBefore")) if bar_width_x is None => StepBefore
+        Some(String("stepAfter")) => StepAfter
+        Some(String("stepBefore")) => StepBefore
         _ => raise InvalidFixture("invalid pathStyle")
       }
     })

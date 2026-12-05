@@ -78,6 +78,9 @@ const config = {
 } as const satisfies ChartConfig;
 renderer.prepare(config, canvas);
 renderer.prepare({ ...config, xLabelFormat: 'utcUnixSecondsDateTime' }, canvas);
+renderer.prepare({ ...config, utcTimeTicks: true }, canvas);
+// @ts-expect-error A present utcTimeTicks must be boolean.
+renderer.prepare({ ...config, utcTimeTicks: undefined }, canvas);
 const legacyConfig: ChartConfig = config;
 const legacySeries: readonly SeriesOptions[] = legacyConfig.series;
 const legacyPrepare: LegacyPrepare = renderer.prepare;

@@ -147,6 +147,7 @@ pub struct Chart {
   priv auto_y_from_crossing_segments : Bool
   priv hide_overlapping_x_labels : Bool
   priv x_label_format : XLabelFormat
+  priv utc_time_ticks : Bool
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv line_dashes : Array[LineDash?]
@@ -303,6 +304,7 @@ pub fn Chart::new_with_options(
   auto_y_from_crossing_segments~ : Bool = false,
   hide_overlapping_x_labels~ : Bool = false,
   x_label_format~ : XLabelFormat = Numeric,
+  utc_time_ticks~ : Bool = false,
   fills~ : Array[@canvas.Color?] = [],
   reverse_y~ : Bool = false,
   x_axis_visible~ : Bool = true,
@@ -358,6 +360,7 @@ pub fn Chart::new_with_options(
     path_styles,
     auto_y_from_crossing_segments,
     x_label_format,
+    utc_time_ticks,
     None,
     reverse_y,
     x_axis_visible~,
@@ -381,6 +384,7 @@ pub fn Chart::new_with_options(
     auto_y_from_crossing_segments,
     hide_overlapping_x_labels,
     x_label_format,
+    utc_time_ticks,
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     line_dashes: line_dashes.copy(),
@@ -720,6 +724,7 @@ fn Chart::make_layout(
     self.path_styles,
     self.auto_y_from_crossing_segments,
     self.x_label_format,
+    self.utc_time_ticks,
     bars,
     self.reverse_y,
     x_axis_visible=self.x_axis_visible,
@@ -1087,6 +1092,7 @@ fn build_layout(
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
   x_label_format : XLabelFormat,
+  utc_time_ticks : Bool,
   bars : (Int32, Double)?,
   reverse_y : Bool,
   x_axis_visible~ : Bool,
@@ -1119,11 +1125,22 @@ fn build_layout(
     show_ticks=y_axis_visible,
   )
   let x_ticks = if x_axis_visible {
-    let x_values = linear_ticks(x_range, width, x_axis.spacing)
-    match x_label_format {
-      Numeric => ()
-      UtcUnixSeconds => format_x_ticks_as_utc(x_range, x_values)
-      UtcUnixSecondsDateTime => format_x_ticks_as_utc_date_time(x_values)
+    let time_grid = if utc_time_ticks {
+      utc_minute_hour_ticks(x_range, width, x_axis.spacing, x_label_format)
+    } else {
+      None
+    }
+    let x_values = match time_grid {
+      Some(ticks) => ticks
+      None => {
+        let ticks = linear_ticks(x_range, width, x_axis.spacing)
+        match x_label_format {
+          Numeric => ()
+          UtcUnixSeconds => format_x_ticks_as_utc(x_range, ticks)
+          UtcUnixSecondsDateTime => format_x_ticks_as_utc_date_time(ticks)
+        }
+        ticks
+      }
     }
     x_values.map(tick => {
       value: tick.value,

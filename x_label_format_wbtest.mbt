@@ -166,7 +166,8 @@ test "UTC date-time ticks follow Gregorian day, month and year boundaries" {
 test "UTC date-time fallback never truncates or mixes unsupported ticks" {
   for
     invalid in [
-      -62167219201.0, 253402300800.0, -0.5, 0.5, @double.infinity, @double.not_a_number,
+      -62167219201.0, 253402300799.5, 253402300800.0, -0.5, 0.5, @double.infinity,
+      @double.not_a_number,
     ] {
     let ticks : Array[Tick] = [
       { value: -1, label: "first", },

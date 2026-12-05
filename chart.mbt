@@ -473,7 +473,7 @@ fn Chart::configure_bars(
     half > 0 else {
     raise InvalidSeries
   }
-  validate_bands(self.x, half)
+  self.validate_bar_data(self.x, self.values, index, half)
   let next = self.make_layout(
     self.size,
     self.x,
@@ -564,7 +564,7 @@ fn Chart::replace_data(
     }
   }
   if self.bar_half_width is Some(half) {
-    validate_bands(x, half)
+    self.validate_bar_data(x, values, self.bar_series_index, half)
   }
   let next = self.make_layout(
     self.size,
@@ -784,11 +784,16 @@ fn bar_contact_spacing(
 }
 
 ///|
-fn bar_left_edge(x : Array[Double], index : Int32, half : Double) -> Double {
+fn bar_left_edge(
+  x : Array[Double],
+  index : Int32,
+  half : Double,
+  previous_index~ : Int32 = index - 1,
+) -> Double {
   let center = x[index]
   let left = center - half
-  guard index > 0 else { return left }
-  let previous = x[index - 1]
+  guard previous_index >= 0 else { return left }
+  let previous = x[previous_index]
   let right = previous + half
   guard left != right &&
     left < center &&
@@ -818,11 +823,36 @@ fn bar_left_edge(x : Array[Double], index : Int32, half : Double) -> Double {
 }
 
 ///|
-fn validate_bands(x : Array[Double], half : Double) -> Unit raise ChartError {
+fn Chart::validate_bar_data(
+  self : Chart,
+  x : Array[Double],
+  values : Array[Array[Sample]],
+  index : Int32,
+  half : Double,
+) -> Unit raise ChartError {
+  if self.series.length() == 2 {
+    validate_bands(x, half, mixed_samples=values[index])
+  } else {
+    validate_bands(x, half)
+  }
+}
+
+///|
+fn validate_bands(
+  x : Array[Double],
+  half : Double,
+  mixed_samples? : Array[Sample],
+) -> Unit raise ChartError {
   let width = half * 2.0
+  let mut previous_index = -1
   let mut previous_right = @double.neg_infinity
   for index, center in x {
-    let left = bar_left_edge(x, index, half)
+    // Undefined in a mixed chart leaves the slot to the line. Null and
+    // zero still reserve the interval even though they paint nothing.
+    if mixed_samples is Some(samples) && samples[index] is Undefined {
+      continue
+    }
+    let left = bar_left_edge(x, index, half, previous_index~)
     let right = center + half
     guard left.is_finite() &&
       right.is_finite() &&
@@ -833,12 +863,13 @@ fn validate_bands(x : Array[Double], half : Double) -> Unit raise ChartError {
     }
     // At coarse precision even equal rounded edges can mask a material
     // shortfall in center spacing. Exact center spacing passes at any scale.
-    if index > 0 &&
+    if previous_index >= 0 &&
       previous_right == left &&
-      center - x[index - 1] < width &&
-      !bar_contact_spacing(x[index - 1], center, half) {
+      center - x[previous_index] < width &&
+      !bar_contact_spacing(x[previous_index], center, half) {
       raise InvalidData
     }
+    previous_index = index
     previous_right = right
   }
 }
@@ -849,14 +880,22 @@ fn bar_y_bounds(
   samples : Array[Sample],
   half : Double,
   range : Range,
+  mixed~ : Bool = false,
 ) -> Range? {
   let mut min = 0.0
   let mut max = 0.0
+  let mut previous_index = -1
   for index, center in x {
-    if bar_left_edge(x, index, half) >= range.max {
+    let sample = samples[index]
+    if mixed && sample is Undefined {
+      continue
+    }
+    let left = bar_left_edge(x, index, half, previous_index~)
+    if left >= range.max {
       break
     }
-    if center + half > range.min && samples[index] is Value(y) && y != 0 {
+    previous_index = index
+    if center + half > range.min && sample is Value(y) && y != 0 {
       min = min_num(min, y)
       max = max_num(max, y)
     }
@@ -980,7 +1019,13 @@ fn y_layout(
       let bar_index = if bars is Some((index, _)) { index } else { -1 }
       let bar_bounds = match bars {
         Some((index, half)) if series_visible[index] =>
-          bar_y_bounds(x, values[index], half, x_range)
+          bar_y_bounds(
+            x,
+            values[index],
+            half,
+            x_range,
+            mixed=values.length() == 2,
+          )
         _ => None
       }
       let line_bounds = match

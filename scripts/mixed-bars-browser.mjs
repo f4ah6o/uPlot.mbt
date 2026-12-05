@@ -121,4 +121,121 @@ export async function checkBrowserMixedBars(browser, url) {
       await page.close();
     }
   }
+  await checkBrowserSparseMixedBars(browser, url);
+}
+
+export async function checkBrowserSparseMixedBars(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const frames = await page.evaluate(async () => {
+      const { alignSeries, loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .8 };
+      const line = { color: '#dc3000', width: 3 };
+      const axis = { show: false, title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
+      const inputs = [
+        { x: [0, 2, 4], y: [4, 11, 6] },
+        { x: [0, .25, 2.25, 4.25], y: [8, 8, 8, 8] },
+      ];
+      const width = 400, height = 200;
+      const xView = [-.5, 4.7], yView = [0, 14];
+      const blue = '20,113,218,255', red = '220,48,0,255', white = '255,255,255,255';
+      const frames = { js: [], 'wasm-gc': [] };
+      function check(actual, expected, label) {
+        if (actual !== expected) throw Error(`${label}: ${actual}, expected ${expected}`);
+      }
+      for (const order of [[0, 1], [1, 0]]) {
+        const barIndex = order.indexOf(0), lineIndex = order.indexOf(1);
+        const ordered = items => order.map(i => items[i]);
+        const { x, series } = alignSeries(ordered(inputs));
+        const crossing = barIndex === 0 ? red : blue;
+        const probes = [[2.2, 4, blue], [1, 4, white], [1, 8, red], [2.2, 8, crossing]];
+        const upstream = new uPlot({
+          width, height, pxAlign: 0, padding: [12, 12, 12, 12],
+          axes: [{ show: false }, { show: false }], scales: { x: { time: false } },
+          cursor: { show: false }, legend: { show: false },
+          series: [{}, ...ordered([
+            { stroke: null, width: 0, fill: bar.color, points: { show: false }, paths: uPlot.paths.bars({
+              size: [1, Infinity, 0],
+              disp: { x0: { unit: 1, values: () => x.map(v => v - .4) },
+                size: { unit: 1, values: () => .8 } },
+            }) },
+            { stroke: line.color, width: line.width, points: { show: false } },
+          ])],
+        }, [x, ...series], document.querySelector('#upstream'));
+        try {
+          upstream.batch(() => {
+            upstream.setScale('x', { min: xView[0], max: xView[1] });
+            upstream.setScale('y', { min: yView[0], max: yView[1] });
+          });
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          for (const [x, y, color] of probes) {
+            const pixel = upstream.ctx.getImageData(
+              Math.floor(upstream.valToPos(x, 'x', true)),
+              Math.floor(upstream.valToPos(y, 'y', true)), 1, 1,
+            ).data;
+            check(pixel.join(), color === white ? '0,0,0,0' : color, 'upstream sparse pixel');
+          }
+        } finally {
+          upstream.destroy();
+        }
+        for (const backend of ['js', 'wasm-gc']) {
+          const renderer = await loadRenderer(backend, font);
+          const canvas = document.createElement('canvas');
+          try {
+            renderer.prepare({
+              width, height, dpr: 1, xAxis: axis, yAxis: axis,
+              series: ordered([bar, line]), operations: [],
+            }, canvas);
+            renderer.create();
+            check(renderer.setData([0, 2, 4], ordered([[4, 11, 6], [8, 8, 8]])), true, 'dense control');
+            check(renderer.setData(x, series), true, 'aligned sparse update');
+            const [rawX, samples] = renderer.sampleAt(1);
+            check(rawX, .25, 'raw line-only X');
+            check(samples[barIndex], undefined, 'raw absent bar');
+            check(samples[lineIndex], 8, 'raw line sample');
+            const position = renderer.xValToPos(.25);
+            check(renderer.nearestXSample(position).join(), '1,0.25', 'nearest shared X');
+            check(renderer.nearestSeriesSample(lineIndex, position, 0).join(), '1,0.25,8', 'nearest line sample');
+            check(renderer.setView(xView, yView), true, 'explicit view');
+            renderer.draw();
+            function probe(x, y) {
+              const { plot, x_range: xr, y_range: yr } = renderer.layout();
+              return canvas.getContext('2d').getImageData(
+                Math.floor(plot.left + (x - xr.min) / (xr.max - xr.min) * plot.width),
+                Math.floor(plot.top + (yr.max - y) / (yr.max - yr.min) * plot.height), 1, 1,
+              ).data.join();
+            }
+            for (const [x, y, color] of probes) check(probe(x, y), color, backend);
+            frames[backend].push(canvas.toDataURL());
+            check(renderer.setView([2.1, 2.6], null), true, 'side-crossing zoom');
+            const { y_range: range } = renderer.viewRanges();
+            check(range.min <= 0 && range.max >= 11, true, 'side-crossing auto Y');
+            renderer.draw();
+            check(probe(2.2, 4), blue, 'clipped bar');
+            check(probe(2.5, 4), white, 'gap after bar edge');
+            check(probe(2.5, 8), red, 'zoomed line');
+            const before = canvas.toDataURL();
+            const layout = JSON.stringify(renderer.layout());
+            const invalid = series.map(samples => samples.slice());
+            invalid[barIndex][3] = 9;
+            check(renderer.setData(x, invalid), false, 'occupied overlap');
+            renderer.draw();
+            check(canvas.toDataURL() === before, true, 'rejected update pixels');
+            check(JSON.stringify(renderer.layout()), layout, 'rejected update layout');
+            check(renderer.sampleAt(3)[1][barIndex], undefined, 'rejected update raw rows');
+            frames[backend].push(before);
+          } finally {
+            renderer.destroy();
+          }
+        }
+      }
+      return frames;
+    });
+    assert.deepEqual(frames.js, frames['wasm-gc']);
+    console.log('PASS pinned Chromium aligned mixed bars: upstream, JS and WasmGC in both orders');
+  } finally {
+    await page.close();
+  }
 }

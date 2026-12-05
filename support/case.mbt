@@ -216,9 +216,6 @@ pub fn Case::parse(text : String) -> Case raise {
       guard bar_width_x is None else {
         raise InvalidFixture("only one bar series is supported")
       }
-      guard styles.length() <= 2 else {
-        raise InvalidFixture("mixed charts require one bar and one line series")
-      }
       let width = number(field(style, "barWidthX"))
       guard width.is_finite() && width / 2.0 > 0 else {
         raise InvalidFixture("invalid barWidthX")

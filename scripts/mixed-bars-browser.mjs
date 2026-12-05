@@ -122,6 +122,7 @@ export async function checkBrowserMixedBars(browser, url) {
     }
   }
   await checkBrowserSparseMixedBars(browser, url);
+  await checkBrowserMixedZeroBarRanges(browser, url);
 }
 
 export async function checkBrowserSparseMixedBars(browser, url) {
@@ -235,6 +236,114 @@ export async function checkBrowserSparseMixedBars(browser, url) {
     });
     assert.deepEqual(frames.js, frames['wasm-gc']);
     console.log('PASS pinned Chromium aligned mixed bars: upstream, JS and WasmGC in both orders');
+  } finally {
+    await page.close();
+  }
+}
+
+export async function checkBrowserMixedZeroBarRanges(browser, url) {
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  try {
+    await page.goto(url + '/scripts/oracle.html');
+    const ranges = await page.evaluate(async () => {
+      const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+      const font = await loadFont();
+      const x = [1, 2, 3, 4];
+      const zoom = [2, 4];
+      const target = [75, 80, 85, 90];
+      const cases = {
+        zeros: [5, 0, 0, 0],
+        sparseZero: [5, undefined, 0, null],
+        missing: [5, null, null, null],
+        nonzero: [5, 1, 0, 0],
+      };
+      const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+      const line = { color: '#dc3000', width: 3 };
+      const axis = { show: false, title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
+      const width = 400, height = 200;
+      const waitForFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const pair = ({ min, max }) => [min, max];
+      const result = { upstream: {} };
+      for (const [name, bars] of Object.entries(cases)) {
+        const chart = new uPlot({
+          width, height, padding: [12, 12, 12, 12],
+          axes: [{ show: false }, { show: false }],
+          cursor: { show: false }, legend: { show: false },
+          scales: {
+            x: { time: false },
+            y: { range: (_chart, min, max) => uPlot.rangeNum(min, max, .1, true) },
+          },
+          series: [
+            {},
+            { stroke: null, fill: bar.color, width: 0, points: { show: false }, paths: uPlot.paths.bars({
+              size: [1, Infinity, 0],
+              disp: { x0: { unit: 1, values: () => x.map(v => v - .3) },
+                size: { unit: 1, values: () => .6 } },
+            }) },
+            { stroke: line.color, width: line.width, points: { show: false } },
+          ],
+        }, [x, bars, target], document.querySelector('#upstream'));
+        try {
+          await waitForFrame();
+          if (name === 'zeros') result.upstream.full = pair(chart.scales.y);
+          chart.setScale('x', { min: zoom[0], max: zoom[1] });
+          await waitForFrame();
+          result.upstream[name] = pair(chart.scales.y);
+          if (name === 'zeros') {
+            chart.setSeries(1, { show: false });
+            await waitForFrame();
+            result.upstream.hidden = pair(chart.scales.y);
+            chart.setSeries(1, { show: true });
+            await waitForFrame();
+            result.upstream.reshown = pair(chart.scales.y);
+          }
+        } finally {
+          chart.destroy();
+        }
+      }
+      for (const backend of ['js', 'wasm-gc']) {
+        const renderer = await loadRenderer(backend, font);
+        const readRange = () => pair(renderer.viewRanges().y_range);
+        result[backend] = {};
+        try {
+          renderer.prepare({
+            width, height, dpr: 1, xAxis: axis, yAxis: axis, series: [bar, line], operations: [],
+          }, document.createElement('canvas'));
+          renderer.create();
+          for (const [name, bars] of Object.entries(cases)) {
+            if (!renderer.setData(x, [bars, target])) throw Error(`${backend} rejected ${name}`);
+            if (name === 'zeros') {
+              if (!renderer.setView([x[0], x.at(-1)], null)) throw Error(`${backend} rejected full view`);
+              result[backend].full = readRange();
+            }
+            if (!renderer.setView(zoom, null)) throw Error(`${backend} rejected zoom`);
+            result[backend][name] = readRange();
+            if (name === 'zeros') {
+              if (!renderer.setSeriesVisible(0, false)) throw Error(`${backend} rejected hide`);
+              result[backend].hidden = readRange();
+              if (!renderer.setSeriesVisible(0, true)) throw Error(`${backend} rejected reshow`);
+              result[backend].reshown = readRange();
+            }
+            if (name === 'sparseZero') {
+              const raw = [1, 2, 3].map(i => renderer.sampleAt(i)[1][0]);
+              if (raw[0] !== undefined || raw[1] !== 0 || raw[2] !== null) {
+                throw Error(`${backend} lost undefined, zero, or null`);
+              }
+            }
+          }
+        } finally {
+          renderer.destroy();
+        }
+      }
+      return result;
+    });
+    const expected = {
+      full: [0, 99], zeros: [0, 99], hidden: [79, 91], reshown: [0, 99],
+      sparseZero: [0, 99], missing: [79, 91], nonzero: [0, 99],
+    };
+    console.log('Mixed zero bar Y scales:', JSON.stringify(ranges));
+    assert.deepEqual(ranges, { upstream: expected, js: expected, 'wasm-gc': expected });
+    console.log('PASS pinned Chromium mixed zero bar Auto Y: upstream, JS and WasmGC');
   } finally {
     await page.close();
   }

@@ -357,13 +357,20 @@ fn Chart::draw_series_fill(
   }
 
   if bar_width is Some(half) {
+    let mixed = self.series.length() == 2
+    let mut previous_index = -1
     for row, center in self.x {
-      let left = bar_left_edge(self.x, row, half)
+      let sample = self.values[index][row]
+      if mixed && sample is Undefined {
+        continue
+      }
+      let left = bar_left_edge(self.x, row, half, previous_index~)
       if left >= x_range.max {
         break
       }
+      previous_index = row
       let right = center + half
-      if right > x_range.min && self.values[index][row] is Value(y) && y != 0 {
+      if right > x_range.min && sample is Value(y) && y != 0 {
         segment({ x: left, y, }, { x: right, y, })
       }
     }

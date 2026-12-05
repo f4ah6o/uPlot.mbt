@@ -157,3 +157,175 @@ test "enabling bars on a three-line chart leaves it unchanged" {
     @json.ToJson::to_json(before),
   )
 }
+
+///|
+test "aligned mixed bars keep line-only rows and draw side-crossing bars" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let axis = Axis::new("", 40, 50)
+  let bar = { color: @canvas.Color::rgb(20, 113, 218), width: 2, }
+  let line = { color: @canvas.Color::rgb(220, 48, 0), width: 3, }
+  let bars = { x: [0.0, 2.0, 4.0], values: [Value(4), Value(11), Value(6)], }
+  let target = {
+    x: [0.0, 0.25, 2.25, 4.25],
+    values: [Value(8), Value(8), Value(8), Value(8)],
+  }
+  for bar_index in [0, 1] {
+    let line_index = 1 - bar_index
+    let (styles, inputs) = if bar_index == 0 {
+      ([bar, line], [bars, target])
+    } else {
+      ([line, bar], [target, bars])
+    }
+    let chart = Chart::new_with_options(
+      400,
+      200,
+      1,
+      axis,
+      axis,
+      styles,
+      font,
+      x_axis_visible=false,
+      y_axis_visible=false,
+      auto_y_from_crossing_segments=true,
+    )
+    let aligned = align_series(inputs)
+    // Converting loaded data and replacing data both validate occupied bands.
+    chart.set_data(aligned.x, aligned.series)
+    chart.enable_series_bars(bar_index, 0.8)
+    chart.set_data(aligned.x, aligned.series)
+    let raw = if bar_index == 0 {
+      [Undefined, Value(8)]
+    } else {
+      [Value(8), Undefined]
+    }
+    assert_true(chart.sample_at(1) == Some((0.25, raw)))
+    let pos = chart.val_to_pos(0.25, X)
+    assert_eq(chart.nearest_x_sample(pos), Some((1, 0.25)))
+    assert_eq(
+      chart.nearest_series_sample(line_index, pos, 0),
+      Some((1, 0.25, 8.0)),
+    )
+    fn assert_pixels(
+      probes : Array[(Double, Double, Array[Int32])],
+    ) -> Unit raise {
+      let layout = chart.layout()
+      let raster = chart.draw()
+      for (x, y, expected) in probes {
+        let col = x_position(layout.plot, layout.x_range, x).floor().to_int()
+        let row = y_position(layout.plot, layout.y_range, y, reverse_y=false)
+          .floor()
+          .to_int()
+        let offset = (row * raster.width + col) * 4
+        assert_eq(
+          Array::makei(3, i => raster.pixels[offset + i].to_int()),
+          expected,
+        )
+      }
+    }
+    let blue = [20, 113, 218]
+    let red = [220, 48, 0]
+    let white = [255, 255, 255]
+    assert_pixels([(2.2, 4.0, blue), (1.0, 4.0, white), (1.0, 8.0, red)])
+    chart.set_view(Explicit({ min: 2.1, max: 2.6, }), Auto)
+    let before = chart.layout()
+    assert_true(before.y_range.min <= 0 && before.y_range.max >= 11)
+    assert_pixels([(2.2, 4.0, blue), (2.5, 4.0, white), (2.5, 8.0, red)])
+    let pixels = chart.draw().pixels
+    for reserved in [Value(9), Null, Value(0)] {
+      let invalid = aligned.series.map(samples => samples.copy())
+      invalid[bar_index][3] = reserved
+      let rejected = try {
+        chart.set_data(aligned.x, invalid)
+        false
+      } catch {
+        InvalidData => true
+        _ => false
+      }
+      assert_true(rejected)
+    }
+    assert_true(
+      chart.sample_at(3) == Some((2.25, aligned.series.map(col => col[3]))),
+    )
+    assert_eq(
+      @json.ToJson::to_json(chart.layout()),
+      @json.ToJson::to_json(before),
+    )
+    assert_true(chart.draw().pixels == pixels)
+  }
+}
+
+///|
+test "mixed sparse bar contact survives long runs of line-only rows" {
+  let gaps = 50_000
+  let x = Array::makei(gaps + 2, i => {
+    if i == gaps + 1 {
+      0.6
+    } else {
+      0.5 + 0.1 * i.to_double() / (gaps + 1).to_double()
+    }
+  })
+  let bars = Array::make(gaps + 2, Undefined)
+  bars[0] = Value(1)
+  bars[gaps + 1] = Value(80)
+  let half = 0.05
+  let contact = x[0] + half
+  let raw_left = x[gaps + 1] - half
+  assert_true(raw_left < contact)
+  validate_bands(x, half, mixed_samples=bars)
+  assert_true(
+    bar_y_bounds(x, bars, half, { min: raw_left, max: contact, }, mixed=true) ==
+    Some({ min: 0, max: 1, }),
+  )
+  assert_true(
+    bar_y_bounds(x, bars, half, { min: contact, max: 0.6, }, mixed=true) ==
+    Some({ min: 0, max: 80, }),
+  )
+  // Magnify the rounded edge difference so a missed snap in drawing
+  // would paint the tall bar across the viewport.
+  let axis = Axis::new("", 40, 50)
+  let style = { color: @canvas.Color::rgb(20, 113, 218), width: 2, }
+  let chart = Chart::new_with_options(
+    320,
+    160,
+    1,
+    axis,
+    axis,
+    [style, style],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    x_axis_visible=false,
+    y_axis_visible=false,
+  )
+  chart.enable_series_bars(0, half * 2.0)
+  chart.set_data(x, [bars, Array::make(gaps + 2, Value(3))])
+  assert_true(chart.set_series_visible(1, false))
+  chart.set_view(
+    Explicit({ min: raw_left, max: contact, }),
+    Explicit({ min: 0, max: 100, }),
+  )
+  let sparse_pixels = chart.draw().pixels
+  chart.set_data_preserving_view([0.5, 0.6], [
+    [Value(1), Value(80)],
+    [Value(3), Value(3)],
+  ])
+  assert_true(chart.draw().pixels == sparse_pixels)
+  try {
+    validate_bands(x, half)
+    fail("standalone slots accepted overlapping timestamps")
+  } catch {
+    InvalidData => ()
+    _ => fail("unexpected standalone validation error")
+  }
+  for last in [0.5, 0.54] {
+    try {
+      validate_bands([0.5, 0.5, last], half, mixed_samples=[
+        Value(1),
+        Undefined,
+        Value(2),
+      ])
+      fail("duplicate or overlapping occupied bands accepted")
+    } catch {
+      InvalidData => ()
+      _ => fail("unexpected mixed validation error")
+    }
+  }
+}

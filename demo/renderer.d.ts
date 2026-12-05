@@ -97,6 +97,31 @@ export interface BarChartConfig extends Omit<ChartConfig, 'series'> {
   series: readonly [BarSeriesOptions];
 }
 
+export interface MixedBarSeriesOptions extends Pick<BarSeriesOptions, 'color' | 'width' | 'pathStyle' | 'barWidthX' | 'fill'> {
+  dash?: never;
+  fillTo?: never;
+  points?: never;
+  showIsolatedPoints?: never;
+  spanGaps?: never;
+}
+
+export interface MixedLineSeriesOptions extends Omit<SeriesOptions, 'pathStyle'> {
+  pathStyle?: 'linear' | undefined;
+  barWidthX?: never;
+}
+
+type MixedSeriesOptions = MixedBarSeriesOptions | MixedLineSeriesOptions;
+
+type MixedSeriesPair =
+  | readonly [MixedBarSeriesOptions, MixedLineSeriesOptions]
+  | readonly [MixedLineSeriesOptions, MixedBarSeriesOptions];
+
+/** One fixed-width bar and one linear series in back-to-front order. */
+export type MixedBarChartConfig<Styles extends readonly MixedSeriesOptions[]> =
+  Omit<ChartConfig, 'series'> & {
+    series: Styles extends MixedSeriesPair ? Styles : never;
+  };
+
 export interface SetDataOptions {
   preserveView?: boolean;
   readonly [key: string | symbol]: unknown;
@@ -181,6 +206,13 @@ export interface BarRenderer extends Renderer {
   prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
 }
 
+export interface MixedBarRenderer extends BarRenderer {
+  /** Borrow a canvas and copy the mixed chart configuration. */
+  prepare(config: MixedBarChartConfig<MixedSeriesPair>, canvas: HTMLCanvasElement): void;
+  prepare(config: BarChartConfig, canvas: HTMLCanvasElement): void;
+  prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
+}
+
 export const fontUrl: string;
 export function loadFont(): Promise<Uint8Array & { readonly buffer: ArrayBuffer }>;
-export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<BarRenderer>;
+export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<MixedBarRenderer>;

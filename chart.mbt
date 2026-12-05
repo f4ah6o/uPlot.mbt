@@ -150,6 +150,7 @@ pub struct Chart {
   priv span_gaps : Array[Bool]
   priv path_styles : Array[PathStyle]
   priv line_dashes : Array[LineDash?]
+  priv mut bar_series_index : Int32
   priv mut bar_half_width : Double?
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
@@ -383,6 +384,7 @@ pub fn Chart::new_with_options(
     span_gaps: span_gaps.copy(),
     path_styles: path_styles.copy(),
     line_dashes: line_dashes.copy(),
+    bar_series_index: 0,
     bar_half_width: None,
     fills: fills.copy(),
     fill_baselines: Array::make(series.length(), 0.0),
@@ -400,13 +402,13 @@ pub fn Chart::new_with_options(
 
 ///|
 /// Set the finite Y baseline for a line or step series fill.
-/// A bar chart, invalid series index, or non-finite baseline raises InvalidSeries.
+/// A bar series, invalid series index, or non-finite baseline raises InvalidSeries.
 pub fn Chart::set_series_fill_to(
   self : Chart,
   index : Int32,
   baseline : Double,
 ) -> Unit raise ChartError {
-  guard self.bar_half_width is None &&
+  guard self.bar_width_at(index) is None &&
     index >= 0 &&
     index < self.series.length() &&
     baseline.is_finite() else {
@@ -423,10 +425,50 @@ pub fn Chart::enable_bars(
   self : Chart,
   width : Double,
 ) -> Unit raise ChartError {
+  guard self.series.length() == 1 else { raise InvalidSeries }
+  self.configure_bars(0, width)
+}
+
+///|
+/// Draw one of two shared-axis series as centered solid bars of fixed X
+/// width. The companion series must use linear paths. The index is zero-based.
+/// The fill color overrides the bar series color when present.
+pub fn Chart::enable_series_bars(
+  self : Chart,
+  index : Int32,
+  width : Double,
+) -> Unit raise ChartError {
+  guard self.series.length() == 2 &&
+    self.bar_half_width is None &&
+    self.path_styles.all(style => style is Linear) &&
+    !(self.show_points.get(index) is Some(true)) &&
+    !(self.show_isolated_points.get(index) is Some(true)) &&
+    !(self.span_gaps.get(index) is Some(true)) &&
+    self.fill_baselines.get(index) is Some(0.0) else {
+    raise InvalidSeries
+  }
+  self.configure_bars(index, width)
+}
+
+///|
+fn Chart::bar_width_at(self : Chart, index : Int32) -> Double? {
+  if self.bar_series_index == index {
+    self.bar_half_width
+  } else {
+    None
+  }
+}
+
+///|
+fn Chart::configure_bars(
+  self : Chart,
+  index : Int32,
+  width : Double,
+) -> Unit raise ChartError {
   let half = width / 2.0
-  guard self.series.length() == 1 &&
-    self.series[0].width > 0 &&
-    !self.line_dashes.any(dash => dash is Some(_)) &&
+  guard self.series.get(index) is Some(style) &&
+    style.width > 0 &&
+    !(self.line_dashes.get(index) is Some(Some(_))) &&
     width.is_finite() &&
     half > 0 else {
     raise InvalidSeries
@@ -439,8 +481,9 @@ pub fn Chart::enable_bars(
     self.x_view,
     self.y_view,
     self.series_visible,
-    bar_half_width=Some(half),
+    bars=Some((index, half)),
   )
+  self.bar_series_index = index
   self.bar_half_width = Some(half)
   self.current = next
 }
@@ -461,13 +504,13 @@ pub fn Chart::set_tick_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
 
 ///|
 /// Toggle marks for actual samples of a line series. Returns false for an
-/// invalid series index or a bar chart.
+/// invalid series index or a bar series.
 pub fn Chart::set_series_points(
   self : Chart,
   index : Int32,
   show : Bool,
 ) -> Bool {
-  guard self.bar_half_width is None &&
+  guard self.bar_width_at(index) is None &&
     index >= 0 &&
     index < self.show_points.length() else {
     return false
@@ -656,7 +699,9 @@ fn Chart::make_layout(
   x_view : Domain,
   y_view : Domain,
   series_visible : Array[Bool],
-  bar_half_width~ : Double? = self.bar_half_width,
+  bars~ : (Int32, Double)? = self.bar_half_width.map(half => {
+    (self.bar_series_index, half)
+  }),
 ) -> Layout raise ChartError {
   build_layout(
     size.plot,
@@ -674,7 +719,7 @@ fn Chart::make_layout(
     self.path_styles,
     self.auto_y_from_crossing_segments,
     self.x_label_format,
-    bar_half_width,
+    bars,
     self.reverse_y,
     x_axis_visible=self.x_axis_visible,
     y_axis_visible=self.y_axis_visible,
@@ -829,10 +874,11 @@ fn visible_y_bounds(
   values : Array[Array[Sample]],
   series_visible : Array[Bool],
   range : Range,
+  bar_index : Int32,
 ) -> Range? {
   let mut bounds : Range? = None
   for series_index, series in values {
-    if !series_visible[series_index] {
+    if series_index == bar_index || !series_visible[series_index] {
       continue
     }
     for index, value in series {
@@ -864,10 +910,11 @@ fn crossing_y_bounds(
   range : Range,
   span_gaps : Array[Bool],
   path_styles : Array[PathStyle],
+  bar_index : Int32,
 ) -> Range? {
   let mut bounds : Range? = None
   for series_index, series in values {
-    if !series_visible[series_index] {
+    if series_index == bar_index || !series_visible[series_index] {
       continue
     }
     let span = !span_gaps.is_empty() && span_gaps[series_index]
@@ -924,24 +971,34 @@ fn y_layout(
   span_gaps : Array[Bool],
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
-  bar_half_width : Double?,
+  bars : (Int32, Double)?,
   show_ticks~ : Bool,
 ) -> (Range, Array[Tick]) raise ChartError {
   let range = match y_view {
     Explicit(range) => range
     Auto => {
-      let bounds = match bar_half_width {
-        Some(half) if series_visible[0] =>
-          bar_y_bounds(x, values[0], half, x_range)
-        Some(_) => None
-        None =>
-          match visible_y_bounds(x, values, series_visible, x_range) {
-            None if auto_y_from_crossing_segments =>
-              crossing_y_bounds(
-                x, values, series_visible, x_range, span_gaps, path_styles,
-              )
-            bounds => bounds
-          }
+      let bar_index = if bars is Some((index, _)) { index } else { -1 }
+      let bar_bounds = match bars {
+        Some((index, half)) if series_visible[index] =>
+          bar_y_bounds(x, values[index], half, x_range)
+        _ => None
+      }
+      let line_bounds = match
+        visible_y_bounds(x, values, series_visible, x_range, bar_index) {
+        None if auto_y_from_crossing_segments =>
+          crossing_y_bounds(
+            x, values, series_visible, x_range, span_gaps, path_styles, bar_index,
+          )
+        bounds => bounds
+      }
+      let bounds = match (bar_bounds, line_bounds) {
+        (Some(bar), Some(line)) =>
+          Some({
+            min: min_num(bar.min, line.min),
+            max: max_num(bar.max, line.max),
+          })
+        (Some(bar), None) => Some(bar)
+        (None, line) => line
       }
       match bounds {
         None => { min: 0, max: 100, }
@@ -978,15 +1035,16 @@ fn build_layout(
   path_styles : Array[PathStyle],
   auto_y_from_crossing_segments : Bool,
   x_label_format : XLabelFormat,
-  bar_half_width : Double?,
+  bars : (Int32, Double)?,
   reverse_y : Bool,
   x_axis_visible~ : Bool,
   y_axis_visible~ : Bool,
 ) -> Layout raise ChartError {
   let x_range = match x_view {
     Auto =>
-      match bar_half_width {
-        Some(half) if !x.is_empty() =>
+      match bars {
+        Some((index, half)) if !x.is_empty() &&
+          (series_visible[index] || values.length() == 1) =>
           { min: x[0] - half, max: x[x.length() - 1] + half, }
         _ => auto_x(x)
       }
@@ -1005,7 +1063,7 @@ fn build_layout(
     span_gaps,
     path_styles,
     auto_y_from_crossing_segments,
-    bar_half_width,
+    bars,
     show_ticks=y_axis_visible,
   )
   let x_ticks = if x_axis_visible {
@@ -1035,7 +1093,10 @@ fn build_layout(
     []
   }
   let paths = values.mapi((index, samples) => {
-    guard bar_half_width is None && series_visible[index] else { return [] }
+    guard !(bars is Some((bar_index, _)) && index == bar_index) &&
+      series_visible[index] else {
+      return []
+    }
     series_paths(
       x,
       samples,

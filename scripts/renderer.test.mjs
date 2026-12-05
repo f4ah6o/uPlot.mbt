@@ -2247,6 +2247,127 @@ function barFrame(renderer, canvas) {
 }
 
 for (const target of ['js', 'wasm-gc']) {
+  test(`${target}: mixed bar prepare validates both declaration orders before allocation`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+    const line = { color: '#dc3000', width: 3 };
+    for (const reverse of [false, true]) {
+      const ordered = (bars, lines) => reverse ? [lines, bars] : [bars, lines];
+      const config = chartConfig({
+        series: ordered(bar, line),
+        operations: [{ kind: 'data', x: [1, 2, 3, 4], series: ordered([4, 9, 12, 6], [8, 8, 8, 8]) }],
+      });
+      const canvas = new Canvas();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.draw();
+      const prepared = barFrame(renderer, canvas);
+      assert.deepEqual(prepared.layout.paths[reverse ? 1 : 0], []);
+      assert.ok(prepared.layout.paths[reverse ? 0 : 1].length);
+      assert.equal(renderer.setView([1.1, 3.3], [0, 10]), true);
+      renderer.draw();
+      const active = barFrame(renderer, canvas);
+      const triple = {
+        ...config,
+        series: [...config.series, line],
+        operations: [{ ...config.operations[0], series: [...config.operations[0].series, [5, 6, 7, 8]] }],
+      };
+      const invalid = [
+        { ...config, series: [bar, bar] },
+        triple,
+        { ...config, series: ordered(bar, { ...line, pathStyle: 'stepAfter' }) },
+        { ...config, series: ordered(bar, { ...line, scale: 'y2' }) },
+        { ...config, series: ordered(bar, { ...line, points: { show: true, radius: 22 } }) },
+        { ...config, series: ordered(bar, { ...line, points: new Boolean(true) }) },
+        { ...config, series: ordered(bar, { ...line, fillTo: new Number(8) }) },
+        ...[{ dash: [6, 4] }, { fillTo: 10 }, { fill: 22 }, { stacked: true },
+          { barWidthX: new Number(.6) }, { points: undefined }].map(option =>
+          ({ ...config, series: ordered({ ...bar, ...option }, line) })),
+        { ...config, operations: [...config.operations, {
+          kind: 'data', x: [1, 1.5], series: [[1, null], [8, 8]],
+        }] },
+      ];
+      const candidate = new Canvas();
+      for (const bad of invalid) {
+        assert.throws(() => renderer.prepare(bad, candidate));
+        assert.equal(candidate.allocations, 0);
+        assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+        renderer.draw();
+        assert.deepEqual(barFrame(renderer, canvas), active);
+      }
+      renderer.create();
+      renderer.apply(0);
+      renderer.draw();
+      assert.deepEqual(barFrame(renderer, canvas), prepared);
+    }
+  });
+
+  test(`${target}: mixed bar fill matches standalone with the line hidden in both orders`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const canvas = new Canvas();
+    const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+    const filled = { ...bar, fill: '#369' };
+    const line = { color: '#dc3000', width: 3 };
+    const bars = [4, 9, 12, 6], targets = [8, 8, 8, 8];
+    function activate(series, samples) {
+      renderer.prepare(chartConfig({
+        series, operations: [{ kind: 'data', x: [1, 2, 3, 4], series: samples }],
+      }), canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.draw();
+      return canvas.pixels;
+    }
+    const defaultFill = activate([bar], [bars]);
+    const customFill = activate([filled], [bars]);
+    assert.notDeepEqual(customFill, defaultFill);
+    for (const lineIndex of [0, 1]) {
+      const visible = lineIndex === 0
+        ? activate([line, filled], [targets, bars])
+        : activate([filled, line], [bars, targets]);
+      assert.notDeepEqual(visible, customFill);
+      assert.equal(renderer.setSeriesVisible(lineIndex, false), true);
+      renderer.draw();
+      assert.deepEqual(canvas.pixels, customFill);
+    }
+  });
+
+  test(`${target}: standalone line and bar accept arrays with shadowed entries`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const line = { color: '#dc3000', width: 3 };
+    const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+    for (const [style, invalidOption] of [[line, { fillTo: null }], [bar, { barWidthX: 0 }]]) {
+      const config = chartConfig({
+        series: [style], operations: [{ kind: 'data', x: [1, 2, 3, 4], series: [[4, 9, 12, 6]] }],
+      });
+      const canvas = new Canvas();
+      function activate() {
+        renderer.create();
+        renderer.apply(0);
+        renderer.draw();
+        return barFrame(renderer, canvas);
+      }
+      renderer.prepare(config, canvas);
+      const original = activate();
+      renderer.prepare({ ...config, series: Object.assign([style], { entries: 2 }) }, canvas);
+      assert.deepEqual(activate(), original);
+
+      const candidate = new Canvas();
+      const series = Object.assign([{ ...style, ...invalidOption }], { entries: 2 });
+      assert.throws(() => renderer.prepare({ ...config, series }, candidate));
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(barFrame(renderer, canvas), original);
+      assert.deepEqual(activate(), original);
+    }
+  });
+
   test(`${target}: fixed-width bar domains and atomic chart updates`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);

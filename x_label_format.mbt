@@ -1,15 +1,28 @@
 ///|
-fn format_x_ticks_as_utc(range : Range, ticks : Array[Tick]) -> Unit {
-  let width = range.max - range.min
-  if width == 86400 {
-    // TwoDiff recovers the rounding residual for the strict day boundary.
-    let min_virtual = range.max - width
-    let max_virtual = width + min_virtual
-    let err = range.max - max_virtual + (min_virtual - range.min)
-    guard err < 0 else { return }
-  } else {
-    guard width < 86400 else { return }
+const UTC_DATE_MIN : Double = -62167219200.0
+
+///|
+const UTC_DATE_END : Double = 253402300800.0
+
+///|
+fn utc_span_less_than(range : Range, span : Double, boundary : Double) -> Bool {
+  if span != boundary {
+    return span < boundary
   }
+  utc_span_residual(range, span) < 0
+}
+
+///|
+// TwoDiff recovers the rounding residual of max - min.
+fn utc_span_residual(range : Range, span : Double) -> Double {
+  let min_virtual = range.max - span
+  let max_virtual = span + min_virtual
+  range.max - max_virtual + (min_virtual - range.min)
+}
+
+///|
+fn format_x_ticks_as_utc(range : Range, ticks : Array[Tick]) -> Unit {
+  guard utc_span_less_than(range, range.max - range.min, 86400) else { return }
   // Validate the whole viewport before changing any label.
   for tick in ticks {
     let value = tick.value
@@ -50,8 +63,8 @@ fn format_x_ticks_as_utc_date_time(ticks : Array[Tick]) -> Unit {
   for tick in ticks {
     let value = tick.value
     guard value.is_finite() &&
-      value >= -62167219200.0 &&
-      value <= 253402300799.0 &&
+      value >= UTC_DATE_MIN &&
+      value < UTC_DATE_END &&
       value == value.floor() else {
       return
     }
@@ -106,4 +119,109 @@ fn utc_date_time_label(unix_seconds : Int64) -> String {
 fn days_before_year(year : Int32) -> Int32 {
   // Count each leap day in the years 0 through year - 1, including year 0.
   year * 365 + (year + 3) / 4 - (year + 99) / 100 + (year + 399) / 400
+}
+
+///|
+// Fixed minute/hour steps from the pinned upstream time axis. Each divides
+// a UTC day, so the epoch lattice also aligns with every UTC midnight.
+let utc_time_steps : FixedArray[Int64] = [
+  60L, 300L, 600L, 900L, 1800L, 3600L, 7200L, 10800L, 14400L, 21600L, 28800L, 43200L,
+]
+
+///|
+// Decode a positive finite Double as an integer significand times 2^exponent.
+fn positive_double_parts(value : Double) -> (BigInt, Int32) {
+  let bits = value.reinterpret_as_uint64()
+  let exponent = (bits >> 52).to_int()
+  let fraction = bits & 0x000f_ffff_ffff_ffffUL
+  if exponent == 0 {
+    (BigInt::from_uint64(fraction), -1074)
+  } else {
+    (BigInt::from_uint64(fraction | 0x0010_0000_0000_0000UL), exponent - 1075)
+  }
+}
+
+///|
+fn utc_step_fits_spacing(
+  width : Double,
+  seconds : Double,
+  spacing : Double,
+  span : Double,
+  residual : Double,
+) -> Bool {
+  if residual == 0 {
+    let available = width * seconds
+    let required = spacing * span
+    // With an exact span, distinct rounded products preserve their order.
+    if available != required {
+      return available > required
+    }
+  }
+  // Compare width * seconds with spacing * (span + residual) at a common
+  // binary exponent. Rounded products can misorder the exact comparison
+  // even when they differ, because one product used the rounded span.
+  let (width_bits, width_exponent) = positive_double_parts(width)
+  let (step_bits, step_exponent) = positive_double_parts(seconds)
+  let (spacing_bits, spacing_exponent) = positive_double_parts(spacing)
+  let (span_bits, span_exponent) = positive_double_parts(span)
+  let (residual_bits, residual_exponent) = if residual == 0 {
+    (0N, span_exponent)
+  } else {
+    let (bits, exponent) = positive_double_parts(residual.abs())
+    (if residual < 0 { -bits } else { bits }, exponent)
+  }
+  let available_exponent = width_exponent + step_exponent
+  let required_exponent = spacing_exponent + span_exponent
+  let correction_exponent = spacing_exponent + residual_exponent
+  let exponent = available_exponent
+    .min(required_exponent)
+    .min(correction_exponent)
+  let available = (width_bits * step_bits) << (available_exponent - exponent)
+  let required = (spacing_bits * span_bits) << (required_exponent - exponent)
+  let correction = (spacing_bits * residual_bits) <<
+    (correction_exponent - exponent)
+  available >= required + correction
+}
+
+///|
+fn utc_minute_hour_ticks(
+  range : Range,
+  width : Double,
+  spacing : Double,
+  format : XLabelFormat,
+) -> Array[Tick]? {
+  let span = range.max - range.min
+  guard !utc_span_less_than(range, span, 60) &&
+    utc_span_less_than(range, span, 86400) &&
+    range.min >= UTC_DATE_MIN &&
+    range.max < UTC_DATE_END &&
+    width / spacing <= MAX_AXIS_INTERVALS else {
+    return None
+  }
+  let residual = utc_span_residual(range, span)
+  for step in utc_time_steps {
+    let seconds = step.to_double()
+    if utc_span_less_than(range, span, seconds) {
+      break
+    }
+    if !utc_step_fits_spacing(width, seconds, spacing, span, residual) {
+      continue
+    }
+    // Convert the viewport edges before taking a remainder to keep both
+    // fractional edges and negative Unix seconds on the same integer lattice.
+    let first = range.min.ceil().to_int64()
+    let last = range.max.floor().to_int64()
+    let remainder = first % step
+    let offset = (step - remainder) % step
+    let ticks = []
+    for instant = first + offset; instant <= last; instant = instant + step {
+      let label = match format {
+        UtcUnixSecondsDateTime => utc_date_time_label(instant)
+        _ => utc_clock_label(instant)
+      }
+      ticks.push({ value: instant.to_double(), label, })
+    }
+    return if ticks.is_empty() { None } else { Some(ticks) }
+  }
+  None
 }

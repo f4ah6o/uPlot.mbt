@@ -17,6 +17,7 @@ pub struct Case {
   priv auto_y_from_crossing_segments : Bool
   priv hide_overlapping_x_labels : Bool
   priv x_label_format : @uplot.XLabelFormat
+  priv utc_time_ticks : Bool
   span_gaps : Array[Bool]
   path_styles : Array[@uplot.PathStyle]
   priv line_dashes : Array[@uplot.LineDash?]
@@ -344,6 +345,7 @@ pub fn Case::parse(text : String) -> Case raise {
     ),
     hide_overlapping_x_labels: optional_bool(config, "hideOverlappingXLabels"),
     x_label_format,
+    utc_time_ticks: optional_bool(config, "utcTimeTicks"),
     span_gaps: styles.map(style => optional_bool(style, "spanGaps")),
     path_styles,
     line_dashes,
@@ -377,6 +379,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     auto_y_from_crossing_segments=self.auto_y_from_crossing_segments,
     hide_overlapping_x_labels=self.hide_overlapping_x_labels,
     x_label_format=self.x_label_format,
+    utc_time_ticks=self.utc_time_ticks,
     fills=self.fills,
     reverse_y=self.reverse_y,
     x_axis_visible=self.x_axis_visible,

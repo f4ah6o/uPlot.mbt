@@ -89,7 +89,7 @@ function seriesPath(style) {
   }
 }
 
-export function prepareUpstream(config) {
+export function prepareUpstream(config, { time = false } = {}) {
   const data = config.operations.map(op => op.kind === 'data' ? dataFor(op) : null);
   const tickAware = config.yAutoRange === 'tickAware';
   const yAxis = axisOptions(config.yAxis, 3);
@@ -99,7 +99,7 @@ export function prepareUpstream(config) {
     cursor: { show: false }, legend: { show: false }, select: { show: false },
     pxAlign: 0,
     scales: {
-      x: { time: false },
+      x: { time },
       y: tickAware ? { axis: 1 } :
         { range: (_chart, min, max) => min == null ? [0, 100] : uPlot.rangeNum(min, max, 0.1, true) },
     },

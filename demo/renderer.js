@@ -434,6 +434,9 @@ function wrapRenderer(target, api, renderer) {
       if (accepted != null && hasOwn(accepted, 'reverseY') && typeof accepted.reverseY !== 'boolean') {
         throw new TypeError('reverseY must be a boolean.');
       }
+      if (accepted != null && hasOwn(accepted, 'utcTimeTicks') && typeof accepted.utcTimeTicks !== 'boolean') {
+        throw new TypeError('utcTimeTicks must be a boolean.');
+      }
       if (accepted != null && hasOwn(accepted, 'xLabelFormat') &&
           accepted.xLabelFormat !== 'numeric' && accepted.xLabelFormat !== 'utcUnixSeconds' &&
           accepted.xLabelFormat !== 'utcUnixSecondsDateTime') {

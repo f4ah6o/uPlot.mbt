@@ -89,6 +89,8 @@ export interface ChartConfig {
   hideOverlappingXLabels?: boolean;
   /** Draw increasing numeric Y values downward. The default is false. */
   reverseY?: boolean;
+  /** Align Unix-second X ticks to UTC minute/hour boundaries. The default is false. */
+  utcTimeTicks?: boolean;
   xLabelFormat?: 'numeric' | 'utcUnixSeconds' | 'utcUnixSecondsDateTime';
   operations: readonly ChartOperation[];
 }

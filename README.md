@@ -272,7 +272,23 @@ Verify では、両側を `null` で囲んだ点の選択と中心位置を固�
 UTC の深夜では `23:59:59` から `00:00:00` に進みます。日付を含めたい場合は `"xLabelFormat": "utcUnixSecondsDateTime"` を使うと、UTC の `YYYY-MM-DD HH:mm:ss` で表示できます。
 この書式には表示範囲の日数制限はありません。すべての目盛が整数の Unix 秒で、UTC の年が 0000〜9999 の範囲（グレゴリオ暦）にある場合に適用し、それ以外は X 軸全体を数値表示に戻します。小数秒を切り捨てて時刻表示することはありません。
 日付付きラベルは長いため、小さなグラフでは `hideOverlappingXLabels: true` が役立ちます。
-`hideOverlappingXLabels` を有効にすると、整形後のラベルで重なりを判定します。目盛値と配置には既存の数値軸を使います。
+`hideOverlappingXLabels` を有効にすると、整形後のラベルで重なりを判定します。書式の指定だけでは目盛値と配置は変わりません。
+
+### X 軸の UTC 分・時間目盛
+
+Unix 秒の X 軸を UTC の正分・正時に揃えるには、ブラウザと native の JSON 設定で `"utcTimeTicks": true` を指定します。MoonBit では `Chart::new_with_options(..., utc_time_ticks=true)` を使います。既定値は `false` です。
+
+表示範囲とプロットの CSS ピクセル幅から、`xAxis.spacing` 以上の間隔を確保できる最小の刻みを選びます。
+候補は 1、5、10、15、30 分と、1、2、3、4、6、8、12 時間です。
+UTC の深夜に揃う整数の Unix 秒に目盛とグリッド線を置き、同じ目盛値を `HH:mm:ss` で表示します。
+`xLabelFormat: "utcUnixSecondsDateTime"` を併用すると日付付きになります。
+
+表示範囲の幅が 60 秒以上 86,400 秒未満で、範囲全体が UTC 年 0000〜9999 に収まる場合に適用します。
+範囲外や、幅と間隔の条件を満たす刻みがない場合は、従来の数値目盛と指定された `xLabelFormat` に戻ります。
+
+たとえば X 範囲が `[0, 280.1]`、間隔が 60 CSS px、プロット幅が 280.1 CSS px のときは、`[0, 60, 120, 180, 240]` に UTC 目盛を置きます。
+プロット幅がその直下の表現可能な値なら、数値目盛 `[0, 100, 200]` に戻ります。
+固定版の upstream uPlot は両方の幅で 5 分刻みを選ぶため、この範囲では `0` の時刻目盛だけを表示します。
 
 ### スパークライン向けの軸の非表示
 
@@ -436,7 +452,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
 `chart.set_tick_visibility(x=false, y=true)` は、次の描画から X 軸の短い目盛線を隠して X 軸のラベルを描画領域に近づけ、Y 軸の目盛線を表示します。生成直後は両方とも表示します。
 
-`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`fills` を指定できます。
+`Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`utc_time_ticks`、`fills` を指定できます。
 
 - `y_auto_range=YAutoRange::Padded` が既定です。固定 upstream の `rangeNum(min, max, 0.1, true)` を使います。
 - `y_auto_range=YAutoRange::TickAware` は、描画領域の CSS 高と基準間隔 50 CSS px を使い、固定 upstream の `rangeY` で Y の上下限と目盛を同時に決めます。

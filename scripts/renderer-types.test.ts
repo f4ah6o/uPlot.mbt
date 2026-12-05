@@ -281,9 +281,101 @@ const mixedConfig: MixedBarChartConfig<typeof mixedStyles> = { ...config, series
 renderer.prepare(mixedConfig, canvas);
 renderer.prepare({ ...config, series: [bar, targetLine] }, canvas);
 renderer.prepare({ ...config, series: [targetLine, bar] }, canvas);
+const preparePair = (series: readonly [typeof bar, SeriesOptions] | readonly [SeriesOptions, typeof bar]) => {
+  renderer.prepare({ ...config, series }, canvas);
+};
+preparePair([bar, targetLine]);
+preparePair([targetLine, bar]);
 renderer.prepare({ ...config, series: [targetLine, targetLine, targetLine] }, canvas);
-// @ts-expect-error A mixed chart has exactly two series.
-renderer.prepare({ ...config, series: [targetLine, bar, targetLine] }, canvas);
+const prepareTarget = <P extends 'stepBefore' | 'stepAfter'>(pathStyle: P) => {
+  renderer.prepare({ ...config, series: [bar, { color: 'red', width: 3, pathStyle }] }, canvas);
+  renderer.prepare({ ...config, series: [{ color: 'red', width: 3, pathStyle }, bar] }, canvas);
+};
+prepareTarget('stepBefore');
+prepareTarget('stepAfter');
+const linePresets = {
+  target: { color: 'red', width: 2, pathStyle: 'stepAfter' },
+  forecast: { color: 'green', width: 1, pathStyle: 'linear', points: { show: true } },
+} as const;
+const preparePreset = <K extends keyof typeof linePresets>(key: K) => {
+  renderer.prepare({ ...config, series: [bar, linePresets[key]] }, canvas);
+  renderer.prepare({ ...config, series: [linePresets[key], bar] }, canvas);
+  renderer.prepare({ ...config, series: [bar, linePresets[key], linePresets.forecast] }, canvas);
+  renderer.prepare({ ...config, series: [linePresets[key], bar, linePresets.forecast] }, canvas);
+  renderer.prepare({ ...config, series: [linePresets[key], linePresets.forecast, bar] }, canvas);
+  renderer.prepare({ ...config, series: [linePresets[key], linePresets.forecast, bar, linePresets[key]] }, canvas);
+  // @ts-expect-error Adding a generic line does not allow a second bar.
+  renderer.prepare({ ...config, series: [linePresets[key], bar, linePresets.forecast, bar] }, canvas);
+};
+preparePreset('target');
+preparePreset('forecast');
+const forecast = { color: 'green', width: 3, pathStyle: 'linear' } as const;
+const forecasts: readonly SeriesOptions[] = [forecast];
+renderer.prepare({ ...config, series: [targetLine, bar, ...forecasts] }, canvas);
+renderer.prepare({ ...config, series: [bar, targetLine, ...forecasts] }, canvas);
+const forecastStyles = [targetLine, bar, ...forecasts] as const;
+const forecastConfig: MixedBarChartConfig<typeof forecastStyles> = { ...config, series: forecastStyles };
+renderer.prepare(forecastConfig, canvas);
+const presetTail: readonly (typeof linePresets)[keyof typeof linePresets][] = [linePresets.forecast];
+renderer.prepare({ ...config, series: [targetLine, bar, ...presetTail] }, canvas);
+renderer.prepare({ ...config, series: [bar, targetLine, ...presetTail] }, canvas);
+const extraBars = [bar];
+// @ts-expect-error An array spread cannot add another bar after the fixed bar.
+renderer.prepare({ ...config, series: [targetLine, bar, ...extraBars] }, canvas);
+// @ts-expect-error A bar in the first position also forbids another bar in the spread.
+renderer.prepare({ ...config, series: [bar, targetLine, ...extraBars] }, canvas);
+const possibleBars: readonly (SeriesOptions | BarSeriesOptions)[] = [forecast, bar];
+// @ts-expect-error The variadic tail may not contain another bar.
+renderer.prepare({ ...config, series: [targetLine, bar, ...possibleBars] }, canvas);
+const forecastsWithScale: readonly (SeriesOptions & { scale: string })[] = [{ ...forecast, scale: 'y2' }];
+// @ts-expect-error Line options in a variadic tail still cannot specify a second scale.
+renderer.prepare({ ...config, series: [targetLine, bar, ...forecastsWithScale] }, canvas);
+// @ts-expect-error The fixed prefix must guarantee at least one companion.
+renderer.prepare({ ...config, series: [bar, ...forecasts] }, canvas);
+// @ts-expect-error A mixed chart accepts only supported line paths.
+renderer.prepare({ ...config, series: [bar, { ...targetLine, pathStyle: 'spline' }] }, canvas);
+// @ts-expect-error A mixed bar requires a numeric width.
+renderer.prepare({ ...config, series: [{ ...bar, barWidthX: '1.25' }, targetLine] }, canvas);
+const offsetBar = { ...bar, barOffsetX: 0.5 };
+// @ts-expect-error Mixed bars do not support an X offset, even on a named object.
+renderer.prepare({ ...config, series: [offsetBar, targetLine] }, canvas);
+// @ts-expect-error Named bar options are checked in either order.
+renderer.prepare({ ...config, series: [targetLine, offsetBar] }, canvas);
+const scaledLine = { ...targetLine, scale: 'y2' };
+// @ts-expect-error Named lines cannot use a second Y scale.
+renderer.prepare({ ...config, series: [bar, scaledLine] }, canvas);
+// @ts-expect-error Named line options are checked in either order.
+renderer.prepare({ ...config, series: [scaledLine, bar] }, canvas);
+const radiusLine = { ...targetLine, points: { show: true, radius: 2 } };
+// @ts-expect-error Named point options cannot set a radius.
+renderer.prepare({ ...config, series: [bar, radiusLine] }, canvas);
+// @ts-expect-error Named point options are checked in either order.
+renderer.prepare({ ...config, series: [radiusLine, bar] }, canvas);
+const presetsWithRadius = { ...linePresets, invalid: radiusLine };
+const presetsWithScale = { ...linePresets, invalid: scaledLine };
+const rejectInvalidPresets = <R extends keyof typeof presetsWithRadius, S extends keyof typeof presetsWithScale>(
+  radiusKey: R,
+  scaleKey: S,
+) => {
+  // @ts-expect-error Every possible preset must use the fixed point radius.
+  renderer.prepare({ ...config, series: [bar, presetsWithRadius[radiusKey], linePresets.forecast] }, canvas);
+  // @ts-expect-error Every possible preset must use the shared Y scale.
+  renderer.prepare({ ...config, series: [linePresets.forecast, presetsWithScale[scaleKey], bar] }, canvas);
+};
+void rejectInvalidPresets;
+const radiusTail: readonly (typeof targetLine | typeof radiusLine)[] = [targetLine, radiusLine];
+// @ts-expect-error Each member of a line tail must use supported point options.
+renderer.prepare({ ...config, series: [targetLine, bar, ...radiusTail] }, canvas);
+// @ts-expect-error Tail point options are checked in either order.
+renderer.prepare({ ...config, series: [bar, targetLine, ...radiusTail] }, canvas);
+const steppedTarget = { ...targetLine, pathStyle: 'stepAfter' } as const;
+const multilineStyles = [steppedTarget, bar, forecast] as const;
+const multilineConfig: MixedBarChartConfig<typeof multilineStyles> = { ...config, series: multilineStyles };
+renderer.prepare(multilineConfig, canvas);
+renderer.prepare({ ...config, series: [bar, steppedTarget, forecast] }, canvas);
+renderer.prepare({ ...config, series: [steppedTarget, bar, forecast] }, canvas);
+renderer.prepare({ ...config, series: [steppedTarget, forecast, bar] }, canvas);
+renderer.prepare({ ...config, series: [steppedTarget, forecast, bar, { ...forecast, pathStyle: 'stepBefore' }] }, canvas);
 for (const pathStyle of ['stepAfter', 'stepBefore'] as const) {
   const stepped = { ...targetLine, pathStyle };
   renderer.prepare({ ...config, series: [bar, stepped] }, canvas);
@@ -301,6 +393,14 @@ renderer.prepare({ ...config, series: [bar, { ...targetLine, scale: 'y2' }] }, c
 renderer.prepare({ ...config, series: [bar, { ...targetLine, points: { show: true, radius: 22 } }] }, canvas);
 // @ts-expect-error A bar at any index excludes other bar series.
 renderer.prepare({ ...config, series: [targetLine, bar, bar] }, canvas);
+// @ts-expect-error A mixed tuple must still contain one bar.
+const linesOnly: MixedBarChartConfig<readonly [typeof forecast, typeof targetLine]> = { ...config, series: [forecast, targetLine] };
+void linesOnly;
+// @ts-expect-error Unsupported fields cannot slip through generic tuple inference.
+renderer.prepare({ ...config, series: [targetLine, bar, { ...forecast, scale: 'y2' }] }, canvas);
+const unsupportedBar = { ...bar, stacked: true };
+// @ts-expect-error Unsupported bar options remain invalid on a named object.
+renderer.prepare({ ...config, series: [targetLine, unsupportedBar, forecast] }, canvas);
 // @ts-expect-error A present fill must be a string.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, fill: undefined }] }, canvas);
 // @ts-expect-error Null is not a fill color.

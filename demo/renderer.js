@@ -484,9 +484,6 @@ function wrapRenderer(target, api, renderer) {
         style => style != null && hasOwn(style, 'pathStyle') && style.pathStyle === 'bars',
       ) : -1;
       const bars = barIndex !== -1;
-      if (bars && serializedConfig.series.length > 2) {
-        throw new TypeError('Mixed charts require one bar and one line series.');
-      }
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
       if (Array.isArray(accepted.series)) {

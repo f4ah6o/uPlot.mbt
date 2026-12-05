@@ -434,16 +434,16 @@ pub fn Chart::enable_bars(
 }
 
 ///|
-/// Draw one of two shared-axis series as centered solid bars of fixed X
+/// Draw one of multiple shared-axis series as centered solid bars of fixed X
 /// width. The zero-based bar index must have the default linear path style.
-/// The companion can use a linear or stepped path.
+/// Each companion can use a linear or stepped path.
 /// The fill color overrides the bar series color when present.
 pub fn Chart::enable_series_bars(
   self : Chart,
   index : Int32,
   width : Double,
 ) -> Unit raise ChartError {
-  guard self.series.length() == 2 &&
+  guard self.series.length() > 1 &&
     self.bar_half_width is None &&
     (self.path_styles.is_empty() || self.path_styles.get(index) is Some(Linear)) &&
     !(self.show_points.get(index) is Some(true)) &&
@@ -836,7 +836,7 @@ fn Chart::validate_bar_data(
   index : Int32,
   half : Double,
 ) -> Unit raise ChartError {
-  if self.series.length() == 2 {
+  if self.series.length() > 1 {
     validate_bands(x, half, mixed_samples=values[index])
   } else {
     validate_bands(x, half)
@@ -853,7 +853,7 @@ fn validate_bands(
   let mut previous_index = -1
   let mut previous_right = @double.neg_infinity
   for index, center in x {
-    // Undefined in a mixed chart leaves the slot to the line. Null and
+    // Undefined in a mixed chart leaves the slot to the other series. Null and
     // zero still reserve the interval even though they paint nothing.
     if mixed_samples is Some(samples) && samples[index] is Undefined {
       continue
@@ -1034,7 +1034,7 @@ fn y_layout(
             values[index],
             half,
             x_range,
-            mixed=values.length() == 2,
+            mixed=values.length() > 1,
           )
         _ => None
       }

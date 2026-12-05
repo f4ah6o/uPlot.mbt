@@ -113,14 +113,60 @@ export interface MixedLineSeriesOptions extends SeriesOptions {
 
 type MixedSeriesOptions = MixedBarSeriesOptions | MixedLineSeriesOptions;
 
-type MixedSeriesPair =
-  | readonly [MixedBarSeriesOptions, MixedLineSeriesOptions]
-  | readonly [MixedLineSeriesOptions, MixedBarSeriesOptions];
+// Generic tuple inference retains extra keys, including unsupported options
+// on a series object passed through a variable.
+type ExtraKeys<Value, Options> = Value extends unknown ? Exclude<keyof Value, keyof Options> : never;
 
-/** One fixed-width bar series and one line series in back-to-front order. */
+type ExtraLineKeys<Line extends MixedLineSeriesOptions> = Line extends unknown
+  ? ExtraKeys<Line, MixedLineSeriesOptions> | ExtraKeys<Line['points'], { show?: boolean }>
+  : never;
+
+// Infer option keys without requiring a generic preset's full type to resolve.
+type CheckedOptions<Options, Keys extends PropertyKey> = Options & {
+  [Key in Keys]?: Key extends keyof Options ? unknown : never;
+};
+
+type CheckedLine<LineKeys extends PropertyKey, PointKeys extends PropertyKey> =
+  CheckedOptions<MixedLineSeriesOptions, LineKeys> & { points?: CheckedOptions<{ show?: boolean }, PointKeys> };
+
+type CheckedMixedOption<BarKeys extends PropertyKey, LineKeys extends PropertyKey, PointKeys extends PropertyKey> =
+  CheckedOptions<MixedBarSeriesOptions, BarKeys> | CheckedLine<LineKeys, PointKeys>;
+
+type AtLeastTwo<Option> = readonly [Option, Option, ...Option[]];
+
+type RequiredTupleIndexes<Styles extends readonly unknown[]> = {
+  [Index in keyof Styles & `${number}`]: Styles extends Record<Index, unknown> ? Index : never;
+}[keyof Styles & `${number}`];
+
+// Build one shape per required position using only tuple indexes. This lets
+// TypeScript check a generic indexed preset against the line options directly.
+type OneBarAtAnyIndex<Styles extends readonly unknown[]> = Styles extends unknown ? {
+  [BarIndex in RequiredTupleIndexes<Styles>]: {
+    [Index in keyof Styles]: Index extends BarIndex ? MixedBarSeriesOptions : MixedLineSeriesOptions;
+  };
+}[RequiredTupleIndexes<Styles>] : never;
+
+type ValidMixedSeries<Styles extends readonly MixedSeriesOptions[], SeenBar extends boolean = false> =
+  Styles extends readonly [infer Head extends MixedSeriesOptions, ...infer Tail extends readonly MixedSeriesOptions[]]
+    ? [Head] extends [MixedBarSeriesOptions]
+      ? SeenBar extends true
+        ? false
+        : ExtraKeys<Head, MixedBarSeriesOptions> extends never ? ValidMixedSeries<Tail, true> : false
+      : [Head] extends [MixedLineSeriesOptions]
+        ? ExtraLineKeys<Head> extends never
+          ? ValidMixedSeries<Tail, SeenBar>
+          : false
+        : false
+    : [Styles[number]] extends [MixedLineSeriesOptions]
+      ? ExtraLineKeys<Styles[number]> extends never ? SeenBar : false
+      : false;
+
+/** One fixed-width bar series and one or more line series in back-to-front tuple order. */
 export type MixedBarChartConfig<Styles extends readonly MixedSeriesOptions[]> =
   Omit<ChartConfig, 'series'> & {
-    series: Styles extends MixedSeriesPair ? Styles : never;
+    series: Styles extends AtLeastTwo<MixedSeriesOptions>
+      ? ValidMixedSeries<Styles> extends true ? Styles : never
+      : never;
   };
 
 export interface SetDataOptions {
@@ -209,7 +255,23 @@ export interface BarRenderer extends Renderer {
 
 export interface MixedBarRenderer extends BarRenderer {
   /** Borrow a canvas and copy the mixed chart configuration. */
-  prepare(config: MixedBarChartConfig<MixedSeriesPair>, canvas: HTMLCanvasElement): void;
+  prepare<const Styles extends readonly MixedSeriesOptions[]>(
+    config: MixedBarChartConfig<Styles> & { series: Styles },
+    canvas: HTMLCanvasElement,
+  ): void;
+  prepare<
+    const Styles extends readonly unknown[],
+    BarKeys extends PropertyKey = never,
+    LineKeys extends PropertyKey = never,
+    PointKeys extends PropertyKey = never,
+  >(
+    config: Omit<ChartConfig, 'series'> & {
+      series: AtLeastTwo<CheckedMixedOption<BarKeys, LineKeys, PointKeys>>
+        & Styles
+        & (number extends Styles['length'] ? never : OneBarAtAnyIndex<NoInfer<Styles>>);
+    },
+    canvas: HTMLCanvasElement,
+  ): void;
   prepare(config: BarChartConfig, canvas: HTMLCanvasElement): void;
   prepare(config: ChartConfig, canvas: HTMLCanvasElement): void;
 }

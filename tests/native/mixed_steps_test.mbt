@@ -73,6 +73,52 @@ async test "native JSON mixed stepped targets render and zoom in both orders" {
 }
 
 ///|
+async test "native JSON draws one bar in declaration order with two lines" {
+  let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
+  let axis =
+    #|{"title":"","size":40,"titleSize":0,"spacing":50,"fontSize":12,"show":false}
+  let bar =
+    #|{"color":"#1471da","width":2,"pathStyle":"bars","barWidthX":0.6}
+  let step =
+    #|{"color":"#dc3000","width":3,"pathStyle":"stepAfter"}
+  let forecast =
+    #|{"color":"#008000","width":3,"pathStyle":"linear"}
+  let bars = "[4,9,12,6]"
+  let targets = "[8,8,10,10]"
+  let forecasts = "[3,4,5,6]"
+  let red = [220, 48, 0, 255]
+  let blue = [20, 113, 218, 255]
+  let green = [0, 128, 0, 255]
+  for dpr in [1.0, 1.25, 2.0] {
+    for bar_index, order in [[0, 1, 2], [1, 0, 2], [1, 2, 0]] {
+      let styles = [bar, step, forecast]
+      let samples = [bars, targets, forecasts]
+      let styles = order.map(index => styles[index]).join(",")
+      let samples = order.map(index => samples[index]).join(",")
+      let json =
+        $|{"width":400,"height":200,"dpr":\{dpr},"xAxis":\{axis},"yAxis":\{axis},"series":[\{styles}],"operations":[
+        $|{"kind":"data","x":[1,2,3,4],"series":[\{samples}]},
+        $|{"kind":"view","x":[0.5,4.5],"y":[0,14]}]}
+      let fixture = @support.Case::parse(json)
+      fixture.validate_bars(font)
+      let chart = fixture.new_chart(font)
+      fixture.apply(chart, 0)
+      fixture.apply(chart, 1)
+      let raster = chart.draw()
+      fn rgba(x : Double, y : Double) -> Array[Int32] {
+        let col = chart.val_to_pos(x, X, canvas=true).floor().to_int()
+        let row = chart.val_to_pos(y, Y, canvas=true).floor().to_int()
+        let offset = (row * raster.width + col) * 4
+        Array::makei(4, i => raster.pixels[offset + i].to_int())
+      }
+      assert_eq(rgba(3.2, 10), if bar_index == 0 { red } else { blue })
+      assert_eq(rgba(2, 4), if bar_index == 2 { blue } else { green })
+      assert_eq(rgba(2.5, 8), red)
+    }
+  }
+}
+
+///|
 async test "public mixed bar conversion rejects a stepped bar index" {
   let font = @fs.read_binary("vendor/cousine/Cousine-Regular.ttf")
   let axis = @uplot.Axis::new("", 40, 50)

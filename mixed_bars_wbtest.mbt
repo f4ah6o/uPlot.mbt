@@ -127,35 +127,52 @@ test "mixed bar fill override matches standalone bars in either order" {
 }
 
 ///|
-test "enabling bars on a three-line chart leaves it unchanged" {
+test "enabling bars at any index on a three-line chart preserves the other paths" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let axis = Axis::new("", 40, 50)
   let line = { color: @canvas.Color::rgb(220, 48, 0), width: 3, }
-  let chart = Chart::new_with_options(
-    400,
-    200,
-    1,
-    axis,
-    axis,
-    [line, line, line],
-    font,
-  )
   let values = [Value(4), Value(9), Value(12)]
-  chart.set_data([1.0, 2.0, 3.0], [values, values, values])
-  let before = chart.layout()
-  assert_true(before.paths.all(path => !path.is_empty()))
-  let rejected = try {
-    chart.enable_series_bars(1, 0.6)
-    false
-  } catch {
-    InvalidSeries => true
-    _ => false
+  for bar_index in [0, 1, 2] {
+    let chart = Chart::new_with_options(
+      400,
+      200,
+      1,
+      axis,
+      axis,
+      [line, line, line],
+      font,
+    )
+    chart.set_data([1.0, 2.0, 3.0], [values, values, values])
+    chart.set_view(
+      Explicit({ min: 0.5, max: 3.5, }),
+      Explicit({ min: 0, max: 14, }),
+    )
+    let before = chart.layout()
+    chart.enable_series_bars(bar_index, 0.6)
+    let mixed = chart.layout()
+    for index, paths in mixed.paths {
+      if index == bar_index {
+        assert_true(paths.is_empty())
+      } else {
+        assert_false(paths.is_empty())
+        assert_eq(
+          @json.ToJson::to_json(paths),
+          @json.ToJson::to_json(before.paths[index]),
+        )
+      }
+    }
+    try {
+      chart.enable_series_bars((bar_index + 1) % 3, 0.6)
+      fail("enabled a second bar series")
+    } catch {
+      InvalidSeries => ()
+      err => raise err
+    }
+    assert_eq(
+      @json.ToJson::to_json(chart.layout()),
+      @json.ToJson::to_json(mixed),
+    )
   }
-  assert_true(rejected)
-  assert_eq(
-    @json.ToJson::to_json(chart.layout()),
-    @json.ToJson::to_json(before),
-  )
 }
 
 ///|
@@ -255,7 +272,7 @@ test "aligned mixed bars keep line-only rows and draw side-crossing bars" {
 }
 
 ///|
-test "mixed sparse bar contact survives long runs of line-only rows" {
+test "mixed sparse bar contact survives long runs of line-only rows with two lines" {
   let gaps = 50_000
   let x = Array::makei(gaps + 2, i => {
     if i == gaps + 1 {
@@ -290,22 +307,28 @@ test "mixed sparse bar contact survives long runs of line-only rows" {
     1,
     axis,
     axis,
-    [style, style],
+    [style, style, style],
     @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
     x_axis_visible=false,
     y_axis_visible=false,
   )
   chart.enable_series_bars(0, half * 2.0)
-  chart.set_data(x, [bars, Array::make(gaps + 2, Value(3))])
+  chart.set_data(x, [
+    bars,
+    Array::make(gaps + 2, Value(3)),
+    Array::make(gaps + 2, Value(4)),
+  ])
   assert_true(chart.set_series_visible(1, false))
-  chart.set_view(
-    Explicit({ min: raw_left, max: contact, }),
-    Explicit({ min: 0, max: 100, }),
-  )
+  assert_true(chart.set_series_visible(2, false))
+  let left_view = Explicit({ min: raw_left, max: contact, })
+  chart.set_view(left_view, Auto)
+  assert_true(chart.view_ranges().y_range == range_num(0, 1, 0.1, true))
+  chart.set_view(left_view, Explicit({ min: 0, max: 100, }))
   let sparse_pixels = chart.draw().pixels
   chart.set_data_preserving_view([0.5, 0.6], [
     [Value(1), Value(80)],
     [Value(3), Value(3)],
+    [Value(4), Value(4)],
   ])
   assert_true(chart.draw().pixels == sparse_pixels)
   try {

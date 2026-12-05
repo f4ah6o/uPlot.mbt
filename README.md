@@ -161,23 +161,28 @@ X の自動範囲は最初と最後の X から幅の半分ずつ外に広げま
 
 ### 実績の棒と目標の折れ線
 
-固定幅の棒 1 系列と折れ線または階段線 1 系列の計 2 系列を、同じ X・Y 軸に描画できます。どちらを先に指定してもよく、系列は `series` の順に重なります。次の例では、実績の棒の手前に次の時刻まで目標値を保つ赤い階段線を描きます。
+固定幅の棒 1 系列と、折れ線や階段線を 1 系列以上、同じ X・Y 軸に描画できます。棒は `series` のどの位置にも指定でき、系列は宣言順に重なります。次の例では、目標を示す赤い階段線の上に実績の青い棒を重ね、手前に緑の予測線を描きます。
 
 ```ts
 import type { MixedBarChartConfig } from './renderer.js';
 
 const series = [
-  { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: 0.6 },
   { color: '#dc3000', width: 3, pathStyle: 'stepAfter' },
+  { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: 0.6 },
+  { color: '#008000', width: 3, pathStyle: 'linear' },
 ] as const;
 const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
 const config: MixedBarChartConfig<typeof series> = {
   width: 400, height: 200, dpr: 1, xAxis: axis, yAxis: axis, series,
-  operations: [{ kind: 'data', x: [1, 2, 3, 4], series: [[4, 9, 7, 6], [3, 3, 8, 8]] }],
+  operations: [
+    { kind: 'data', x: [1, 2, 3, 4], series: [[8, 8, 10, 10], [4, 9, 12, 6], [3, 4, 5, 6]] },
+    { kind: 'view', x: [0.5, 4.5], y: [0, 14] },
+  ],
 };
 renderer.prepare(config, canvas);
 renderer.create();
 renderer.apply(0);
+renderer.apply(1);
 renderer.draw();
 ```
 

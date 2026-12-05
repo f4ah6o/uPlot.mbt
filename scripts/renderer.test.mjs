@@ -2270,14 +2270,8 @@ for (const target of ['js', 'wasm-gc']) {
       assert.equal(renderer.setView([1.1, 3.3], [0, 10]), true);
       renderer.draw();
       const active = barFrame(renderer, canvas);
-      const triple = {
-        ...config,
-        series: [...config.series, line],
-        operations: [{ ...config.operations[0], series: [...config.operations[0].series, [5, 6, 7, 8]] }],
-      };
       const invalid = [
         { ...config, series: [bar, bar] },
-        triple,
         { ...config, series: ordered(bar, { ...line, pathStyle: 'stepAfter', barWidthX: .6 }) },
         { ...config, series: ordered(bar, { ...line, scale: 'y2' }) },
         { ...config, series: ordered(bar, { ...line, points: { show: true, radius: 22 } }) },
@@ -2300,6 +2294,89 @@ for (const target of ['js', 'wasm-gc']) {
       }
       renderer.create();
       renderer.apply(0);
+      renderer.draw();
+      assert.deepEqual(barFrame(renderer, canvas), prepared);
+    }
+  });
+
+  test(`${target}: one bar at any index with two lines preserves sparse rows and rejects overlaps`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    t.after(() => renderer.destroy());
+    const axis = { ...xAxis, show: false };
+    const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
+    const step = { color: '#dc3000', width: 3, pathStyle: 'stepAfter' };
+    const forecast = { color: '#008000', width: 3, pathStyle: 'linear' };
+    const x = [1, 2, 3, 4];
+    const sparseX = [1, 2, 2.2, 3, 4];
+    for (const order of [[0, 1, 2], [1, 0, 2], [1, 2, 0]]) {
+      const barIndex = order.indexOf(0);
+      const stepIndex = order.indexOf(1);
+      const forecastIndex = order.indexOf(2);
+      const ordered = values => order.map(i => values[i]);
+      const config = chartConfig({
+        width: 400, height: 200, xAxis: axis, yAxis: axis,
+        series: ordered([bar, step, forecast]),
+        operations: [
+          { kind: 'data', x, series: ordered([[4, 9, 12, 6], [8, 8, 10, 10], [3, 4, 5, 6]]) },
+          { kind: 'view', x: [.5, 4.5], y: [0, 14] },
+        ],
+      });
+      const canvas = new Canvas();
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      const prepared = barFrame(renderer, canvas);
+      assert.deepEqual(prepared.layout.paths.map(paths => paths.length), ordered([0, 1, 1]));
+      assert.deepEqual(renderer.nearestSeriesSample(barIndex, renderer.xValToPos(3), 0), [2, 3, 12]);
+      assert.deepEqual(renderer.nearestSeriesSample(forecastIndex, renderer.xValToPos(3), 0), [2, 3, 5]);
+
+      const sparse = ordered([[4, 9, undefined, 12, 6], [8, 8, undefined, 10, 10], [3, 4, 20, 5, 6]]);
+      assert.equal(renderer.setData(sparseX, sparse, { preserveView: true }), true);
+      const extraPosition = renderer.xValToPos(2.2);
+      assert.deepEqual(renderer.sampleAt(2), [2.2, ordered([undefined, undefined, 20])]);
+      assert.deepEqual(renderer.nearestXSample(extraPosition), [2, 2.2]);
+      assert.equal(renderer.nearestSeriesSample(barIndex, extraPosition, 0), null);
+      assert.deepEqual(renderer.nearestSeriesSample(forecastIndex, extraPosition, 0), [2, 2.2, 20]);
+      assert.deepEqual(renderer.nearestSeriesSample(barIndex, renderer.xValToPos(3), 0), [3, 3, 12]);
+      assert.deepEqual(renderer.nearestSeriesSample(forecastIndex, renderer.xValToPos(3), 0), [3, 3, 5]);
+
+      assert.equal(renderer.setView([2.1, 2.6], null), true);
+      let yRange = renderer.viewRanges().y_range;
+      assert.ok(yRange.min <= 0 && yRange.max >= 20);
+      assert.equal(renderer.setSeriesVisible(forecastIndex, false), true);
+      assert.equal(renderer.setSeriesVisible(stepIndex, false), true);
+      yRange = renderer.viewRanges().y_range;
+      assert.ok(yRange.min <= 0 && yRange.max >= 9 && yRange.max < 20);
+      renderer.draw();
+      const { plot } = renderer.layout();
+      const col = Math.floor(plot.left + (2.2 - 2.1) / .5 * plot.width);
+      const row = Math.floor(plot.top + (yRange.max - 4) / (yRange.max - yRange.min) * plot.height);
+      const offset = (row * canvas.width + col) * 4;
+      assert.deepEqual([...canvas.pixels.subarray(offset, offset + 4)], [20, 113, 218, 255]);
+      assert.equal(renderer.setSeriesVisible(barIndex, false), true);
+      assert.equal(renderer.setSeriesVisible(forecastIndex, true), true);
+      assert.deepEqual(renderer.viewRanges().y_range,
+        renderer.range({ min: 20, max: 20, padding: .1, zeroAffinity: true }));
+      assert.equal(renderer.setSeriesVisible(barIndex, true), true);
+      renderer.draw();
+
+      const active = barFrame(renderer, canvas);
+      const invalid = sparse.map(values => values.slice());
+      invalid[barIndex][2] = null;
+      assert.equal(renderer.setData(sparseX, invalid, { preserveView: true }), false);
+      const candidate = new Canvas();
+      assert.throws(() => renderer.prepare({ ...config, series: ordered([bar, step, bar]) }, candidate));
+      assert.equal(candidate.allocations, 0);
+      renderer.draw();
+      assert.deepEqual(barFrame(renderer, canvas), active);
+      assert.deepEqual(renderer.sampleAt(2), [2.2, ordered([undefined, undefined, 20])]);
+      assert.deepEqual(renderer.nearestSeriesSample(forecastIndex, renderer.xValToPos(2.2), 0), [2, 2.2, 20]);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
       renderer.draw();
       assert.deepEqual(barFrame(renderer, canvas), prepared);
     }

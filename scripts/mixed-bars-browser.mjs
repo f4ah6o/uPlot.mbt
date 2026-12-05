@@ -11,38 +11,55 @@ export async function checkBrowserMixedBars(browser, url) {
         const x = [1, 2, 3, 4];
         const bar = { color: '#1471da', width: 2, pathStyle: 'bars', barWidthX: .6 };
         const targetLine = { color: '#dc3000', width: 3 };
-        const values = [[4, 9, 12, 6], [8, 8, 8, 8]];
+        const steppedTarget = { ...targetLine, pathStyle: 'stepAfter' };
+        const forecast = { color: '#008000', width: 3, pathStyle: 'linear' };
+        const bars = [4, 9, 12, 6];
         const axis = { show: false, title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12 };
         const width = 400, height = 200;
         const xView = [.5, 4.5], yView = [0, 14];
         const blue = '20,113,218,255', red = '220,48,0,255';
-        const probes = [[2, 6], [3, 8], [2.5, 8], [2.5, 6]];
-        function expectProbes(read, expected, label) {
-          for (const [index, [x, y]] of probes.entries()) {
+        const green = '0,128,0,255', white = '255,255,255,255';
+        const clear = '0,0,0,0';
+        function expectProbes(read, probes, label) {
+          for (const [x, y, expected] of probes) {
             const actual = read(x, y).join();
-            if (actual !== expected[index]) throw Error(`${label} (${x}, ${y}): ${actual}, expected ${expected[index]}`);
+            if (actual !== expected) throw Error(`${label} (${x}, ${y}): ${actual}, expected ${expected}`);
           }
         }
-        const upstreamStyles = [
-          { stroke: null, width: 0, fill: bar.color, points: { show: false }, paths: uPlot.paths.bars({
-            size: [1, Infinity, 0],
-            disp: { x0: { unit: 1, values: () => x.map(v => v - .3) },
-              size: { unit: 1, values: () => .6 } },
-          }) },
-          { stroke: targetLine.color, width: targetLine.width, points: { show: false } },
+        function upstreamStyle(style) {
+          if (style.pathStyle === 'bars') return {
+            stroke: null, width: 0, fill: style.color, points: { show: false }, paths: uPlot.paths.bars({
+              size: [1, Infinity, 0],
+              disp: { x0: { unit: 1, values: () => x.map(v => v - style.barWidthX / 2) },
+                size: { unit: 1, values: () => style.barWidthX } },
+            }),
+          };
+          return {
+            stroke: style.color, width: style.width, points: { show: false },
+            ...(style.pathStyle === 'stepAfter' && { paths: uPlot.paths.stepped({ align: 1 }) }),
+          };
+        }
+        const fixtures = [
+          ...[false, true].map(lineFirst => ({
+            series: lineFirst ? [targetLine, bar] : [bar, targetLine],
+            values: lineFirst ? [[8, 8, 8, 8], bars] : [bars, [8, 8, 8, 8]],
+            probes: [[2, 6, blue], [3, 8, lineFirst ? blue : red], [2.5, 8, red], [2.5, 6, white]],
+          })),
+          {
+            series: [steppedTarget, bar, forecast],
+            values: [[8, 8, 10, 10], bars, [3, 4, 5, 6]],
+            probes: [[3.2, 10, blue], [2, 4, green], [2.5, 8, red]],
+          },
         ];
         const frames = { js: [], 'wasm-gc': [] };
-        for (const order of [[0, 1], [1, 0]]) {
-          const barIndex = order.indexOf(0), lineIndex = order.indexOf(1);
-          const expected = [blue, barIndex === 0 ? red : blue, red];
-          const series = order.map(i => [bar, targetLine][i]);
-          const ordered = samples => order.map(i => samples[i]);
+        for (const { series, values, probes } of fixtures) {
+          const barIndex = series.indexOf(bar);
           const upstream = new uPlot({
             width, height, pxAlign: 0, padding: [12, 12, 12, 12],
             axes: [{ show: false }, { show: false }], scales: { x: { time: false } },
             cursor: { show: false }, legend: { show: false },
-            series: [{}, ...ordered(upstreamStyles)],
-          }, [x, ...ordered(values)], document.querySelector('#upstream'));
+            series: [{}, ...series.map(upstreamStyle)],
+          }, [x, ...values], document.querySelector('#upstream'));
           try {
             upstream.batch(() => {
               upstream.setScale('x', { min: xView[0], max: xView[1] });
@@ -52,14 +69,14 @@ export async function checkBrowserMixedBars(browser, url) {
             expectProbes((x, y) => upstream.ctx.getImageData(
               Math.floor(upstream.valToPos(x, 'x', true)),
               Math.floor(upstream.valToPos(y, 'y', true)), 1, 1,
-            ).data, [...expected, '0,0,0,0'], 'upstream');
+            ).data, probes.map(([x, y, color]) => [x, y, color === white ? clear : color]), 'upstream');
           } finally {
             upstream.destroy();
           }
           for (const backend of ['js', 'wasm-gc']) {
             const renderer = await loadRenderer(backend, font);
             const base = { width, height, dpr, xAxis: axis, yAxis: axis, series };
-            const data = { kind: 'data', x, series: ordered(values) };
+            const data = { kind: 'data', x, series: values };
             const view = { kind: 'view', x: xView, y: yView };
             const config = { ...base, operations: [data, view] };
             const canvas = document.createElement('canvas');
@@ -79,11 +96,16 @@ export async function checkBrowserMixedBars(browser, url) {
             }
             try {
               activate(config);
-              expectProbes(probe, [...expected, '255,255,255,255'], backend);
+              expectProbes(probe, probes, backend);
               const before = canvas.toDataURL();
               const { paths } = renderer.layout();
-              if (paths[barIndex].length || paths[lineIndex].length !== 1) throw Error('path indices');
+              if (paths.length !== series.length ||
+                  paths.some((path, index) => path.length !== (index === barIndex ? 0 : 1))) {
+                throw Error('path indices');
+              }
               frames[backend].push(before);
+              if (series.length !== 2) continue;
+              const lineIndex = 1 - barIndex;
               for (const keep of [barIndex, lineIndex]) {
                 const hide = 1 - keep;
                 if (!renderer.setSeriesVisible(hide, false)) throw Error('hide rejected');
@@ -95,7 +117,7 @@ export async function checkBrowserMixedBars(browser, url) {
                 if (hidden !== canvas.toDataURL()) throw Error('visibility differs from standalone');
                 activate(config);
               }
-              const signed = ordered([[-4, null, 12, 6], [18, 18, null, 18]]);
+              const signed = series.map(style => style === bar ? [-4, null, 12, 6] : [18, 18, null, 18]);
               if (!renderer.setView([.75, 3.2], null) ||
                   !renderer.setData(x, signed, { preserveView: true })) throw Error('replacement rejected');
               const layout = renderer.layout();
@@ -116,7 +138,7 @@ export async function checkBrowserMixedBars(browser, url) {
         return frames;
       }, dpr);
       assert.deepEqual(snapshots.js, snapshots['wasm-gc']);
-      console.log(`PASS pinned Chromium mixed bars and lines at DPR ${dpr}: upstream, JS and WasmGC`);
+      console.log(`PASS pinned Chromium mixed bar with one or two lines at DPR ${dpr}: upstream, JS and WasmGC`);
     } finally {
       await page.close();
     }

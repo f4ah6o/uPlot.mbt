@@ -357,7 +357,7 @@ fn Chart::draw_series_fill(
   }
 
   if bar_width is Some(half) {
-    let mixed = self.series.length() == 2
+    let mixed = self.series.length() > 1
     let mut previous_index = -1
     for row, center in self.x {
       let sample = self.values[index][row]

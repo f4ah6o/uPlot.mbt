@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -9,6 +9,7 @@ const targets = ['js', 'wasm-gc'];
 const axis = { title: '', size: 40, titleSize: 0, spacing: 50, fontSize: 12,
   grid: { show: false }, ticks: { show: false } };
 const color = '#005adc77';
+const customSize = 15;
 const xView = [-128, 128];
 const yView = [-10, 10];
 const legacyBarPoints = [{}, { show: false }, { show: true }, true, null, [],
@@ -85,6 +86,21 @@ export function checkNativeSeriesPoints(executable) {
     };
     for (const dpr of dprs) {
       checkUnion(unionCases(dpr).map(render), dpr, 'Native');
+      const style = { color, pathStyle: 'stepAfter', width: 4.5 };
+      for (const [x, y] of [[[0], [0]], [[-70, 0, 70], [0, 0, 0]]]) {
+        const custom = config(dpr, { ...style, points: { show: true, size: customSize } }, x, y);
+        custom.operations[1] = { kind: 'view', x: [-100, 100], y: [-8, 8] };
+        const frame = render(custom);
+        const { left, top, width, height } = frame.layout.plot;
+        const cx = Math.floor(left + width / 2), cy = Math.floor(top + height / 2);
+        const red = dy => frame.data[4 * ((cy - Math.floor(dy * dpr)) * frame.width + cx)];
+        assert.equal(red(5), 136, 'Native custom marker reaches past the default radius');
+        assert.equal(red(9), 255, 'Native custom marker stays within its fixed diameter');
+        const baseline = render({ ...custom, series: [style] });
+        for (const points of [{ size: customSize }, { show: false, size: customSize }]) {
+          assert.deepEqual(render({ ...custom, series: [{ ...style, points }] }), baseline);
+        }
+      }
     }
     const bar = { pathStyle: 'bars', barWidthX: 24 };
     const bars = style => render(config(1.25, style, [-96, 0, 96], [2, -2, 2]));
@@ -92,6 +108,16 @@ export function checkNativeSeriesPoints(executable) {
     assert.deepEqual(baseline.layout.paths, [[]]);
     for (const points of legacyBarPoints) {
       assert.deepEqual(bars({ ...bar, points }), baseline, `Native bars with points ${JSON.stringify(points)}`);
+    }
+    const previous = readFileSync(join(dir, '1.png'));
+    for (const [dpr, style] of [
+      [1, { points: { show: true, size: 0 } }],
+      [3, { points: { size: 100 } }],
+      [1, { ...bar, points: { size: 12 } }],
+    ]) {
+      writeFileSync(input, JSON.stringify(config(dpr, style, [-96, 0, 96], [2, -2, 2])));
+      assert.equal(spawnSync(executable, [input, dir]).status, 1, 'Native invalid size rejected');
+      assert.deepEqual(readFileSync(join(dir, '1.png')), previous, 'Native invalid size preserves output');
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -139,12 +165,14 @@ export async function checkUpstreamSeriesPoints(page, dpr) {
   assert.deepEqual(samples.overlap, [119, 0, 119, 119]);
 }
 
-async function checkDenseSeriesPoints(page, dpr) {
+async function checkDenseSeriesPoints(page, dpr, size) {
   const frames = await page.evaluate(async ({ targets, base }) => {
     const { loadRenderer, loadFont } = await import('/demo/renderer.js');
     const font = await loadFont();
     const [xView, yView] = [base.operations[1].x, base.operations[1].y];
     const counts = [1, 51, 1201, 2401];
+    const diameter = base.series[0].points.size ?? 6;
+    const sampleOffset = Math.floor((diameter / 2 - 1) * devicePixelRatio);
     const data = counts.map(count => {
       const x = [], y = [];
       for (let i = 0; i < count; i++) {
@@ -162,13 +190,13 @@ async function checkDenseSeriesPoints(page, dpr) {
         axes: Array.from({ length: 2 }, () => ({ size: 40, grid: { show: false } })),
         scales: { x: { time: false, range: xView }, y: { range: yView } },
         series: [{}, { stroke: null, width: 0, spanGaps: false,
-          points: { show: true, size: 6, width: 0, fill: base.series[0].color } }],
+          points: { show: true, size: diameter, width: 0, fill: base.series[0].color } }],
       }, [x, y], document.querySelector('#upstream'));
       try {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const cx = Math.floor(chart.valToPos(0, 'x', true));
         const cy = Math.floor(chart.valToPos(0, 'y', true));
-        pinned.push(chart.ctx.getImageData(cx, cy - Math.floor(2 * devicePixelRatio), 1, 1).data[3]);
+        pinned.push(chart.ctx.getImageData(cx, cy - sampleOffset, 1, 1).data[3]);
       } finally {
         chart.destroy();
       }
@@ -190,30 +218,118 @@ async function checkDenseSeriesPoints(page, dpr) {
           if (paths.length !== 1 || paths[0].length !== 0) throw new Error('unexpected line stroke');
           const cx = Math.floor(plot.left + plot.width / 2);
           const cy = Math.floor(plot.top + plot.height / 2);
-          const margin = Math.ceil(3 * devicePixelRatio);
+          const margin = Math.ceil(diameter / 2 * devicePixelRatio) + 1;
           const size = 2 * margin + 1;
           const { data } = ctx.getImageData(cx - margin, cy - margin, size, size);
           const reds = Array.from({ length: size * size }, (_, i) => data[4 * i]);
-          return { reds, probe: reds[(margin - Math.floor(2 * devicePixelRatio)) * size + margin] };
+          return { reds, probe: reds[(margin - sampleOffset) * size + margin],
+            outside: reds[margin] };
         }));
       } finally {
         renderer.destroy();
       }
     }
     return { counts, captures, pinned };
-  }, { targets, base: config(dpr, { points: { show: true } }, [0, 0], [0, null]) });
+  }, { targets, base: config(dpr, { points: { show: true, ...(size !== undefined && { size }) } }, [0, 0], [0, null]) });
   const { counts, captures, pinned } = frames;
   assert.deepEqual(pinned, [119, 119, 119, 119], `pinned Chromium DPR ${dpr}`);
   assert.deepEqual(captures[0], captures[1], `JS and WasmGC dense markers DPR ${dpr}`);
   for (const [target, rows] of captures.entries()) {
     const full = rows[0].reds.flatMap((red, i) => red === 136 ? [i] : []);
     assert.ok(full.length > 0);
-    for (const [index, { reds, probe }] of rows.entries()) {
-      const label = `${targets[target]} DPR ${dpr}, ${counts[index]} marks`;
+    for (const [index, { reds, probe, outside }] of rows.entries()) {
+      const label = `${targets[target]} DPR ${dpr}, ${counts[index]} marks, size ${size ?? 'default'}`;
       assert.equal(probe, 255 - pinned[index], label);
+      assert.equal(outside, 255, `${label}: outside the marker radius`);
       assert.ok(full.every(i => reds[i] === 136), `${label}: original full coverage retained`);
       assert.ok(reds.every(red => red >= 136), `${label}: single blend`);
     }
+  }
+}
+
+async function checkSizedSeriesPoints(page, dpr) {
+  const comparisons = await page.evaluate(async ({ targets, base, size }) => {
+    const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+    const font = await loadFont();
+    const ready = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const views = [base.operations[1], { x: [-96, 32], y: [-8, 8] }];
+    const color = '#005adc';
+    const width = 4.5;
+    // The extent of the ink in the center column includes the whole circle.
+    // The horizontal stroke lies inside that extent.
+    const bounds = (ctx, x, y, channel) => {
+      const margin = Math.ceil(size * devicePixelRatio);
+      const { data } = ctx.getImageData(Math.floor(x), Math.floor(y) - margin, 1, 2 * margin + 1);
+      const offsets = [];
+      for (let i = 0; i <= 2 * margin; i++) {
+        const ink = channel === 3 ? data[4 * i + 3] : 255 - data[4 * i];
+        if (ink >= 128) offsets.push(i - margin);
+      }
+      return [offsets[0], offsets.at(-1)];
+    };
+    const result = [];
+    for (const pathStyle of ['linear', 'stepAfter', 'stepBefore']) {
+      for (const singleton of [false, true]) {
+        const x = singleton ? [0] : [-96, -64, 0, 64, 96];
+        const y = x.map(() => 0);
+        const upstream = new uPlot({
+          width: base.width, height: base.height, pxAlign: 0, legend: { show: false },
+          cursor: { show: false },
+          axes: Array.from({ length: 2 }, () => ({ size: 40, grid: { show: false } })),
+          scales: { x: { time: false, range: views[0].x }, y: { range: views[0].y } },
+          series: [{}, {
+            stroke: color, width,
+            ...(pathStyle !== 'linear' && { paths: uPlot.paths.stepped({ align: pathStyle === 'stepAfter' ? 1 : -1 }) }),
+            points: { show: true, size, width: 0, fill: color },
+          }],
+        }, [x, y], document.querySelector('#upstream'));
+        const captures = [];
+        try {
+          for (const view of views) {
+            upstream.batch(() => {
+              upstream.setScale('x', { min: view.x[0], max: view.x[1] });
+              upstream.setScale('y', { min: view.y[0], max: view.y[1] });
+            });
+            await ready();
+            captures.push({ pinned: bounds(upstream.ctx, upstream.valToPos(0, 'x', true),
+              upstream.valToPos(0, 'y', true), 3), actual: [] });
+          }
+          for (const target of targets) {
+            const r = await loadRenderer(target, font);
+            const canvas = document.createElement('canvas');
+            try {
+              r.prepare({ ...base, series: [{ color, width, pathStyle, points: { show: true, size } }] }, canvas);
+              r.create();
+              if (!r.setData(x, [y])) throw new Error('custom points data');
+              for (const [index, view] of views.entries()) {
+                if (!r.setView(view.x, view.y)) throw new Error('custom points view');
+                r.draw();
+                const { left, top, width, height } = r.plotBox();
+                const cx = left + (-view.x[0]) / (view.x[1] - view.x[0]) * width;
+                captures[index].actual.push(bounds(canvas.getContext('2d'), cx, top + height / 2, 0));
+              }
+            } finally {
+              r.destroy();
+            }
+          }
+        } finally {
+          upstream.destroy();
+        }
+        result.push({ pathStyle, singleton, captures });
+      }
+    }
+    return result;
+  }, { targets, base: config(dpr, {}, [], []), size: customSize });
+  for (const { pathStyle, singleton, captures } of comparisons) {
+    for (const { pinned, actual } of captures) {
+      const label = `${pathStyle} singleton=${singleton} DPR ${dpr}`;
+      assert.ok(Math.abs(pinned[1] - pinned[0] + 1 - customSize * dpr) <= 1, `${label}: upstream diameter`);
+      assert.deepEqual(actual[0], actual[1], label);
+      for (const edge of [0, 1]) {
+        assert.ok(Math.abs(actual[0][edge] - pinned[edge]) <= 1, `${label}: ${pinned} vs ${actual[0]}`);
+      }
+    }
+    assert.deepEqual(captures[0].actual, captures[1].actual, 'zoom preserves marker diameter');
   }
 }
 
@@ -224,7 +340,11 @@ export async function checkBrowserSeriesPoints(browser, url) {
       await page.goto(url + '/scripts/oracle.html');
       await checkUpstreamSeriesPoints(page, dpr);
       await checkDenseSeriesPoints(page, dpr);
-      const rows = await page.evaluate(async ({ targets, union, base, legacyBarPoints }) => {
+      if (dpr !== 1.25) {
+        await checkDenseSeriesPoints(page, dpr, customSize);
+        await checkSizedSeriesPoints(page, dpr);
+      }
+      const rows = await page.evaluate(async ({ targets, union, base, legacyBarPoints, customSize }) => {
         const { loadRenderer, loadFont } = await import('/demo/renderer.js');
         const font = await loadFont();
         const expect = (condition, label) => { if (!condition) throw new Error(label); };
@@ -266,7 +386,7 @@ export async function checkBrowserSeriesPoints(browser, url) {
               const center = 4 * (Math.floor(layout.plot.top + layout.plot.height / 2) * canvas.width +
                 Math.floor(layout.plot.left + layout.plot.width / 2));
               const nearest = r.nearestXSample(r.xValToPos(0));
-              for (const points of [{}, { show: false }]) {
+              for (const points of [{}, { show: false }, { size: customSize }, { show: false, size: customSize }]) {
                 make({ points });
                 write(row);
                 expect(identical(draw(), legacy), 'off frame bytes');
@@ -280,6 +400,10 @@ export async function checkBrowserSeriesPoints(browser, url) {
               expect([-64, 0, 64].every(x => probe(x) < 210), 'actual interior samples');
               expect(marked[center] === Math.round(legacy[center] * 136 / 255),
                 'one translucent marker over the existing stroke');
+              make({ points: { show: true, size: 6 } });
+              write(row);
+              expect(identical(draw(), marked), 'explicit default diameter matches existing pixels');
+              make({ points: { show: true } });
               for (const gap of [null, undefined]) {
                 write([0, 0, gap, 0, 0]);
                 draw();
@@ -312,6 +436,8 @@ export async function checkBrowserSeriesPoints(browser, url) {
               const enabled = capture({ show: true }, true);
               expect(identical(enabled, capture({ show: true }, false)), 'all points supersede isolated');
               expect(identical(enabled, capture(undefined, true)), 'same single-circle raster');
+              expect(identical(enabled, capture({ show: false, size: customSize }, true)),
+                'disabled custom size preserves singleton and isolated raster');
             }
             for (const show of [false, true]) {
               prepare({ ...base, series: [{ ...base.series[0], fill: '#ff0000', points: { show } }] });
@@ -323,22 +449,29 @@ export async function checkBrowserSeriesPoints(browser, url) {
               const [red, green] = ctx.getImageData(x, y, 1, 1).data;
               expect(show ? red < 210 && green > 0 : red === 255 && green === 0, 'marker over fill');
             }
-            prepare(base);
+            const activeCase = { ...base, series: [{ ...base.series[0], points: { show: true, size: customSize } }] };
+            prepare(activeCase);
             const active = draw(), snapshot = r.layout();
             const next = document.createElement('canvas');
             const size = [canvas.width, canvas.height, next.width, next.height];
             const invalid = [undefined, null, true, 3, [], new Date(), { show: undefined },
               { show: null }, { show: 'true' }, { show: new Boolean(true) }, { radius: 3 }]
               .map(points => ({ ...base.series[0], points }));
+            invalid.push(...[undefined, null, '12', true, new Number(12), 0, -1, NaN, Infinity, 129]
+              .map(size => ({ ...base.series[0], points: { show: true, size } })));
             invalid.push(
               { ...base.series[0], pathStyle: new String('linear'), points: undefined },
               { ...base.series[0], pathStyle: new String('stepBefore'), points: { show: undefined } },
               { ...base.series[0], pathStyle: new String('stepAfter'), points: { show: new Boolean(true) } },
             );
             const bar = { ...base.series[0], pathStyle: 'bars', barWidthX: 24 };
-            for (const style of invalid) {
+            invalid.push({ ...bar, points: { size: undefined } }, { ...bar, points: { size: customSize } });
+            for (const value of [
+              ...invalid.map(style => ({ ...base, series: [style] })),
+              { ...base, dpr: 3, series: [{ ...base.series[0], points: { size: 100 } }] },
+            ]) {
               let rejected = false;
-              try { r.prepare({ ...base, series: [style] }, next); } catch { rejected = true; }
+              try { r.prepare(value, next); } catch { rejected = true; }
               expect(rejected, 'invalid points rejected');
               expect(equal(size, [canvas.width, canvas.height, next.width, next.height]) &&
                 identical(pixels(), active) && equal(r.layout(), snapshot), 'failed prepare keeps ownership');
@@ -373,7 +506,7 @@ export async function checkBrowserSeriesPoints(browser, url) {
           }
         }
         return result;
-      }, { targets, union: unionCases(dpr), legacyBarPoints,
+      }, { targets, union: unionCases(dpr), legacyBarPoints, customSize,
         base: config(dpr, {}, [-96, 0, 96], [0, { kind: 'undefined' }, 0]) });
       const decoded = rows.map(frames => frames.map(({ png, layout }) => ({
         ...PNG.sync.read(Buffer.from(png, 'base64')), layout,

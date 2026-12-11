@@ -254,11 +254,16 @@ renderer.prepare({ ...config, series: [
   { color: '#005adc', width: 2, points: {} },
   { color: '#005adc', width: 2, pathStyle: 'stepAfter', points: { show: true } },
   { color: '#005adc', width: 2, pathStyle: 'stepBefore', points: { show: false } },
+  { color: '#005adc', width: 3.5, points: { show: true, size: 14.5 } },
 ] }, canvas);
 // @ts-expect-error A present points option must be an object.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: undefined }] }, canvas);
 // @ts-expect-error A present show value must be boolean.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: undefined } }] }, canvas);
+// @ts-expect-error Point size must be a number.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { size: '12' } }] }, canvas);
+// @ts-expect-error Omit an unset custom size.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { size: undefined } }] }, canvas);
 // @ts-expect-error Point radius is fixed.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: true, radius: 3 } }] }, canvas);
 // @ts-expect-error Bars do not expose line point settings.
@@ -295,7 +300,7 @@ prepareTarget('stepBefore');
 prepareTarget('stepAfter');
 const linePresets = {
   target: { color: 'red', width: 2, pathStyle: 'stepAfter' },
-  forecast: { color: 'green', width: 1, pathStyle: 'linear', points: { show: true } },
+  forecast: { color: 'green', width: 1, pathStyle: 'linear', points: { show: true, size: 12 } },
 } as const;
 const preparePreset = <K extends keyof typeof linePresets>(key: K) => {
   renderer.prepare({ ...config, series: [bar, linePresets[key]] }, canvas);
@@ -389,8 +394,10 @@ renderer.prepare({ ...config, series: [targetLine, { ...bar, fill: 'red' }] }, c
 renderer.prepare({ ...config, series: [{ ...bar, stacked: true }, targetLine] }, canvas);
 // @ts-expect-error Mixed charts share a single Y scale.
 renderer.prepare({ ...config, series: [bar, { ...targetLine, scale: 'y2' }] }, canvas);
-// @ts-expect-error Point radius is fixed in mixed charts too.
+// @ts-expect-error The point option accepts a diameter, not a radius.
 renderer.prepare({ ...config, series: [bar, { ...targetLine, points: { show: true, radius: 22 } }] }, canvas);
+// @ts-expect-error Only the mixed line accepts a custom point size.
+renderer.prepare({ ...config, series: [{ ...bar, points: { size: 12 } }, targetLine] }, canvas);
 // @ts-expect-error A bar at any index excludes other bar series.
 renderer.prepare({ ...config, series: [targetLine, bar, bar] }, canvas);
 // @ts-expect-error A mixed tuple must still contain one bar.

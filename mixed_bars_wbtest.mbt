@@ -45,6 +45,14 @@ test "mixed bars and lines combine visible ranges and preserve series order" {
     assert_eq(rgb(2.5, 8), [220, 48, 0])
     assert_eq(rgb(2.5, 6), [255, 255, 255])
     assert_false(chart.set_series_points(bar_index, true))
+    assert_false(chart.set_series_points_with_size(bar_index, true, 15))
+    assert_true(chart.set_series_points_with_size(line_index, true, 15))
+    let marked = chart.draw()
+    let col = chart.val_to_pos(2, X, canvas=true).floor().to_int()
+    let row = chart.val_to_pos(8, Y, canvas=true).floor().to_int() - 5
+    let offset = (row * raster.width + col) * 4 + 1
+    assert_eq(raster.pixels[offset].to_int(), 255)
+    assert_eq(marked.pixels[offset].to_int(), 48)
     assert_true(chart.set_series_visible(bar_index, false))
     assert_true(chart.layout().y_range.min > 0)
     assert_eq(

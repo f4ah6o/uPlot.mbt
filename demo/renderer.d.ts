@@ -14,6 +14,13 @@ export interface AxisOptions {
   ticks?: { show?: boolean };
 }
 
+export interface SeriesPointsOptions {
+  /** Draw a round mark at each visible sample. Defaults to false. */
+  show?: boolean;
+  /** Positive diameter up to 128 CSS pixels and 256 device pixels. */
+  size?: number;
+}
+
 export interface SeriesOptions {
   color: string;
   /** CSS stroke width. Zero omits the connecting line. Bars require a positive value. */
@@ -23,8 +30,7 @@ export interface SeriesOptions {
   /** Positive CSS pixel lengths of the line and gap, respectively. */
   dash?: readonly [on: number, off: number];
   showIsolatedPoints?: boolean;
-  /** Draw a round mark at each visible sample. Defaults to false. */
-  points?: { show?: boolean };
+  points?: SeriesPointsOptions;
   /** Solid fill from the series path to the Y baseline. `stepAfter` holds the left value and `stepBefore` holds the right. */
   fill?: string;
   /** Finite baseline in data Y units for the area fill. Defaults to zero. */
@@ -118,7 +124,7 @@ type MixedSeriesOptions = MixedBarSeriesOptions | MixedLineSeriesOptions;
 type ExtraKeys<Value, Options> = Value extends unknown ? Exclude<keyof Value, keyof Options> : never;
 
 type ExtraLineKeys<Line extends MixedLineSeriesOptions> = Line extends unknown
-  ? ExtraKeys<Line, MixedLineSeriesOptions> | ExtraKeys<Line['points'], { show?: boolean }>
+  ? ExtraKeys<Line, MixedLineSeriesOptions> | ExtraKeys<Line['points'], SeriesPointsOptions>
   : never;
 
 // Infer option keys without requiring a generic preset's full type to resolve.
@@ -127,7 +133,7 @@ type CheckedOptions<Options, Keys extends PropertyKey> = Options & {
 };
 
 type CheckedLine<LineKeys extends PropertyKey, PointKeys extends PropertyKey> =
-  CheckedOptions<MixedLineSeriesOptions, LineKeys> & { points?: CheckedOptions<{ show?: boolean }, PointKeys> };
+  CheckedOptions<MixedLineSeriesOptions, LineKeys> & { points?: CheckedOptions<SeriesPointsOptions, PointKeys> };
 
 type CheckedMixedOption<BarKeys extends PropertyKey, LineKeys extends PropertyKey, PointKeys extends PropertyKey> =
   CheckedOptions<MixedBarSeriesOptions, BarKeys> | CheckedLine<LineKeys, PointKeys>;

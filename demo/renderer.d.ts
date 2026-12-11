@@ -10,6 +10,8 @@ export interface AxisOptions {
   show?: boolean;
   /** Show this axis's grid guides. Defaults to true. */
   grid?: { show?: boolean };
+  /** Show the plot-edge border for this axis (X bottom, Y left). Defaults to false. */
+  border?: { show?: boolean };
   ticks?: {
     /** Show this axis's tick marks. Defaults to true. Hidden marks move labels toward the plot. */
     show?: boolean;

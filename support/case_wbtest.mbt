@@ -230,7 +230,7 @@ test "common chart configuration requires a fill color string" {
 }
 
 ///|
-test "common chart configuration validates grid and ticks independently" {
+test "common chart configuration validates grid, ticks, and border independently" {
   fn axis(visibility : String) -> String {
     (
       $|{"title":"","size":40,"titleSize":0,"spacing":50,"fontSize":12\{visibility}}
@@ -243,26 +243,28 @@ test "common chart configuration validates grid and ticks independently" {
       ),
     )
   }
-  for name in ["grid", "ticks"] {
+  for name in ["grid", "ticks", "border"] {
+    let default = name != "border"
     let disabled = ",\"\{name}\":{\"show\":false}"
     let enabled = ",\"\{name}\":{\"show\":true}"
     let empty = ",\"\{name}\":{}"
     for
       (x, y, expected_x, expected_y) in [
-        ("", "", true, true),
-        (empty, enabled, true, true),
-        (disabled, empty, false, true),
-        ("", disabled, true, false),
+        ("", "", default, default),
+        (empty, enabled, default, true),
+        (disabled, empty, false, default),
+        ("", disabled, default, false),
         (disabled, disabled, false, false),
       ] {
       let parsed = parse(x, y)
-      let (grid, ticks) = if name == "grid" {
-        ((expected_x, expected_y), (true, true))
-      } else {
-        ((true, true), (expected_x, expected_y))
+      let (grid, ticks, border) = match name {
+        "grid" => ((expected_x, expected_y), (true, true), (false, false))
+        "ticks" => ((true, true), (expected_x, expected_y), (false, false))
+        _ => ((true, true), (true, true), (expected_x, expected_y))
       }
       assert_eq((parsed.x_grid_visible, parsed.y_grid_visible), grid)
       assert_eq((parsed.x_ticks_visible, parsed.y_ticks_visible), ticks)
+      assert_eq((parsed.x_border_visible, parsed.y_border_visible), border)
       assert_eq((parsed.x_tick_size, parsed.y_tick_size), (None, None))
     }
     for bad in ["null", "false", "1", "\"false\"", "[]", "{}"] {

@@ -101,6 +101,16 @@ renderer.prepare({ ...config, xAxis: { ...axis, grid: undefined } }, canvas);
 renderer.prepare({ ...config, yAxis: { ...axis, grid: { show: undefined } } }, canvas);
 // @ts-expect-error Strings are not Boolean grid flags.
 renderer.prepare({ ...config, xAxis: { ...axis, grid: { show: 'false' } } }, canvas);
+
+renderer.prepare({
+  ...config, xAxis: { ...axis, border: { show: true } }, yAxis: { ...axis, border: {} },
+}, canvas);
+// @ts-expect-error An explicitly present border must be an object.
+renderer.prepare({ ...config, xAxis: { ...axis, border: undefined } }, canvas);
+// @ts-expect-error An explicitly present border flag must be boolean.
+renderer.prepare({ ...config, yAxis: { ...axis, border: { show: undefined } } }, canvas);
+// @ts-expect-error Strings are not boolean border flags.
+renderer.prepare({ ...config, xAxis: { ...axis, border: { show: 'false' } } }, canvas);
 renderer.prepare({
   ...config, xAxis: { ...axis, ticks: { show: false } }, yAxis: { ...axis, ticks: {} },
 }, canvas);

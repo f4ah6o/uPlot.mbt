@@ -138,6 +138,8 @@ pub struct Chart {
   priv y_axis_visible : Bool
   priv mut x_grid_visible : Bool
   priv mut y_grid_visible : Bool
+  priv mut x_border_visible : Bool
+  priv mut y_border_visible : Bool
   priv mut x_ticks_visible : Bool
   priv mut y_ticks_visible : Bool
   priv mut x_tick_size : Double
@@ -378,6 +380,8 @@ pub fn Chart::new_with_options(
     y_axis_visible,
     x_grid_visible: true,
     y_grid_visible: true,
+    x_border_visible: false,
+    y_border_visible: false,
     x_ticks_visible: true,
     y_ticks_visible: true,
     x_tick_size: TICK_SIZE,
@@ -505,6 +509,13 @@ fn Chart::configure_bars(
 pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
   self.x_grid_visible = x
   self.y_grid_visible = y
+}
+
+///|
+/// Set visibility of the bottom (X) and left (Y) plot borders.
+pub fn Chart::set_border_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
+  self.x_border_visible = x
+  self.y_border_visible = y
 }
 
 ///|

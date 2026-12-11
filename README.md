@@ -78,6 +78,13 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 `grid` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
 設定はサイズ、データ、表示範囲、系列の表示状態を更新しても維持されます。目盛線、ラベル、描画領域は従来どおりです。
 
+### 軸ごとの境界線
+
+ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.border.show: true` で描画領域の下辺を、`yAxis.border.show: true` で左辺を描画します。
+線幅は 2 CSS px、色は `rgba(0,0,0,0.07)` です。グリッド線と目盛線の表示設定から独立し、軸に `show: false` を指定するとその境界線も消えます。
+`border` または `show` の省略、`border: {}`、`border: { show: false }` では従来の描画結果を維持します。
+`border` にはオブジェクト、`show` には真偽値が必要です。ブラウザでは他の軸オプションと同じく、設定をコピーしてから検証します。境界線の有無で描画領域の寸法は変わりません。
+
 ### 異なる時刻で採った系列をそろえる
 
 別々の時刻で計測した折れ線を同じグラフに描くには、ブラウザの `renderer.js` から
@@ -457,6 +464,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::view_ranges()` は、現在のレイアウトの `x_range` と `y_range` を `ViewRanges` として返します。
 `Chart::nearest_series_sample(index, position_css, max_distance_css)` はブラウザ版と同じ規則で実測値を返します。
 `chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
+`chart.set_border_visibility(x=true, y=false)` は、次の描画から下辺の境界線だけを表示します。生成直後は両方とも非表示です。
 `chart.set_tick_visibility(x=false, y=true)` は、次の描画から X 軸の短い目盛線を隠して X 軸のラベルを描画領域に近づけ、Y 軸の目盛線を表示します。生成直後は両方とも表示します。
 `chart.set_tick_sizes(x=2.5, y=8)` は、次の描画から各軸の目盛線の長さを CSS px で指定します。省略した引数は 5 になり、無効な値を渡すと両軸の設定を保持して `false` を返します。
 

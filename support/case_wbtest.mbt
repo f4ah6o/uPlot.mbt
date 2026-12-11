@@ -263,6 +263,7 @@ test "common chart configuration validates grid and ticks independently" {
       }
       assert_eq((parsed.x_grid_visible, parsed.y_grid_visible), grid)
       assert_eq((parsed.x_ticks_visible, parsed.y_ticks_visible), ticks)
+      assert_eq((parsed.x_tick_size, parsed.y_tick_size), (None, None))
     }
     for bad in ["null", "false", "1", "\"false\"", "[]", "{}"] {
       for
@@ -285,6 +286,30 @@ test "common chart configuration validates grid and ticks independently" {
           assert_true(rejected, msg=fragment)
         }
       }
+    }
+  }
+  let parsed = parse(
+    (
+      #|,"ticks":{"size":2.5}
+    ),
+    (
+      #|,"ticks":{"show":false,"size":128}
+    ),
+  )
+  assert_eq((parsed.x_tick_size, parsed.y_tick_size), (Some(2.5), Some(128.0)))
+  assert_false(parsed.y_ticks_visible)
+  assert_eq(parse("", ",\"ticks\":{\"size\":0}").y_tick_size, Some(0.0))
+  for bad in ["-0.01", "128.01", "1e999", "null", "true", "\"5\"", "[]", "{}"] {
+    let fragment = ",\"ticks\":{\"show\":false,\"size\":\{bad}}"
+    for (x, y) in [(fragment, ""), ("", fragment)] {
+      let rejected = try {
+        ignore(parse(x, y))
+        false
+      } catch {
+        InvalidFixture("invalid ticks.size") => true
+        _ => false
+      }
+      assert_true(rejected, msg=fragment)
     }
   }
 }

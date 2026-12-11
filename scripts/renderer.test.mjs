@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { alignSeries, loadRenderer } from '../demo/renderer.js';
 import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
-import { checkTickFrames, tickConfig, tickModes } from './axis-ticks.mjs';
+import { checkTickFrames, checkTickSizeFrames, tickConfig, tickModes, tickSizeModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
 const asset = path => new URL('..' + path, import.meta.url);
@@ -305,6 +305,10 @@ for (const target of ['js', 'wasm-gc']) {
       for (const axis of ['xAxis', 'yAxis']) {
         const invalid = [undefined, null, false, 1, 'false', [], new Map(), new Boolean(false),
           ...[undefined, null, 1, 'false', [], {}, new Boolean(false)].map(show => ({ show }))];
+        if (part === 'ticks') {
+          invalid.push(...[undefined, null, true, '5', [], {}, new Number(5),
+            -0.01, 128.01, NaN, Infinity, -Infinity].map(size => ({ show: false, size })));
+        }
         for (const visibility of invalid) {
           const next = { ...config, [axis]: { ...config[axis], [part]: visibility } };
           assert.throws(() => renderer.prepare(next, candidate), TypeError);
@@ -315,8 +319,8 @@ for (const target of ['js', 'wasm-gc']) {
       render();
       assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
       const inherited = gridConfig(1);
-      inherited.xAxis[part] = Object.create({ show: false });
-      inherited.yAxis[part] = Object.create({ show: false });
+      inherited.xAxis[part] = Object.create({ show: false, size: 0 });
+      inherited.yAxis[part] = Object.create({ show: false, size: 128 });
       renderer.prepare(inherited, canvas);
       render();
       const inheritedPixels = canvas.pixels;
@@ -369,6 +373,15 @@ for (const target of ['js', 'wasm-gc']) {
       for (const index of stagesByMode[0].keys()) {
         checkTickFrames(stagesByMode.map(stages => stages[index]), 1.25, `${target} update ${index}`);
       }
+      const resized = tickSizeModes.map(mode => {
+        prepare(tickConfig(1, mode, false));
+        assert.equal(renderer.setSize(360, 224, 1.25), true);
+        const live = snapshot();
+        prepare({ ...tickConfig(1.25, mode, false), width: 360, height: 224 });
+        assert.deepEqual(live, snapshot(), `${target}: live DPR change for ${mode.name}`);
+        return live;
+      });
+      checkTickSizeFrames(resized, 1.25, `${target} live DPR change`);
     } finally {
       renderer.destroy();
     }

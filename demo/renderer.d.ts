@@ -10,8 +10,12 @@ export interface AxisOptions {
   show?: boolean;
   /** Show this axis's grid guides. Defaults to true. */
   grid?: { show?: boolean };
-  /** Show this axis's tick marks. Defaults to true. Hidden marks move labels toward the plot. */
-  ticks?: { show?: boolean };
+  ticks?: {
+    /** Show this axis's tick marks. Defaults to true. Hidden marks move labels toward the plot. */
+    show?: boolean;
+    /** Length from 0 to 128 CSS pixels, rounded to device pixels. Defaults to 5. */
+    size?: number;
+  };
 }
 
 export interface SeriesPointsOptions {

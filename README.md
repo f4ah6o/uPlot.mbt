@@ -106,11 +106,12 @@ Y は有限な数値・明示した `null`・`undefined` のいずれかです�
 
 ### 軸ごとの目盛線
 
-ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.ticks.show: false` または `yAxis.ticks.show: false` で、その軸の短い目盛線を隠せます。
-ラベルは表示したまま、目盛線の描画長（5 CSS px をバッキングストアのピクセル単位に丸めた長さ）だけ描画領域に近づきます。
-`ticks` や `show` の省略、`ticks: {}`、`show: true` は、いずれも目盛線を表示します。
-`ticks` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
-`grid.show` とは独立して指定でき、サイズ、データ、表示範囲、系列の表示状態を更新しても設定を維持します。
+ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.ticks.size` と `yAxis.ticks.size` で、短い目盛線の長さを軸ごとに指定できます。
+長さは 0〜128 CSS px の有限な数値で、小数も指定できます。省略時は 5 CSS px です。
+描画時に DPR を掛けて整数ピクセルに丸め、その長さを目盛線とラベルのオフセットに使います。描画領域の位置と大きさは変わりません。
+`size: 0` または `show: false` では、目盛線を描かず、ラベルを目盛線の長さがゼロの位置に描きます。
+`ticks` を指定するときはオブジェクト、`show` を指定するときは真偽値が必要です。`show` の省略時は `true` になり、明示的な `null` や JavaScript の `undefined` は拒否されます。
+`grid.show` とは独立して指定でき、DPR、サイズ、データ、表示範囲、系列の表示状態を更新しても設定を維持します。
 
 ### 系列の塗りつぶし
 
@@ -457,6 +458,7 @@ Canvas の画素・寸法・スタイルには触れません。DOM からの取
 `Chart::nearest_series_sample(index, position_css, max_distance_css)` はブラウザ版と同じ規則で実測値を返します。
 `chart.set_grid_visibility(x=false, y=true)` は、次の描画から縦のグリッド線を隠し、横のグリッド線を表示します。生成直後は両方とも表示します。
 `chart.set_tick_visibility(x=false, y=true)` は、次の描画から X 軸の短い目盛線を隠して X 軸のラベルを描画領域に近づけ、Y 軸の目盛線を表示します。生成直後は両方とも表示します。
+`chart.set_tick_sizes(x=2.5, y=8)` は、次の描画から各軸の目盛線の長さを CSS px で指定します。省略した引数は 5 になり、無効な値を渡すと両軸の設定を保持して `false` を返します。
 
 `Chart::new_with_options` には同じ引数に加え、`y_auto_range`、`span_gaps`、`path_styles`、`show_isolated_points`、`auto_y_from_crossing_segments`、`hide_overlapping_x_labels`、`x_label_format`、`utc_time_ticks`、`fills` を指定できます。
 

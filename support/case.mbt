@@ -11,6 +11,8 @@ pub struct Case {
   priv y_grid_visible : Bool
   priv x_ticks_visible : Bool
   priv y_ticks_visible : Bool
+  priv x_tick_size : Double?
+  priv y_tick_size : Double?
   priv reverse_y : Bool
   series : Array[@uplot.Series]
   y_auto_range : @uplot.YAutoRange
@@ -119,6 +121,18 @@ fn axis_part_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
         _ => raise InvalidFixture("invalid " + name + ".show")
       }
     _ => raise InvalidFixture("invalid " + name)
+  }
+}
+
+///|
+fn axis_tick_size(axis : Json) -> Double? raise InvalidFixture {
+  guard optional_field(axis, "ticks") is Some(Object(ticks)) else {
+    return None
+  }
+  match ticks.get("size") {
+    None => None
+    Some(Number(size, ..)) if size >= 0.0 && size <= 128.0 => Some(size)
+    _ => raise InvalidFixture("invalid ticks.size")
   }
 }
 
@@ -347,6 +361,8 @@ pub fn Case::parse(text : String) -> Case raise {
     y_grid_visible: axis_part_visible(y_axis_json, "grid"),
     x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
     y_ticks_visible: axis_part_visible(y_axis_json, "ticks"),
+    x_tick_size: axis_tick_size(x_axis_json),
+    y_tick_size: axis_tick_size(y_axis_json),
     reverse_y: optional_bool(config, "reverseY"),
     series: styles.map(style => {
       let color = @canvas.Color::parse(str(field(style, "color")))
@@ -422,6 +438,9 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
   chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)
+  guard chart.set_tick_sizes(x?=self.x_tick_size, y?=self.y_tick_size) else {
+    raise InvalidFixture("invalid ticks.size")
+  }
   chart
 }
 

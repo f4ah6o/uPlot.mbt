@@ -140,6 +140,8 @@ pub struct Chart {
   priv mut y_grid_visible : Bool
   priv mut x_ticks_visible : Bool
   priv mut y_ticks_visible : Bool
+  priv mut x_tick_size : Double
+  priv mut y_tick_size : Double
   priv series : Array[Series]
   priv mut series_visible : Array[Bool]
   priv reverse_y : Bool
@@ -378,6 +380,8 @@ pub fn Chart::new_with_options(
     y_grid_visible: true,
     x_ticks_visible: true,
     y_ticks_visible: true,
+    x_tick_size: TICK_SIZE,
+    y_tick_size: TICK_SIZE,
     series: series.copy(),
     series_visible,
     reverse_y,
@@ -508,6 +512,20 @@ pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
 pub fn Chart::set_tick_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
   self.x_ticks_visible = x
   self.y_ticks_visible = y
+}
+
+///|
+/// Set tick lengths in CSS pixels. Each omitted argument defaults to 5.
+/// Returns false without changing either length if a value is outside 0–128.
+pub fn Chart::set_tick_sizes(
+  self : Chart,
+  x~ : Double = TICK_SIZE,
+  y~ : Double = TICK_SIZE,
+) -> Bool {
+  guard x >= 0 && x <= 128 && y >= 0 && y <= 128 else { return false }
+  self.x_tick_size = x
+  self.y_tick_size = y
+  true
 }
 
 ///|

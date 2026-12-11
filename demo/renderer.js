@@ -295,6 +295,12 @@ function validateAxisVisibility(config, name, part) {
   if (hasOwn(visibility, 'show') && typeof visibility.show !== 'boolean') {
     throw new TypeError(`${name}.${part}.show must be a boolean.`);
   }
+  if (part === 'ticks' && hasOwn(visibility, 'size')) {
+    const { size } = visibility;
+    if (!Number.isFinite(size) || size < 0 || size > 128) {
+      throw new TypeError(`${name}.ticks.size must be a finite number between 0 and 128.`);
+    }
+  }
 }
 
 function validateLinePoints(style) {

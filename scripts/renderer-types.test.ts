@@ -110,8 +110,13 @@ renderer.prepare({ ...config, xAxis: { ...axis, ticks: undefined } }, canvas);
 renderer.prepare({ ...config, yAxis: { ...axis, ticks: { show: undefined } } }, canvas);
 // @ts-expect-error Strings are rejected as tick flags.
 renderer.prepare({ ...config, xAxis: { ...axis, ticks: { show: 'false' } } }, canvas);
-// @ts-expect-error Tick size is outside the configuration API.
-renderer.prepare({ ...config, xAxis: { ...axis, ticks: { show: true, size: 5 } } }, canvas);
+renderer.prepare({
+  ...config, xAxis: { ...axis, ticks: { show: true, size: 2.5 } }, yAxis: { ...axis, ticks: { size: 0 } },
+}, canvas);
+// @ts-expect-error An explicitly present tick size must be a number.
+renderer.prepare({ ...config, xAxis: { ...axis, ticks: { size: undefined } } }, canvas);
+// @ts-expect-error A string is rejected as a tick size.
+renderer.prepare({ ...config, yAxis: { ...axis, ticks: { size: '5' } } }, canvas);
 renderer.create();
 renderer.apply(0);
 if (renderer.setView(bounds, [0, 4])) renderer.draw();

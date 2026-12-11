@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -9,6 +9,17 @@ import { gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
 export const tickModes = gridModes.map(({ name, axes, vertical, horizontal }) => ({
   name, axes, show: [vertical, horizontal],
 }));
+
+export const tickSizeModes = [
+  { name: 'omitted sizes', axes: [undefined, undefined] },
+  { name: 'explicit default', axes: [{ size: 5 }, { size: 5 }] },
+  { name: 'symmetric', axes: [{ size: 8 }, { size: 8 }] },
+  { name: 'asymmetric', axes: [{ size: 2.5 }, { size: 8 }] },
+  { name: 'zero X', axes: [{ size: 0 }, { size: 8 }] },
+  { name: 'hidden X', axes: [{ show: false, size: 8 }, { size: 8 }] },
+  { name: 'default X, zero Y', axes: [undefined, { size: 0 }] },
+  { name: 'default X, hidden Y', axes: [undefined, { show: false, size: 8 }] },
+];
 
 export function tickConfig(dpr, mode, grid = true) {
   const config = gridConfig(dpr);
@@ -100,6 +111,72 @@ export function checkTickFrames(frames, dpr, target) {
   return shifts;
 }
 
+export function checkTickSizeFrames(frames, dpr, target, oracle) {
+  const [base, explicit, , , zeroX, hiddenX, zeroY, hiddenY] = frames;
+  assert.deepEqual(explicit.rgba, base.rgba, `${target}: explicit size 5 matches omission`);
+  assert.deepEqual(zeroX.rgba, hiddenX.rgba, `${target}: zero X matches hidden X`);
+  assert.deepEqual(zeroY.rgba, hiddenY.rgba, `${target}: zero Y matches hidden Y`);
+  const { left, top, width, height } = base.layout.plot;
+  const bottom = top + height;
+  const gap = Math.round(4 * dpr);
+  const center = ticks => Math.floor(ticks[Math.floor(ticks.length / 2)].position);
+  const x = center(base.layout.x_ticks);
+  const y = center(base.layout.y_ticks);
+
+  // Inspect one interior tick per axis and its neighboring label, away from
+  // the corners, axis titles and clipped series. The fixture has a clear
+  // gap between each mark and its label.
+  const rows = frames.map((frame, index) => {
+    const label = `${target} DPR ${dpr} ${tickSizeModes[index].name}`;
+    assert.deepEqual(frame.layout, base.layout, label);
+    assert.deepEqual(frame.readouts, base.readouts, label);
+    assert.equal(frame.width, base.width, label);
+    assert.equal(frame.rgba.length, base.rgba.length, label);
+    const red = (px, py) => frame.rgba[(py * frame.width + px) * 4];
+    const markInk = (px, py) => {
+      const value = red(px, py);
+      return value >= 165 && value < 255;
+    };
+    const extent = sample => {
+      let length = 0;
+      while (length < 12 * dpr && [-1, 0, 1].some(offset => sample(length, offset))) length++;
+      return length;
+    };
+    const lengths = [
+      extent((step, offset) => markInk(x + offset, bottom + step)),
+      extent((step, offset) => markInk(left - 1 - step, y + offset)),
+    ];
+    let xLabel = Infinity;
+    let yLabel = -Infinity;
+    for (let offset = -Math.ceil(18 * dpr); offset <= 18 * dpr; offset++) {
+      for (let step = gap; step < 34 * dpr; step++) {
+        if (red(x + offset, bottom + step) < 150) xLabel = Math.min(xLabel, bottom + step);
+        if (red(left - 1 - step, y + offset) < 150) yLabel = Math.max(yLabel, left - 1 - step);
+      }
+    }
+    assert.ok(Number.isFinite(xLabel) && Number.isFinite(yLabel), `${label}: both labels have ink`);
+    // Plot interior is byte-identical, including grid guides and series ink.
+    for (let py = top; py < bottom; py++) {
+      const begin = (py * frame.width + left) * 4;
+      const end = begin + width * 4;
+      assert.ok(frame.rgba.subarray(begin, end).equals(base.rgba.subarray(begin, end)), label);
+    }
+    return { lengths, xLabel, yLabel };
+  });
+  for (const [index, { lengths, xLabel, yLabel }] of rows.entries()) {
+    const label = `${target} DPR ${dpr} ${tickSizeModes[index].name}`;
+    const expected = tickSizeModes[index].axes.map(ticks =>
+      Math.round((ticks?.show === false ? 0 : ticks?.size ?? 5) * dpr));
+    const shifts = [xLabel - rows[1].xLabel, rows[1].yLabel - yLabel];
+    assert.deepEqual(lengths, expected, `${label}: mark lengths`);
+    assert.deepEqual(shifts, expected.map(length => length - Math.round(5 * dpr)), `${label}: label shifts`);
+    if (oracle) {
+      assert.deepEqual(lengths, oracle[index].lengths, `${label}: upstream mark lengths`);
+      assert.deepEqual(shifts, oracle[index].shifts, `${label}: upstream label shifts`);
+    }
+  }
+}
+
 export function checkNativeAxisTicks(executable) {
   const dir = mkdtempSync(join(tmpdir(), 'uplot-axis-ticks-native-'));
   try {
@@ -107,8 +184,8 @@ export function checkNativeAxisTicks(executable) {
     const output = join(dir, 'frames');
     mkdirSync(output);
     for (const dpr of gridDprs) {
-      const frames = tickModes.map(mode => {
-        const config = tickConfig(dpr, mode);
+      const frames = [...tickModes, ...tickSizeModes].map((mode, index) => {
+        const config = tickConfig(dpr, mode, index < tickModes.length);
         config.operations.push({ kind: 'resize', width: 360, height: 224 });
         writeFileSync(input, JSON.stringify(config));
         execFileSync(executable, [input, output], { stdio: 'inherit' });
@@ -118,21 +195,32 @@ export function checkNativeAxisTicks(executable) {
         });
       });
       for (const index of [1, 2]) {
-        checkTickFrames(frames.map(stages => stages[index]), dpr, `native fixture stage ${index}`);
+        const stage = frames.map(stages => stages[index]);
+        checkTickFrames(stage.slice(0, tickModes.length), dpr, `native fixture stage ${index}`);
+        checkTickSizeFrames(stage.slice(tickModes.length), dpr, `native fixture stage ${index}`);
       }
     }
-    console.log('PASS axis ticks: native PNG, DPR 1, 1.25, 2 including resize');
+    const invalid = tickConfig(1, { axes: [{ size: 129 }, undefined] });
+    const rejectedOutput = join(dir, 'rejected');
+    mkdirSync(rejectedOutput);
+    writeFileSync(input, JSON.stringify(invalid));
+    const result = spawnSync(executable, [input, rejectedOutput], { stdio: 'ignore' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, 'native must reject a tick size above 128');
+    assert.deepEqual(readdirSync(rejectedOutput), []);
+    console.log('PASS axis ticks: native PNG and size validation, DPR 1, 1.25, 2 including resize');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 export async function checkBrowserAxisTicks(browser, url) {
+  const modes = [...tickModes, ...tickSizeModes];
   for (const dpr of gridDprs) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
-      const { pinned, targets } = await page.evaluate(async ({ configs, visibility }) => {
+      const { pinned, targets } = await page.evaluate(async configs => {
         const { width, height, operations: [data, view] } = configs[0];
         const pinned = [];
         const calls = new Map();
@@ -142,12 +230,12 @@ export async function checkBrowserAxisTicks(browser, url) {
           return Reflect.apply(fillText, this, [text, x, y, ...rest]);
         };
         try {
-          for (const show of visibility) {
+          for (const { xAxis, yAxis } of configs) {
             calls.clear();
             const axes = [[0, 1, 2, 3, 4], [0, 25, 50, 75, 100]].map((splits, index) => ({
               size: 52, splits: () => splits,
               values: (_, values) => values.map(value => `${index}:${value}`),
-              ticks: { show: show[index], size: 5, stroke: '#f404f4' },
+              ticks: { show: true, size: 5, ...[xAxis, yAxis][index].ticks, stroke: '#f404f4' },
             }));
             const plot = new uPlot({
               width, height, axes, pxAlign: 0, padding: [12, 12, 12, 12],
@@ -161,14 +249,24 @@ export async function checkBrowserAxisTicks(browser, url) {
               });
               await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
               const { left, top, height } = plot.bbox;
-              const hasMark = (x, y) => {
-                const ink = plot.ctx.getImageData(Math.floor(x) - 1, Math.floor(y) - 1, 3, 3).data;
+              const bottom = top + height;
+              const x = Math.floor(plot.valToPos(2, 'x', true));
+              const y = Math.floor(plot.valToPos(50, 'y', true));
+              const hasMark = (px, py, width, height) => {
+                const ink = plot.ctx.getImageData(px, py, width, height).data;
                 return ink.some((red, index) => index % 4 === 0 && red > 100 &&
-                  ink[index + 1] < 80 && ink[index + 2] > 100 && ink[index + 3] > 150);
+                  ink[index + 1] < 80 && ink[index + 2] > 100 && ink[index + 3] > 0);
+              };
+              const extent = sample => {
+                let length = 0;
+                while (length < 12 * devicePixelRatio && sample(length)) length++;
+                return length;
               };
               pinned.push({
-                marks: [hasMark(plot.valToPos(2, 'x', true), top + height + 3 * devicePixelRatio),
-                  hasMark(left - 3 * devicePixelRatio, plot.valToPos(50, 'y', true))],
+                lengths: [
+                  extent(step => hasMark(x - 1, bottom + step, 3, 1)),
+                  extent(step => hasMark(left - 1 - step, y - 1, 1, 3)),
+                ],
                 anchors: [calls.get('0:2'), calls.get('1:50')],
               });
             } finally {
@@ -204,31 +302,23 @@ export async function checkBrowserAxisTicks(browser, url) {
           }
         }
         return { pinned, targets };
-      }, { configs: tickModes.map(mode => tickConfig(dpr, mode)), visibility: tickModes.map(mode => mode.show) });
+      }, modes.map((mode, index) => tickConfig(dpr, mode, index < tickModes.length)));
 
       const [[x0, y0], [x1, y1]] = pinned[0].anchors;
-      const nominal = 5 * dpr;
-      const rounded = Math.round(nominal);
-      const upstreamShifts = pinned.map(({ marks, anchors: [[x, y], [labelX, labelY]] }, index) => {
-        const [showX, showY] = tickModes[index].show;
-        assert.deepEqual(marks, [showX, showY], `pinned uPlot marks at DPR ${dpr}`);
+      const upstream = pinned.map(({ lengths, anchors: [[x, y], [labelX, labelY]] }) => {
         assert.deepEqual([x, labelY], [x0, y1], `pinned uPlot label phase at DPR ${dpr}`);
-        // fillText exposes snapped anchors. Both renderers remove the rounded
-        // length; account for that rounding when comparing nominal CSS shifts.
-        const shifts = [y0 - y, labelX - x1];
-        assert.deepEqual(shifts, [showX ? 0 : rounded, showY ? 0 : rounded]);
-        return shifts;
+        return { lengths, shifts: [y - y0, x1 - labelX] };
       });
       for (const [target, frames] of Object.entries(targets)) {
-        const shifts = checkTickFrames(
-          frames.map(frame => ({ ...frame, rgba: Buffer.from(frame.rgba, 'base64') })), dpr, target);
-        const normalize = rows => rows.map((row, index) => row.map(
-          (shift, axis) => tickModes[index].show[axis] ? shift : shift + nominal - rounded));
-        assert.deepEqual(normalize(shifts), normalize(upstreamShifts), `${target} nominal shifts at DPR ${dpr}`);
+        const decoded = frames.map(frame => ({ ...frame, rgba: Buffer.from(frame.rgba, 'base64') }));
+        const shifts = checkTickFrames(decoded.slice(0, tickModes.length), dpr, target);
+        assert.deepEqual(shifts, upstream.slice(0, tickModes.length).map(row => row.shifts.map(shift => 0 - shift)),
+          `${target} visibility shifts at DPR ${dpr}`);
+        checkTickSizeFrames(decoded.slice(tickModes.length), dpr, target, upstream.slice(tickModes.length));
       }
     } finally {
       await page.close();
     }
   }
-  console.log('PASS axis ticks: pinned uPlot size 5, JS and WasmGC at DPR 1, 1.25, 2 in Chromium');
+  console.log('PASS axis ticks: pinned uPlot stroke lengths and label shifts, JS and WasmGC at DPR 1, 1.25, 2 in Chromium');
 }

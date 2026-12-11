@@ -63,6 +63,7 @@ pub fn Chart::set_series_points_with_size(Self, Int32, Bool, Double) -> Bool
 pub fn Chart::set_series_visible(Self, Int32, Bool) -> Bool
 pub fn Chart::set_size(Self, Double, Double) -> Unit raise ChartError
 pub fn Chart::set_size_with_dpr(Self, Double, Double, Double) -> Unit raise ChartError
+pub fn Chart::set_tick_sizes(Self, x? : Double, y? : Double) -> Bool
 pub fn Chart::set_tick_visibility(Self, x~ : Bool, y~ : Bool) -> Unit
 pub fn Chart::set_view(Self, Domain, Domain) -> Unit raise ChartError
 pub fn Chart::val_to_pos(Self, Double, ScaleAxis, canvas? : Bool) -> Double

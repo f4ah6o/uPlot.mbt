@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { alignSeries, loadRenderer } from '../demo/renderer.js';
 import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
+import { borderConfig, borderModes } from './axis-border.mjs';
 import { checkTickFrames, checkTickSizeFrames, tickConfig, tickModes, tickSizeModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
@@ -284,7 +285,72 @@ for (const target of ['js', 'wasm-gc']) {
     }
   });
 
-  for (const part of ['grid', 'ticks']) {
+  test(`${target}: a hidden axis suppresses its border independently`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const snapshot = config => {
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      return [renderer.layout(), canvas.pixels];
+    };
+    try {
+      for (const [hidden, visible] of [['xAxis', 'yAxis'], ['yAxis', 'xAxis']]) {
+        const config = borderConfig(1.25, borderModes.at(-1));
+        config[hidden].show = false;
+        const bothOn = snapshot(config);
+        config[hidden].border = { show: false };
+        assert.deepEqual(snapshot(config), bothOn);
+        config[visible].border = { show: false };
+        const [layout, pixels] = snapshot(config);
+        assert.deepEqual(layout, bothOn[0]);
+        assert.notDeepEqual(pixels, bothOn[1]);
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  test(`${target}: prepare validates the cloned border without re-reading the input`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const config = borderConfig(1.25, borderModes.at(-1));
+    const snapshot = input => {
+      renderer.prepare(input, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      return canvas.pixels;
+    };
+    try {
+      const expected = snapshot(config);
+      let axisReads = 0;
+      let borderReads = 0;
+      const axis = { ...config.xAxis,
+        get border() {
+          assert.equal(++borderReads, 1);
+          return { show: true };
+        },
+      };
+      const input = { ...config,
+        get xAxis() {
+          assert.equal(++axisReads, 1);
+          return axis;
+        },
+      };
+      assert.deepEqual(snapshot(input), expected);
+      assert.deepEqual([axisReads, borderReads], [1, 1]);
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  for (const part of ['grid', 'ticks', 'border']) {
     test(`${target}: ${part} validation preserves both the current canvas and prepared chart`, async t => {
       mockBridgeFetch(t, target);
       const renderer = await loadRenderer(target, font);
@@ -292,7 +358,7 @@ for (const target of ['js', 'wasm-gc']) {
       const candidate = new Canvas();
       candidate.getContext = () => assert.fail(`invalid ${part} reached the candidate canvas`);
       const config = gridConfig(1);
-      for (const axis of [config.xAxis, config.yAxis]) axis[part] = { show: false };
+      for (const axis of [config.xAxis, config.yAxis]) axis[part] = { show: part === 'border' };
       renderer.prepare(config, canvas);
       const render = () => {
         renderer.create();
@@ -318,15 +384,20 @@ for (const target of ['js', 'wasm-gc']) {
       }
       render();
       assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
-      const inherited = gridConfig(1);
-      inherited.xAxis[part] = Object.create({ show: false, size: 0 });
-      inherited.yAxis[part] = Object.create({ show: false, size: 128 });
-      renderer.prepare(inherited, canvas);
+      const empty = gridConfig(1);
+      if (part === 'border') {
+        empty.xAxis.border = {};
+        empty.yAxis.border = { show: false };
+      } else {
+        empty.xAxis[part] = Object.create({ show: false, size: 0 });
+        empty.yAxis[part] = Object.create({ show: false, size: 128 });
+      }
+      renderer.prepare(empty, canvas);
       render();
-      const inheritedPixels = canvas.pixels;
+      const defaultPixels = canvas.pixels;
       renderer.prepare(gridConfig(1), canvas);
       render();
-      assert.deepEqual(canvas.pixels, inheritedPixels);
+      assert.deepEqual(canvas.pixels, defaultPixels);
       assert.notDeepEqual(canvas.pixels, expected[1]);
       renderer.destroy();
     });

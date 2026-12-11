@@ -910,6 +910,39 @@ fn Chart::draw_isolated_points(
 }
 
 ///|
+// A butt-capped, axis-aligned stroke covers a rectangle. Blend its exact
+// coverage so Canvas scanline binning cannot drop a partial edge row.
+fn paint_axis_border(
+  target : @canvas.Canvas,
+  left : Double,
+  top : Double,
+  right : Double,
+  bottom : Double,
+  color : @canvas.Color,
+) -> Unit {
+  let x0 = max_num(0.0, left.floor()).to_int()
+  let x1 = min_num(target.width.to_double(), right.ceil()).to_int()
+  let y0 = max_num(0.0, top.floor()).to_int()
+  let y1 = min_num(target.height.to_double(), bottom.ceil()).to_int()
+  for row in y0..<y1 {
+    let y = row.to_double()
+    let y_coverage = min_num(bottom, y + 1.0) - max_num(top, y)
+    for col in x0..<x1 {
+      let x = col.to_double()
+      let x_coverage = min_num(right, x + 1.0) - max_num(left, x)
+      let coverage = pixel(256.0 * x_coverage * y_coverage).to_int()
+      @canvas.blend_over(
+        target.pixels,
+        (row * target.width + col) * 4,
+        color,
+        coverage,
+        1.0,
+      )
+    }
+  }
+}
+
+///|
 /// Rasterize the current layout into an opaque RGBA8 backing store.
 pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let { pixel_width, pixel_height, .. } = self.size
@@ -995,6 +1028,31 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   }
   stroke(ctx, grid, @canvas.Color::rgb(233, 233, 233), dpr)
   stroke(ctx, marks, @canvas.Color::rgb(170, 170, 170), dpr)
+  let x_border = self.x_axis_visible && self.x_border_visible
+  let y_border = self.y_axis_visible && self.y_border_visible
+  if x_border || y_border {
+    // uPlot rounds the axis position to a device pixel and the segment
+    // origin and length to half pixels, then offsets both coordinates.
+    let border_width = round_decimal(2.0 * dpr, 3)
+    let half = border_width / 2.0
+    let offset = half - half.floor()
+    let color = @canvas.Color::rgba(0, 0, 0, 0.07)
+    if x_border {
+      let start = pixel(left * 2.0) / 2.0 + offset
+      // Round the CSS axis position after scaling once. Summing two scaled
+      // coordinates can put an exact half-pixel edge one ulp below the tie.
+      let css_bottom = OUTER_PADDING + self.size.plot_css_height
+      let y = pixel(css_bottom * dpr) + offset
+      let end = start + pixel(width * 2.0) / 2.0
+      paint_axis_border(target, start, y - half, end, y + half, color)
+    }
+    if y_border {
+      let start = pixel(top * 2.0) / 2.0 + offset
+      let x = pixel(left) + offset
+      let end = start + pixel(height * 2.0) / 2.0
+      paint_axis_border(target, x - half, start, x + half, end, color)
+    }
+  }
   ctx.save()
   ctx.begin_path()
   ctx.rect(left, top, width, height)

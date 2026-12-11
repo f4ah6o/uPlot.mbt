@@ -32,6 +32,7 @@ import { checkBrowserBars, checkNativeBars } from './bars.mjs';
 import { checkBrowserMixedBars } from './mixed-bars-browser.mjs';
 import { checkLinearFill, checkLinearFillTo } from './linear-fill-browser.mjs';
 import { checkBrowserAxisGrid, checkNativeAxisGrid } from './axis-grid.mjs';
+import { checkBrowserAxisBorder, checkNativeAxisBorder } from './axis-border.mjs';
 import { checkBrowserHiddenAxes, checkNativeHiddenAxes } from './hidden-axes.mjs';
 import { checkBrowserAxisTicks, checkNativeAxisTicks } from './axis-ticks.mjs';
 import { checkConstantClip } from './constant-clip-browser.mjs';
@@ -510,9 +511,11 @@ if (command === 'demo') {
   console.log(`Demo running at ${server.url}/demo/index.html`);
 } else {
   const metadata = manifest();
+  let nativeBorders;
   if (command === 'verify') {
     await checkBundleFiles();
     checkNativeAxisGrid(nativeExecutable);
+    nativeBorders = checkNativeAxisBorder(nativeExecutable);
     checkNativeHiddenAxes(nativeExecutable);
     checkNativeAxisTicks(nativeExecutable);
     checkNativeBars(nativeExecutable);
@@ -587,6 +590,7 @@ if (command === 'demo') {
         await checkBrowserBars(browser, server.url);
         await checkBrowserMixedBars(browser, server.url);
         await checkBrowserAxisGrid(browser, server.url);
+        await checkBrowserAxisBorder(browser, server.url, nativeBorders);
         await checkBrowserHiddenAxes(browser, server.url);
         await checkBrowserAxisTicks(browser, server.url);
         await checkTopBoundary(browser, server.url);

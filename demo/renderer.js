@@ -459,6 +459,8 @@ function wrapRenderer(target, api, renderer) {
       }
       validateAxisVisibility(accepted, 'xAxis', 'grid');
       validateAxisVisibility(accepted, 'yAxis', 'grid');
+      validateAxisVisibility(accepted, 'xAxis', 'border');
+      validateAxisVisibility(accepted, 'yAxis', 'border');
       validateAxisVisibility(accepted, 'xAxis', 'ticks');
       validateAxisVisibility(accepted, 'yAxis', 'ticks');
       if (Array.isArray(accepted.series)) {

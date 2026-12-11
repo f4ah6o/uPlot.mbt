@@ -9,6 +9,8 @@ pub struct Case {
   priv y_axis_visible : Bool
   priv x_grid_visible : Bool
   priv y_grid_visible : Bool
+  priv x_border_visible : Bool
+  priv y_border_visible : Bool
   priv x_ticks_visible : Bool
   priv y_ticks_visible : Bool
   priv x_tick_size : Double?
@@ -111,12 +113,17 @@ fn axis_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
 }
 
 ///|
-fn axis_part_visible(axis : Json, name : String) -> Bool raise InvalidFixture {
+fn axis_part_visible(
+  axis : Json,
+  name : String,
+  default~ : Bool = true,
+) -> Bool raise InvalidFixture {
   match optional_field(axis, name) {
-    None => true
+    None => default
     Some(Object(part)) =>
       match part.get("show") {
-        None | Some(True) => true
+        None => default
+        Some(True) => true
         Some(False) => false
         _ => raise InvalidFixture("invalid " + name + ".show")
       }
@@ -359,6 +366,8 @@ pub fn Case::parse(text : String) -> Case raise {
     y_axis_visible: axis_visible(y_axis_json, "yAxis"),
     x_grid_visible: axis_part_visible(x_axis_json, "grid"),
     y_grid_visible: axis_part_visible(y_axis_json, "grid"),
+    x_border_visible: axis_part_visible(x_axis_json, "border", default=false),
+    y_border_visible: axis_part_visible(y_axis_json, "border", default=false),
     x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
     y_ticks_visible: axis_part_visible(y_axis_json, "ticks"),
     x_tick_size: axis_tick_size(x_axis_json),
@@ -437,6 +446,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     }
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
+  chart.set_border_visibility(x=self.x_border_visible, y=self.y_border_visible)
   chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)
   guard chart.set_tick_sizes(x?=self.x_tick_size, y?=self.y_tick_size) else {
     raise InvalidFixture("invalid ticks.size")

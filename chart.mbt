@@ -157,6 +157,7 @@ pub struct Chart {
   priv fill_baselines : Array[Double]
   priv show_isolated_points : Array[Bool]
   priv show_points : Array[Bool]
+  priv point_sizes : Array[Double?]
   priv font : @font.TTFont
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
@@ -394,6 +395,7 @@ pub fn Chart::new_with_options(
     fill_baselines: Array::make(series.length(), 0.0),
     show_isolated_points: show_isolated_points.copy(),
     show_points: Array::make(series.length(), false),
+    point_sizes: Array::make(series.length(), None),
     font,
     x: [],
     values,
@@ -473,6 +475,7 @@ fn Chart::configure_bars(
   let half = width / 2.0
   guard self.series.get(index) is Some(style) &&
     style.width > 0 &&
+    !(self.point_sizes.get(index) is Some(Some(_))) &&
     !(self.line_dashes.get(index) is Some(Some(_))) &&
     width.is_finite() &&
     half > 0 else {
@@ -508,20 +511,52 @@ pub fn Chart::set_tick_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
 }
 
 ///|
-/// Toggle marks for actual samples of a line series. Returns false for an
-/// invalid series index or a bar series.
+/// Toggle marks for actual samples of a line series using the default size.
+/// Returns false for an invalid series index or a bar series.
 pub fn Chart::set_series_points(
   self : Chart,
   index : Int32,
   show : Bool,
+) -> Bool {
+  self.set_series_points_config(index, show, None)
+}
+
+///|
+/// Set marks for actual samples of a line series with the given CSS-pixel
+/// diameter (up to 128 CSS pixels and 256 device pixels).
+/// Invalid options return false and leave the series unchanged.
+pub fn Chart::set_series_points_with_size(
+  self : Chart,
+  index : Int32,
+  show : Bool,
+  size : Double,
+) -> Bool {
+  self.set_series_points_config(index, show, Some(size))
+}
+
+///|
+fn Chart::set_series_points_config(
+  self : Chart,
+  index : Int32,
+  show : Bool,
+  size : Double?,
 ) -> Bool {
   guard self.bar_width_at(index) is None &&
     index >= 0 &&
     index < self.show_points.length() else {
     return false
   }
+  if size is Some(value) && !valid_series_point_size(value, self.dpr) {
+    return false
+  }
   self.show_points[index] = show
+  self.point_sizes[index] = size
   true
+}
+
+///|
+fn valid_series_point_size(size : Double, dpr : Double) -> Bool {
+  size > 0.0 && size <= 128.0 && size * dpr <= 256.0
 }
 
 ///|
@@ -681,6 +716,11 @@ pub fn Chart::set_size_with_dpr(
   if dpr != self.dpr {
     validate_axis_dpr(self.x_axis, self.y_axis, dpr)
     validate_series_dpr(self.series, dpr)
+    for size in self.point_sizes {
+      if size is Some(value) && !valid_series_point_size(value, dpr) {
+        raise InvalidSeries
+      }
+    }
   }
   let next = self.make_layout(
     size,

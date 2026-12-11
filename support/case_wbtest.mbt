@@ -55,7 +55,7 @@ test "common chart configuration requires boolean showIsolatedPoints" {
 }
 
 ///|
-test "points use a strict nested boolean on lines" {
+test "line points validate show and size before creating a chart" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
   fn config(style : String) -> String {
@@ -65,16 +65,20 @@ test "points use a strict nested boolean on lines" {
   }
   for
     (style, expected) in [
-      ("", false),
-      (",\"points\":{}", false),
-      (",\"points\":{\"show\":false}", false),
-      (",\"points\":{\"show\":true}", true),
+      ("", (false, None)),
+      (",\"points\":{}", (false, None)),
+      (",\"points\":{\"show\":false}", (false, None)),
+      (",\"points\":{\"show\":true}", (true, None)),
+      (",\"points\":{\"size\":0.5}", (false, Some(0.5))),
+      (",\"points\":{\"show\":true,\"size\":128}", (true, Some(128.0))),
     ] {
-    assert_eq(Case::parse(config(style)).show_points, [expected])
+    assert_eq(Case::parse(config(style)).points, [expected])
   }
   for
     value in [
       "null", "true", "0", "[]", "{\"show\":null}", "{\"show\":\"true\"}", "{\"radius\":3}",
+      "{\"size\":null}", "{\"size\":\"12\"}", "{\"size\":true}", "{\"size\":0}",
+      "{\"size\":-1}", "{\"size\":128.01}", "{\"size\":1e999}",
     ] {
     let rejected = try {
       ignore(Case::parse(config(",\"points\":\{value}")))
@@ -93,7 +97,31 @@ test "points use a strict nested boolean on lines" {
       config(",\"pathStyle\":\"bars\",\"barWidthX\":1,\"points\":\{value}"),
     )
     assert_eq(parsed.bar_width_x, Some(1.0))
-    assert_true(parsed.show_points.is_empty(), msg=value)
+    assert_true(parsed.points.is_empty(), msg=value)
+  }
+  let effective = config(",\"points\":{\"size\":100}").replace(
+    old="\"dpr\":1",
+    new="\"dpr\":3",
+  )
+  try {
+    ignore(Case::parse(effective))
+    fail("expected device diameter limit")
+  } catch {
+    InvalidFixture("invalid points.size") => ()
+    err => raise err
+  }
+  try {
+    ignore(
+      Case::parse(
+        config(
+          ",\"pathStyle\":\"bars\",\"barWidthX\":1,\"points\":{\"size\":6}",
+        ),
+      ),
+    )
+    fail("expected bar to reject size")
+  } catch {
+    InvalidFixture("points.size is only supported for line series") => ()
+    err => raise err
   }
 }
 

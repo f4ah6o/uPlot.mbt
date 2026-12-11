@@ -306,8 +306,11 @@ function validateLinePoints(style) {
   if (hasOwn(points, 'show') && typeof points.show !== 'boolean') {
     throw new TypeError('points.show must be a boolean.');
   }
-  if (Object.keys(points).some(key => key !== 'show')) {
-    throw new TypeError('points accepts only show.');
+  if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
+    throw new TypeError('points.size must be a positive finite number.');
+  }
+  if (Object.keys(points).some(key => key !== 'show' && key !== 'size')) {
+    throw new TypeError('points accepts only show and size.');
   }
 }
 
@@ -492,6 +495,9 @@ function wrapRenderer(target, api, renderer) {
           if (index === barIndex) {
             if (style != null && hasOwn(style, 'dash')) {
               throw new TypeError('dash is only supported for line series.');
+            }
+            if (style?.points != null && hasOwn(style.points, 'size')) {
+              throw new TypeError('points.size is only supported for line series.');
             }
             // Require a primitive bar width in the cloned input as well as in JSON.
             if (style == null || !hasOwn(style, 'barWidthX') || !Number.isFinite(style.barWidthX)) {

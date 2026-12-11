@@ -94,7 +94,8 @@ test "points leave layout and singleton intact and supersede isolated marks" {
     let reference = sample_points_chart(font, 1.25, path_style=style)
     assert_false(enabled.set_series_points(-1, true))
     assert_false(enabled.set_series_points(1, true))
-    assert_true(enabled.set_series_points(0, true))
+    let toggle : (Chart, Int32, Bool) -> Bool = Chart::set_series_points
+    assert_true(toggle(enabled, 0, true))
     for chart in [enabled, reference] {
       chart.set_data([0], [[Value(0)]])
       chart.set_view(range, range)
@@ -277,4 +278,87 @@ test "point union clips opaque circles at fractional plot edges" {
   assert_eq(alpha(right + 1, cy), 0)
   assert_eq(alpha(cx, bottom + 1), 0)
   assert_eq(alpha(cx, cy), 0)
+}
+
+///|
+test "custom point diameter covers the singleton and is atomic on rejection" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  for dpr in [1.0, 2.0] {
+    let chart = sample_points_chart(
+      font,
+      dpr,
+      path_style=StepAfter,
+      isolated=true,
+    )
+    chart.set_grid_visibility(x=false, y=false)
+    chart.set_data([0], [[Value(0)]])
+    let range = Explicit({ min: -4, max: 4, })
+    chart.set_view(range, range)
+    let legacy = chart.draw()
+    assert_true(chart.set_series_points_with_size(0, false, 15))
+    assert_true(chart.draw().pixels == legacy.pixels)
+    assert_true(chart.set_series_points_with_size(0, true, 15))
+    let sized = chart.draw()
+    fn red(canvas : @canvas.Canvas, dy : Double) -> Int32 {
+      let x = chart.val_to_pos(0, X, canvas=true).floor().to_int()
+      let y = (chart.val_to_pos(0, Y, canvas=true) - dy * dpr).floor().to_int()
+      canvas.pixels[(y * canvas.width + x) * 4].to_int()
+    }
+    assert_eq(red(legacy, 5), 255)
+    assert_eq(red(sized, 5), 136)
+    assert_eq(red(sized, 9), 255)
+    for size in [0.0, -1.0, 0.0 / 0.0, @double.infinity, 128.01] {
+      assert_false(chart.set_series_points_with_size(0, false, size))
+      assert_true(chart.draw().pixels == sized.pixels)
+    }
+    assert_true(chart.set_series_points(0, true))
+    assert_true(chart.draw().pixels == legacy.pixels)
+    assert_true(chart.set_series_points_with_size(0, true, 128))
+    let before_resize = chart.draw()
+    let rejected = try {
+      chart.set_size_with_dpr(320, 192, 3)
+      false
+    } catch {
+      InvalidSeries => true
+      _ => false
+    }
+    assert_true(rejected)
+    assert_true(chart.draw().pixels == before_resize.pixels)
+    assert_eq(chart.dpr, dpr)
+  }
+}
+
+///|
+test "distant points do not change a sized marker's raster" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  for dpr in [1.0, 2.0] {
+    let chart = sample_points_chart(font, dpr)
+    chart.set_view(
+      Explicit({ min: -2, max: 2, }),
+      Explicit({ min: -1, max: 1, }),
+    )
+    let cx = chart.val_to_pos(0, X, canvas=true).floor().to_int()
+    let cy = chart.val_to_pos(0, Y, canvas=true).floor().to_int()
+    fn crop(distant : Sample) -> Array[Int32] raise ChartError {
+      chart.set_data_preserving_view([0, 1], [[Value(0), distant]])
+      let canvas = @canvas.Canvas::new(
+        chart.size.pixel_width,
+        chart.size.pixel_height,
+      )
+      chart.draw_series_points(canvas.context(), 0)
+      let alpha = []
+      for y in (cy - 16)..<=(cy + 16) {
+        for x in (cx - 16)..<=(cx + 16) {
+          alpha.push(canvas.pixels[(y * canvas.width + x) * 4 + 3].to_int())
+        }
+      }
+      alpha
+    }
+    for size in [0.75, 15.0] {
+      assert_true(chart.set_series_points_with_size(0, true, size))
+      let alone = crop(Null)
+      assert_true(alone.any(alpha => alpha > 0))
+      assert_eq(alone, crop(Value(0)))
+    }
+  }
 }

@@ -758,16 +758,9 @@ fn Chart::draw_x_labels(
 }
 
 ///|
-fn Chart::append_sample_circle(
-  self : Chart,
-  path : @canvas.Path2D,
-  center_x : Double,
-  center_y : Double,
-) -> Unit {
+fn Chart::default_sample_radius(self : Chart) -> Double {
   // Subpixel arcs can lose all coverage in the backing-store rasterizer.
-  let radius = max_num(1.5, 3.0 * self.dpr)
-  // mizchi/canvas starts a fresh subpath for each arc.
-  path.arc(center_x, center_y, radius, 0, 2.0 * @math.PI)
+  max_num(1.5, 3.0 * self.dpr)
 }
 
 ///|
@@ -779,7 +772,7 @@ fn Chart::paint_sample_dot(
   center_y : Double,
 ) -> Unit {
   let point = @canvas.Path2D::new()
-  self.append_sample_circle(point, center_x, center_y)
+  point.arc(center_x, center_y, self.default_sample_radius(), 0, 2.0 * @math.PI)
   ctx.set_fill_style(self.series[series_index].color)
   ctx.fill_path(point)
 }
@@ -790,6 +783,11 @@ fn Chart::draw_series_points(
   ctx : @canvas.Context,
   series_index : Int32,
 ) -> Unit {
+  let radius = match self.point_sizes[series_index] {
+    Some(size) => size * self.dpr / 2.0
+    None => self.default_sample_radius()
+  }
+  guard radius > 0.0 else { return }
   let { plot, x_range, y_range, .. } = self.current
   let end = self.x.length()
   let first = x_bound(self.x, 0, end, x_range.min)
@@ -812,17 +810,19 @@ fn Chart::draw_series_points(
   }
   match centers {
     [] => ()
-    [center] => {
+    [center] if self.point_sizes[series_index] is None => {
       let point = @canvas.Path2D::new()
-      self.append_sample_circle(point, center.x, center.y)
+      point.arc(center.x, center.y, radius, 0, 2.0 * @math.PI)
       point.close()
       ctx.set_fill_style(self.series[series_index].color)
       ctx.fill_path(point)
     }
     _ => {
+      // Use the same rasterizer for one or more explicitly sized marks.
+      // A distant mark joining the view must not change the first marker.
       // Draw uses device-space coordinates and a rectangular plot clip.
       let circle = @canvas.Path2D::new()
-      self.append_sample_circle(circle, 0.0, 0.0)
+      circle.arc(0.0, 0.0, radius, 0, 2.0 * @math.PI)
       circle.close()
       let outline = @canvas.flatten(
           circle.commands,
@@ -834,7 +834,7 @@ fn Chart::draw_series_points(
         plot,
         centers,
         outline,
-        max_num(1.5, 3.0 * self.dpr),
+        radius,
         self.series[series_index].color,
       )
     }
@@ -1004,7 +1004,12 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       continue
     }
     if self.x.length() == 1 {
-      self.draw_singleton(ctx, series_index)
+      if self.show_points[series_index] &&
+        self.point_sizes[series_index] is Some(_) {
+        self.draw_series_points(ctx, series_index)
+      } else {
+        self.draw_singleton(ctx, series_index)
+      }
       continue
     }
     if !self.fills.is_empty() && self.fills[series_index] is Some(color) {

@@ -63,6 +63,44 @@ function compareProfiles(actual, expected, label) {
   }
 }
 
+function checkCoverage(row, base, visible, plot, strokeWidth, label, fromAlpha) {
+  const half = strokeWidth / 2;
+  const offset = strokeWidth % 2 / 2;
+  const snapHalf = value => Math.round(value * 2) / 2;
+  const left = snapHalf(plot.left) + offset;
+  const top = snapHalf(plot.top) + offset;
+  const bottom = Math.round(plot.bottom) + offset;
+  const x = Math.round(plot.left) + offset;
+  const right = left + snapHalf(plot.width);
+  const endY = top + snapHalf(plot.height);
+  const overlap = (coordinate, start, end) =>
+    Math.max(0, Math.min(coordinate + 1, end) - Math.max(coordinate, start));
+  for (let i = 0; i < row.rgba.length; i += 4) {
+    const px = (i / 4) % row.width;
+    const py = Math.floor(i / 4 / row.width);
+    const bottomCoverage = visible[0]
+      ? overlap(px, left, right) * overlap(py, bottom - half, bottom + half) : 0;
+    const leftCoverage = visible[1]
+      ? overlap(px, x - half, x + half) * overlap(py, top, endY) : 0;
+    if (!bottomCoverage && !leftCoverage) {
+      assert.ok(row.rgba[i] === base.rgba[i] && row.rgba[i + 1] === base.rgba[i + 1] &&
+        row.rgba[i + 2] === base.rgba[i + 2] && row.rgba[i + 3] === base.rgba[i + 3],
+      `${label}: unexpected change outside the strokes at (${px}, ${py})`);
+      continue;
+    }
+    const transmittance = (1 - 0.07 * bottomCoverage) * (1 - 0.07 * leftCoverage);
+    // Compare measured coverage over the existing ink rather than assuming a
+    // white or empty pixel. Allow for native and Chromium alpha quantization.
+    for (const channel of fromAlpha ? [3] : [0, 1, 2]) {
+      const original = base.rgba[i + channel];
+      const expected = fromAlpha ? 255 - (255 - original) * transmittance : original * transmittance;
+      assert.ok(Math.abs(row.rgba[i + channel] - expected) <= 3,
+        `${label}: stroke coverage at (${px}, ${py}) channel ${channel}: ` +
+        `${row.rgba[i + channel]} vs ${expected}`);
+    }
+  }
+}
+
 function checkRows(rows, dpr, target, fromAlpha = false) {
   const base = rows[0];
   const { left, top, width, height } = base.layout?.plot ?? base.plot;
@@ -93,19 +131,7 @@ function checkRows(rows, dpr, target, fromAlpha = false) {
     if (!visible.some(Boolean)) {
       assert.deepEqual(row.rgba, base.rgba, label);
     } else {
-      const margin = strokeWidth / 2 + 1;
-      for (let i = 0; i < row.rgba.length; i += 4) {
-        if (row.rgba[i] === base.rgba[i] && row.rgba[i + 1] === base.rgba[i + 1] &&
-            row.rgba[i + 2] === base.rgba[i + 2] && row.rgba[i + 3] === base.rgba[i + 3]) continue;
-        const x = (i / 4) % row.width + 0.5;
-        const y = Math.floor(i / 4 / row.width) + 0.5;
-        assert.ok(
-          (visible[0] && Math.abs(y - (top + height)) <= margin &&
-            x >= left - margin && x <= left + width + margin) ||
-          (visible[1] && Math.abs(x - left) <= margin &&
-            y >= top - margin && y <= top + height + margin),
-          `${label}: unexpected change at (${x}, ${y})`);
-      }
+      checkCoverage(row, base, visible, profilesAt, strokeWidth, label, fromAlpha);
     }
     const strips = profiles(row, profilesAt, fromAlpha);
     compareProfiles(strips, visible.map(show => show ? ideal : offsets.map(() => 0)), label);

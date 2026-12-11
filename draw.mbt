@@ -1039,7 +1039,10 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     let color = @canvas.Color::rgba(0, 0, 0, 0.07)
     if x_border {
       let start = pixel(left * 2.0) / 2.0 + offset
-      let y = pixel(bottom) + offset
+      // Round the CSS axis position after scaling once. Summing two scaled
+      // coordinates can put an exact half-pixel edge one ulp below the tie.
+      let css_bottom = OUTER_PADDING + self.size.plot_css_height
+      let y = pixel(css_bottom * dpr) + offset
       let end = start + pixel(width * 2.0) / 2.0
       paint_axis_border(target, start, y - half, end, y + half, color)
     }

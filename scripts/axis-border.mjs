@@ -13,7 +13,7 @@ export const borderModes = [
   { name: 'Y only', options: [{ show: false }, { show: true }], visible: [false, true] },
   { name: 'both on', options: [{ show: true }, { show: true }], visible: [true, true] },
 ];
-const dprs = [1, 1.25, 2];
+const dprs = [1, 1.25, 1.7, 2];
 const offsets = [-3, -2, -1, 0, 1, 2, 3];
 
 export function borderConfig(dpr, mode = borderModes[0]) {
@@ -23,7 +23,7 @@ export function borderConfig(dpr, mode = borderModes[0]) {
   };
   const axes = [0, 1].map(index => mode.options ? { ...axis, border: mode.options[index] } : { ...axis });
   return {
-    width: 320, height: 192, dpr, xAxis: axes[0], yAxis: axes[1],
+    width: 320, height: dpr === 1.7 ? 218 : 192, dpr, xAxis: axes[0], yAxis: axes[1],
     series: [{ color: '#005adc', width: 1 }],
     operations: [
       { kind: 'data', x: [1, 2, 3], series: [[25, 50, 25]] },
@@ -32,9 +32,9 @@ export function borderConfig(dpr, mode = borderModes[0]) {
   };
 }
 
-function profiles({ rgba, width }, { left, top, width: w, height: h }, fromAlpha) {
+function profiles({ rgba, width }, { left, top, bottom, width: w, height: h }, fromAlpha) {
   const x = Math.round(left);
-  const y = Math.round(top + h);
+  const y = Math.round(bottom);
   const midX = Math.floor(left + w / 2);
   const midY = Math.floor(top + h / 2);
   const ink = (px, py) => {
@@ -72,6 +72,7 @@ function checkRows(rows, dpr, target, fromAlpha = false) {
   const cssLeft = 12 + config.yAxis.size;
   const profilesAt = {
     left: cssLeft * dpr, top: 12 * dpr,
+    bottom: (config.height - config.xAxis.size - 12) * dpr,
     width: (config.width - cssLeft - 12) * dpr,
     height: (config.height - config.xAxis.size - 24) * dpr,
   };
@@ -129,7 +130,7 @@ export function checkNativeAxisBorder(executable) {
       });
       result[dpr] = checkRows(rows, dpr, 'native');
     }
-    console.log('PASS axis borders: native RGBA, layout and stroke coverage at DPR 1, 1.25, 2');
+    console.log('PASS axis borders: native RGBA, layout and stroke coverage at DPR 1, 1.25, 1.7, 2');
     return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -201,5 +202,5 @@ export async function checkBrowserAxisBorder(browser, url, native) {
       await page.close();
     }
   }
-  console.log('PASS axis borders: native, JS and WasmGC vs pinned uPlot in Chromium at DPR 1, 1.25, 2');
+  console.log('PASS axis borders: native, JS and WasmGC vs pinned uPlot in Chromium at DPR 1, 1.25, 1.7, 2');
 }

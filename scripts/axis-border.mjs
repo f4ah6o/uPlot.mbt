@@ -61,6 +61,29 @@ export function borderWidthConfig() {
   });
 }
 
+function crossingConfig() {
+  const config = borderConfig(1);
+  config.xAxis.size = 40;
+  config.yAxis.size = 40;
+  config.yAxis.spacing = 25;
+  config.xAxis.border = { show: true, width: 96, stroke: '#ff0000' };
+  config.yAxis.grid = { show: true };
+  config.operations[0].series[0].fill(null);
+  return config;
+}
+
+function checkBorderGridCrossing(row, target) {
+  const { left, top, width, height } = row.layout?.plot ?? row.plot;
+  assert.deepEqual([left, top, width, height], [52, 12, 256, 128], target);
+  const rgb = y => [...row.rgba.subarray((y * row.width + 100) * 4, (y * row.width + 100) * 4 + 3)];
+  const adjacent = rgb(112);
+  assert.deepEqual(adjacent, [255, 0, 0], `${target}: solid red border near the intersection`);
+  const crossing = rgb(114);
+  assert.ok(crossing.every(channel => Math.abs(channel - 233) <= 2),
+    `${target}: Y-grid line should overlay the bottom border at (100, 114), got ${crossing}`);
+  return crossing;
+}
+
 export function checkBorderStrokes(rows, target, upstream) {
   assert.equal(rows.length, strokeModes.length, target);
   const geometry = row => row.layout ?? row.plot;
@@ -232,6 +255,7 @@ export function checkNativeAxisBorder(executable) {
         result.widths = checkBorderWidths(render(borderWidthConfig(), 'widths'), rows[0], 'native');
       }
     }
+    result.crossing = checkBorderGridCrossing(render(crossingConfig(), 'crossing'), 'native');
     result.strokes = borderStrokeConfigs().map(render);
     checkBorderStrokes(result.strokes, 'native');
     const input = join(dir, 'invalid.json');
@@ -271,7 +295,7 @@ export async function checkBrowserAxisBorder(browser, url, native) {
     try {
       await page.goto(url + '/scripts/oracle.html');
       const configs = borderModes.map(mode => borderConfig(dpr, mode));
-      if (dpr === 1) configs.push(...borderStrokeConfigs());
+      if (dpr === 1) configs.push(...borderStrokeConfigs(), crossingConfig());
       if (dpr === widthDpr) configs.push(borderWidthConfig());
       const { pinned, targets } = await page.evaluate(async configs => {
         const capture = (ctx, geometry) => {
@@ -283,7 +307,11 @@ export async function checkBrowserAxisBorder(browser, url, native) {
         for (const config of configs) {
           const { width, height, xAxis, yAxis, operations: [data, view] } = config;
           const axes = [xAxis, yAxis].map(({ size, grid, ticks, border }) => ({
-            size, grid, ticks, ...(border === undefined ? {} : { border }),
+            size, ticks, ...(border === undefined ? {} : { border }),
+            grid: grid.show ? { ...grid, stroke: '#e9e9e9', width: 1 } : grid,
+            // Use the renderer's 20-unit Y splits so we compare paint order,
+            // not the two engines' distinct automatic tick choices.
+            ...(grid.show ? { splits: () => [0, 20, 40, 60, 80, 100] } : {}),
           }));
           const plot = new uPlot({
             width, height, axes, padding: [12, 12, 12, 12],
@@ -325,6 +353,7 @@ export async function checkBrowserAxisBorder(browser, url, native) {
       }, configs);
       const decode = rows => rows.map(row => ({ ...row, rgba: Buffer.from(row.rgba, 'base64') }));
       const pinnedRows = decode(pinned);
+      const pinnedCrossing = dpr === 1 ? checkBorderGridCrossing(pinnedRows.pop(), 'pinned uPlot') : null;
       let pinnedWidths;
       if (dpr === widthDpr) {
         const row = pinnedRows.pop();
@@ -337,9 +366,14 @@ export async function checkBrowserAxisBorder(browser, url, native) {
       if (dpr === 1) {
         checkBorderStrokes(pinnedStrokes, 'pinned uPlot');
         checkBorderStrokes(native.strokes, 'native', pinnedStrokes);
+        assert.deepEqual(native.crossing, pinnedCrossing, 'native vs pinned uPlot at the grid crossing');
       }
       for (const [target, rows] of Object.entries(targets)) {
         const targetRows = decode(rows);
+        if (pinnedCrossing) {
+          const actual = checkBorderGridCrossing(targetRows.pop(), target);
+          assert.deepEqual(actual, pinnedCrossing, `${target} vs pinned uPlot at the grid crossing`);
+        }
         if (pinnedWidths) {
           const actualWidths = checkBorderWidths(targetRows.pop(), targetRows[0], target);
           compareProfiles(actualWidths, pinnedWidths, `${target} vs pinned uPlot fractional widths`);

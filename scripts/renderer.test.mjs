@@ -2133,6 +2133,18 @@ for (const target of ['js', 'wasm-gc']) {
           assert.equal(renderer.yPosToVal(sign * value), sign * value);
         }
       }
+      const wide = [3 * 2 ** 970, Number.MAX_VALUE];
+      renderer.prepare(chartConfig({
+        width: 280, height: 280, dpr: 1, xAxis: axis, yAxis: axis, reverseY: true,
+      }), new Canvas());
+      renderer.create();
+      assert.equal(renderer.setView(wide, wide), true);
+      const { width: wideWidth, height: wideHeight } = renderer.plotBox();
+      assert.equal(renderer.xPosToVal(0), wide[0]);
+      assert.equal(renderer.xPosToVal(wideWidth), wide[1]);
+      assert.equal(renderer.yPosToVal(0), wide[0]);
+      assert.equal(renderer.yPosToVal(wideHeight), wide[1]);
+
       renderer.prepare(chartConfig({
         width: 424, height: 280, dpr: 2, xAxis: axis, yAxis: axis, reverseY: false,
       }), new Canvas());

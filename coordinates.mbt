@@ -160,18 +160,20 @@ pub fn Chart::pos_to_val(
   canvas~ : Bool = false,
 ) -> Double {
   let (range, origin, length) = self.axis_geometry(axis, canvas)
-  let distance = position - origin
-  // Subtracting a fractional Canvas origin can round the far edge off 1.
-  let proportion = if position == origin + length && position != origin {
-    1.0
-  } else {
-    distance / length
+  let descending = axis is Y && !self.reverse_y
+  // Use the stored endpoints, not a rounded reconstruction from the span.
+  if position == origin {
+    return if descending { range.max } else { range.min }
   }
+  if position == origin + length {
+    return if descending { range.min } else { range.max }
+  }
+  let distance = position - origin
+  let proportion = distance / length
   let fraction = axis.orient(proportion, self.reverse_y)
   let span = range.max - range.min
   let offset = span * fraction
   let translated = range.min + offset
-  let descending = axis is Y && !self.reverse_y
   if distance.is_finite() &&
     distance != 0.0 &&
     length > 0.0 &&

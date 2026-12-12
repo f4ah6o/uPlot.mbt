@@ -152,6 +152,14 @@ test "coordinate projection keeps finite huge and subnormal positions and values
       assert_eq(chart.pos_to_val(signed, Y), signed)
     }
   }
+  chart.set_size(280.0, 280.0)
+  let wide = 3.0 * @math.scalbn(1.0, 970)
+  let wide_domain = Explicit({ min: wide, max: @double.max_value, })
+  chart.set_view(wide_domain, wide_domain)
+  for axis in [X, Y] {
+    assert_eq(chart.pos_to_val(0.0, axis), wide)
+    assert_eq(chart.pos_to_val(256.0, axis), @double.max_value)
+  }
   let descending = Chart::new_with_options(
     424.0,
     280.0,

@@ -42,7 +42,7 @@ import { checkInteriorHorizontal } from './interior-horizontal-browser.mjs';
 import { checkXEdgeLabels } from './x-edge-labels-browser.mjs';
 import {
   checkLiveDprOracle, checkNearestX, checkPrepareReentry, checkPreservedView, checkRawRows, checkRendererIsolation,
-  checkRuntimeView, checkScriptedResizePreflight, checkSeriesVisibility,
+  checkRuntimeView, checkScriptedResizePreflight, checkSeriesVisibility, checkXPosToVal,
 } from './renderer-browser.mjs';
 import {
   compareLayout, compareRange, compareSegments, decodePng, imageDifference,
@@ -567,6 +567,7 @@ if (command === 'demo') {
         await checkScriptedResizePreflight(browser, server.url, configs[0]);
         await checkRgbaCopy(browser, server.url, configs[0]);
         await checkNearestX(browser, server.url, configs[0]);
+        await checkXPosToVal(browser, server.url, configs[0]);
         await checkLiveDprOracle(browser, server.url);
         await checkRuntimeView(browser, server.url, configs.find(({ id }) => id === 'mixed'));
         await checkRawRows(browser, server.url, configs[0]);

@@ -409,6 +409,7 @@ async function checkEmbedDestroy(page) {
       fresh.prepare(config, canvas);
       fresh.create();
       fresh.apply(0);
+      check(fresh.xPosToVal(0) === 20, `${target}: bundled X position conversion failed`);
       fresh.draw();
       check(canvas.width === 357 && canvas.height === 224 && canvas.style.width === '285.25px' &&
         canvas.style.height === '179.5px', `${target}: fractional reuse dimensions`);

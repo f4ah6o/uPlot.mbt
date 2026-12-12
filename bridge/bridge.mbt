@@ -251,6 +251,12 @@ pub fn Renderer::x_val_to_pos(self : Renderer, value : Double) -> Double {
 }
 
 ///|
+#export_name("x_pos_to_val")
+pub fn Renderer::x_pos_to_val(self : Renderer, position_css : Double) -> Double {
+  self.current.unwrap().pos_to_val(position_css, @uplot.X)
+}
+
+///|
 #export_name("nearest_x_sample")
 pub fn Renderer::nearest_x_sample(
   self : Renderer,

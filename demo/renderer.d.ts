@@ -302,4 +302,10 @@ export interface MixedBarRenderer extends BarRenderer {
 
 export const fontUrl: string;
 export function loadFont(): Promise<Uint8Array & { readonly buffer: ArrayBuffer }>;
-export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<MixedBarRenderer>;
+export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<MixedBarRenderer & {
+  /**
+   * Convert a plot-relative CSS X offset to an X value, extrapolating outside the plot.
+   * Returns null for non-finite inputs or results, before create, or after destroy.
+   */
+  xPosToVal(positionCss: number): number | null;
+}>;

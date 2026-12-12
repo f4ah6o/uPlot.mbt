@@ -409,8 +409,8 @@ async function checkPointSpace(page, dpr) {
           return { ink, matchesExplicit: png === canvas.toDataURL() };
         }));
         prepare({ ...base,
-          // Also exercise collision avoidance with an ordinary user string.
-          xAxis: { ...base.xAxis, title: '__uplot_signed_point_space__' },
+          // A property-looking literal in normal config is unrelated.
+          xAxis: { ...base.xAxis, title: 'Quoted "series" and "points": {"space":0}' },
           series: base.series.map((style, j) => ({
             ...style, points: { ...style.points, space: j === 0 ? -0 : 0 },
           })),

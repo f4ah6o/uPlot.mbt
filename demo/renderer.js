@@ -312,37 +312,83 @@ function validateAxisVisibility(config, name, part) {
   }
 }
 
+// Find the end of a value in compact JSON produced by JSON.stringify.
+// Called only for the uncommon, explicit -0 point spacing input.
+function jsonValueEnd(json, start) {
+  let depth = 0;
+  for (let i = start; i < json.length; i++) {
+    switch (json[i]) {
+      case '"':
+        while (i + 1 < json.length && json[++i] !== '"') {
+          if (json[i] === '\\') i++;
+        }
+        if (depth === 0) return i + 1;
+        break;
+      case '{':
+      case '[': depth++; break;
+      case '}':
+      case ']':
+        if (depth === 0) return i;
+        if (--depth === 0) return i + 1;
+        break;
+      case ',': if (depth === 0) return i; break;
+    }
+  }
+  return json.length;
+}
+
+function jsonMemberStart(json, objectStart, quotedKey) {
+  if (json[objectStart] !== '{') return -1;
+  for (let key = objectStart + 1; json[key] === '"';) {
+    const keyEnd = jsonValueEnd(json, key);
+    const value = keyEnd + 1;
+    if (json.slice(key, keyEnd) === quotedKey) return value;
+    key = jsonValueEnd(json, value) + 1;
+  }
+  return -1;
+}
+
 function serializeChartConfig(config) {
-  const finite = value => {
+  const signedZeroSeries = new Set();
+  if (config != null && hasOwn(config, 'series') && Array.isArray(config.series)) {
+    for (let i = 0; i < config.series.length; i++) {
+      if (!hasOwn(config.series, i)) continue;
+      const style = config.series[i];
+      if (style == null || !hasOwn(style, 'points')) continue;
+      const { points } = style;
+      if (points != null && hasOwn(points, 'space') && Object.is(points.space, -0)) {
+        signedZeroSeries.add(i);
+      }
+    }
+  }
+  const serialized = JSON.stringify(config, (_, value) => {
     // JSON would otherwise turn a non-finite Y into an accepted null gap.
     if (typeof value === 'number' && !Number.isFinite(value)) {
       throw new RangeError('Chart configuration numbers must be finite.');
     }
     return value;
-  };
-  const ordinary = JSON.stringify(config, (_, value) => finite(value));
-  const signedZeroPoints = new Set();
-  if (Array.isArray(config?.series)) {
-    for (const style of config.series) {
-      const points = style?.points;
-      if (points != null && hasOwn(points, 'space') && Object.is(points.space, -0)) {
-        signedZeroPoints.add(points);
+  });
+  if (signedZeroSeries.size === 0 || serialized == null) return serialized;
+  // Restore only the primitive point-space values in this one snapshot.
+  // Serializing the cloned config again would repeat boxed-value coercion.
+  const series = jsonMemberStart(serialized, 0, '"series"');
+  if (serialized[series] !== '[') return serialized;
+  let result = '', from = 0;
+  for (let i = 0, style = series + 1; style < serialized.length && serialized[style] !== ']'; i++) {
+    if (signedZeroSeries.has(i)) {
+      const points = jsonMemberStart(serialized, style, '"points"');
+      const space = jsonMemberStart(serialized, points, '"space"');
+      const end = serialized[space + 1];
+      if (serialized[space] === '0' && (end === ',' || end === '}')) {
+        result += serialized.slice(from, space) + '-0.0';
+        from = space + 1;
       }
     }
+    const end = jsonValueEnd(serialized, style);
+    if (serialized[end] !== ',') break;
+    style = end + 1;
   }
-  if (signedZeroPoints.size === 0) return ordinary;
-  // Preserve IEEE -0 for this one field without requiring JSON.rawJSON.
-  // The quoted token is absent from ordinary JSON (including user strings),
-  // so only the inserted tokens will be replaced by a signed numeric zero.
-  let token = '__uplot_signed_point_space__';
-  let quoted = JSON.stringify(token);
-  while (ordinary.includes(quoted)) {
-    token += '_';
-    quoted = JSON.stringify(token);
-  }
-  return JSON.stringify(config, function (key, value) {
-    return key === 'space' && signedZeroPoints.has(this) ? token : finite(value);
-  }).replaceAll(quoted, '-0.0');
+  return result + serialized.slice(from);
 }
 
 function validateLinePoints(style) {

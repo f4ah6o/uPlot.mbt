@@ -2245,6 +2245,42 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.destroy();
   });
 
+  test(`${target}: signed point space takes one configuration snapshot`, async t => {
+    const { renderer, config } = await setup(t, target);
+    t.after(() => renderer.destroy());
+    const title = 'Quoted "series" [] {} \\ with "points" and "space":0';
+    const frames = [];
+    for (const space of [0, -0]) {
+      const candidate = new Canvas();
+      const original = String.prototype.toString;
+      let calls = 0;
+      String.prototype.toString = function () {
+        const value = original.call(this);
+        return value !== title || ++calls === 1 ? value : 'Wrong second title';
+      };
+      try {
+        renderer.prepare({
+          ...config,
+          xAxis: { ...config.xAxis, title: new String(title) },
+          series: [{ color: '#005adc', width: 1, points: { show: 'auto', space } }],
+          operations: [{
+            kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 1, 1, 1, 1]],
+          }, { kind: 'view', x: [0, 4], y: [0, 2] }],
+        }, candidate);
+      } finally {
+        String.prototype.toString = original;
+      }
+      assert.equal(calls, 1);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      frames.push(barFrame(renderer, candidate));
+    }
+    assert.deepEqual(frames[0].dimensions, frames[1].dimensions);
+    assert.notDeepEqual(frames[0].pixels, frames[1].pixels);
+  });
+
   test(`${target}: invalid point space preserves the active and prepared chart`, async t => {
     const style = { color: '#005adc', width: 1, pathStyle: 'stepBefore' };
     const operations = [

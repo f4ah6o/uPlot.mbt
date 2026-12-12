@@ -2144,6 +2144,11 @@ for (const target of ['js', 'wasm-gc']) {
       assert.equal(renderer.xPosToVal(wideWidth), wide[1]);
       assert.equal(renderer.yPosToVal(0), wide[0]);
       assert.equal(renderer.yPosToVal(wideHeight), wide[1]);
+      assert.equal(renderer.setSize(240, 240), true);
+      const cancelling = [-Number.MAX_VALUE, 0];
+      assert.equal(renderer.setView(cancelling, cancelling), true);
+      assert.equal(renderer.xPosToVal(432), Number.MAX_VALUE);
+      assert.equal(renderer.yPosToVal(432), Number.MAX_VALUE);
 
       renderer.prepare(chartConfig({
         width: 424, height: 280, dpr: 2, xAxis: axis, yAxis: axis, reverseY: false,

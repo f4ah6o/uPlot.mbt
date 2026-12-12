@@ -173,6 +173,14 @@ pub fn Chart::pos_to_val(
   let fraction = axis.orient(proportion, self.reverse_y)
   let span = range.max - range.min
   let offset = span * fraction
+  if !offset.is_finite() && fraction.is_finite() {
+    // Keep the original half-scale translation when it is representable.
+    // A separately rounded projection may otherwise overflow at the last bit.
+    let half_scaled = (range.min * 0.5 + span * 0.5 * fraction) * 2.0
+    if half_scaled.is_finite() {
+      return half_scaled
+    }
+  }
   let translated = range.min + offset
   if distance.is_finite() &&
     distance != 0.0 &&

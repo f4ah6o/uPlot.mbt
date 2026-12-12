@@ -308,4 +308,11 @@ export function loadRenderer(target: RenderTarget, font: Uint8Array): Promise<Mi
    * Returns null for non-finite inputs or results, before create, or after destroy.
    */
   xPosToVal(positionCss: number): number | null;
+  /**
+   * Convert a Y value to a CSS offset measured downward from the plot's top.
+   * Honors reverseY and extrapolates. Returns null if the chart is missing or the input or result is non-finite.
+   */
+  yValToPos(value: number): number | null;
+  /** Inverse of yValToPos, with the same units, extrapolation, and null behavior. */
+  yPosToVal(positionCss: number): number | null;
 }>;

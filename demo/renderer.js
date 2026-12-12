@@ -354,6 +354,13 @@ function wrapRenderer(target, api, renderer) {
     return renderer !== undefined && generation === lifecycleGeneration;
   }
 
+  function readCoordinate(exportName, input) {
+    if (!renderer || !currentSize || !isFinite(input)) return null;
+    const generation = lifecycleGeneration;
+    const result = api[exportName](renderer, input);
+    return isCurrent(generation) && isFinite(result) ? result : null;
+  }
+
   // Canvas hooks can synchronously replace the chart or accept another size.
   function stageCanvasSize(context, width, height, dpr, generation, sourceWidth = width, sourceHeight = height) {
     const [pixelWidth, pixelHeight] = backingSize(width, height, dpr);
@@ -723,10 +730,13 @@ function wrapRenderer(target, api, renderer) {
       return renderer ? position : null;
     },
     xPosToVal(positionCss) {
-      if (!renderer || !currentSize || !isFinite(positionCss)) return null;
-      const generation = lifecycleGeneration;
-      const value = api.x_pos_to_val(renderer, positionCss);
-      return isCurrent(generation) && isFinite(value) ? value : null;
+      return readCoordinate('x_pos_to_val', positionCss);
+    },
+    yValToPos(value) {
+      return readCoordinate('y_val_to_pos', value);
+    },
+    yPosToVal(positionCss) {
+      return readCoordinate('y_pos_to_val', positionCss);
     },
     nearestXSample(positionCss) {
       if (!renderer) return null;

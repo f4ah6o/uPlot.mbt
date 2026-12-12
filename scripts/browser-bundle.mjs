@@ -410,6 +410,9 @@ async function checkEmbedDestroy(page) {
       fresh.create();
       fresh.apply(0);
       check(fresh.xPosToVal(0) === 20, `${target}: bundled X position conversion failed`);
+      const yMax = fresh.viewRanges().y_range.max;
+      check(fresh.yValToPos(yMax) === 0 && fresh.yPosToVal(0) === yMax,
+        `${target}: bundled Y position conversions failed`);
       fresh.draw();
       check(canvas.width === 357 && canvas.height === 224 && canvas.style.width === '285.25px' &&
         canvas.style.height === '179.5px', `${target}: fractional reuse dimensions`);

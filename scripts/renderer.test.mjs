@@ -2057,9 +2057,69 @@ for (const target of ['js', 'wasm-gc']) {
     assert.equal(renderer.xPosToVal(reentrant), null);
   });
 
+  test(`${target}: Y conversions read the current plot without coercion, transfers, or drawing`, async t => {
+    mockBridgeFetch(t, target);
+    const axis = { ...xAxis, show: false };
+    const invalidInputs = [NaN, Infinity, -Infinity, '0', null, undefined, false, 0n, Symbol(), new Number(0), {
+      [Symbol.toPrimitive]() { assert.fail('Y conversion coerced its input'); },
+    }];
+    for (const reverseY of [false, true]) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = new Canvas();
+      const queries = [renderer.yValToPos, renderer.yPosToVal];
+      for (const query of queries) assert.equal(query(0), null);
+      renderer.prepare(chartConfig({
+        width: 424, height: 320, xAxis: axis, yAxis: axis, reverseY,
+      }), canvas);
+      for (const query of queries) assert.equal(query(0), null);
+      renderer.create();
+      renderer.apply(0);
+      assert.equal(renderer.setView(null, [-10, 30]), true);
+      renderer.draw();
+
+      const plotHeight = 296;
+      const pixels = canvas.pixels;
+      const allocations = canvas.allocations;
+      const draws = t.mock.method(canvas.context, 'putImageData');
+      const transfers = t.mock.method(Uint8Array, 'from');
+      const decodes = t.mock.method(TextDecoder.prototype, 'decode');
+      try {
+        for (const fraction of [-0.25, 0, 0.375, 1, 1.25]) {
+          const value = -10 + 40 * fraction;
+          const position = plotHeight * (reverseY ? fraction : 1 - fraction);
+          assert.equal(renderer.yValToPos(value), position);
+          assert.equal(renderer.yPosToVal(position), value);
+        }
+        for (const query of queries) {
+          for (const invalid of invalidInputs) assert.equal(query(invalid), null);
+        }
+        assert.equal(renderer.yValToPos(Number.MAX_VALUE), null);
+        assert.equal(renderer.yValToPos(-Number.MAX_VALUE), null);
+      } finally {
+        transfers.mock.restore();
+        decodes.mock.restore();
+      }
+      assert.equal(transfers.mock.callCount(), 0);
+      assert.equal(decodes.mock.callCount(), 0);
+      assert.equal(canvas.pixels, pixels);
+      assert.equal(canvas.allocations, allocations);
+
+      assert.equal(renderer.setView(null, [-1000, 3000]), true);
+      assert.equal(renderer.yPosToVal(Number.MAX_VALUE), null);
+      assert.equal(renderer.yPosToVal(-Number.MAX_VALUE), null);
+      assert.equal(renderer.setSize(432, 264), true);
+      assert.equal(renderer.yValToPos(500), reverseY ? 90 : 150);
+      assert.equal(renderer.yPosToVal(reverseY ? 90 : 150), 500);
+      assert.equal(draws.mock.callCount(), 0);
+      renderer.destroy();
+      for (const query of queries) assert.equal(query(0), null);
+    }
+  });
+
   if (target === 'js') {
-    test(`${target}: xPosToVal returns null after bridge lifecycle reentry`, async t => {
+    test(`${target}: coordinate readouts return null after bridge lifecycle reentry`, async t => {
       const { renderer, config } = await setup(t, target);
+      const queries = [renderer.xPosToVal, renderer.yValToPos, renderer.yPosToVal];
       const mathFloor = Math.floor;
       const insideBridge = (reenter, call) => {
         let entered = false;
@@ -2078,13 +2138,13 @@ for (const target of ['js', 'wasm-gc']) {
         }
         assert.equal(entered, true, 'the callback must run within the bridge');
       };
-      assert.notEqual(renderer.xPosToVal(0), null);
+      for (const query of queries) assert.notEqual(query(0), null);
       insideBridge(() => renderer.prepare(config, new Canvas()), () => renderer.setSize(420, 260));
-      assert.equal(renderer.xPosToVal(0), null, 'a prepared replacement is not a live chart');
+      for (const query of queries) assert.equal(query(0), null, 'a prepared replacement is not a live chart');
       renderer.create();
-      assert.notEqual(renderer.xPosToVal(0), null);
+      for (const query of queries) assert.notEqual(query(0), null);
       insideBridge(() => renderer.destroy(), () => renderer.create());
-      assert.equal(renderer.xPosToVal(0), null, 'a destroyed renderer has no live chart');
+      for (const query of queries) assert.equal(query(0), null, 'a destroyed renderer has no live chart');
     });
   }
 

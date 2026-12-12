@@ -1036,7 +1036,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
     let border_width = round_decimal(2.0 * dpr, 3)
     let half = border_width / 2.0
     let offset = half - half.floor()
-    let color = @canvas.Color::rgba(0, 0, 0, 0.07)
+    let default_stroke = @canvas.Color::rgba(0, 0, 0, 0.07)
     if x_border {
       let start = pixel(left * 2.0) / 2.0 + offset
       // Round the CSS axis position after scaling once. Summing two scaled
@@ -1044,12 +1044,14 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       let css_bottom = OUTER_PADDING + self.size.plot_css_height
       let y = pixel(css_bottom * dpr) + offset
       let end = start + pixel(width * 2.0) / 2.0
+      let color = self.x_border_stroke.unwrap_or(default_stroke)
       paint_axis_border(target, start, y - half, end, y + half, color)
     }
     if y_border {
       let start = pixel(top * 2.0) / 2.0 + offset
       let x = pixel(left) + offset
       let end = start + pixel(height * 2.0) / 2.0
+      let color = self.y_border_stroke.unwrap_or(default_stroke)
       paint_axis_border(target, x - half, start, x + half, end, color)
     }
   }

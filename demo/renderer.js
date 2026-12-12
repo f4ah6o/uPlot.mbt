@@ -295,6 +295,9 @@ function validateAxisVisibility(config, name, part) {
   if (hasOwn(visibility, 'show') && typeof visibility.show !== 'boolean') {
     throw new TypeError(`${name}.${part}.show must be a boolean.`);
   }
+  if (part === 'border' && hasOwn(visibility, 'stroke') && typeof visibility.stroke !== 'string') {
+    throw new TypeError(`${name}.border.stroke must be a color string.`);
+  }
   if (part === 'ticks' && hasOwn(visibility, 'size')) {
     const { size } = visibility;
     if (!Number.isFinite(size) || size < 0 || size > 128) {

@@ -140,6 +140,8 @@ pub struct Chart {
   priv mut y_grid_visible : Bool
   priv mut x_border_visible : Bool
   priv mut y_border_visible : Bool
+  priv mut x_border_stroke : @canvas.Color?
+  priv mut y_border_stroke : @canvas.Color?
   priv mut x_ticks_visible : Bool
   priv mut y_ticks_visible : Bool
   priv mut x_tick_size : Double
@@ -382,6 +384,8 @@ pub fn Chart::new_with_options(
     y_grid_visible: true,
     x_border_visible: false,
     y_border_visible: false,
+    x_border_stroke: None,
+    y_border_stroke: None,
     x_ticks_visible: true,
     y_ticks_visible: true,
     x_tick_size: TICK_SIZE,
@@ -516,6 +520,17 @@ pub fn Chart::set_grid_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
 pub fn Chart::set_border_visibility(self : Chart, x~ : Bool, y~ : Bool) -> Unit {
   self.x_border_visible = x
   self.y_border_visible = y
+}
+
+///|
+/// Set the bottom (X) and left (Y) plot border colors. None restores the default.
+pub fn Chart::set_border_strokes(
+  self : Chart,
+  x~ : @canvas.Color?,
+  y~ : @canvas.Color?,
+) -> Unit {
+  self.x_border_stroke = x
+  self.y_border_stroke = y
 }
 
 ///|

@@ -11,6 +11,8 @@ pub struct Case {
   priv y_grid_visible : Bool
   priv x_border_visible : Bool
   priv y_border_visible : Bool
+  priv x_border_stroke : @canvas.Color?
+  priv y_border_stroke : @canvas.Color?
   priv x_ticks_visible : Bool
   priv y_ticks_visible : Bool
   priv x_tick_size : Double?
@@ -128,6 +130,18 @@ fn axis_part_visible(
         _ => raise InvalidFixture("invalid " + name + ".show")
       }
     _ => raise InvalidFixture("invalid " + name)
+  }
+}
+
+///|
+fn axis_border_stroke(axis : Json) -> @canvas.Color? raise {
+  guard optional_field(axis, "border") is Some(Object(border)) else {
+    return None
+  }
+  match border.get("stroke") {
+    None => None
+    Some(String(stroke)) => Some(@canvas.Color::parse(stroke))
+    _ => raise InvalidFixture("invalid border.stroke")
   }
 }
 
@@ -368,6 +382,8 @@ pub fn Case::parse(text : String) -> Case raise {
     y_grid_visible: axis_part_visible(y_axis_json, "grid"),
     x_border_visible: axis_part_visible(x_axis_json, "border", default=false),
     y_border_visible: axis_part_visible(y_axis_json, "border", default=false),
+    x_border_stroke: axis_border_stroke(x_axis_json),
+    y_border_stroke: axis_border_stroke(y_axis_json),
     x_ticks_visible: axis_part_visible(x_axis_json, "ticks"),
     y_ticks_visible: axis_part_visible(y_axis_json, "ticks"),
     x_tick_size: axis_tick_size(x_axis_json),
@@ -447,6 +463,7 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
   chart.set_border_visibility(x=self.x_border_visible, y=self.y_border_visible)
+  chart.set_border_strokes(x=self.x_border_stroke, y=self.y_border_stroke)
   chart.set_tick_visibility(x=self.x_ticks_visible, y=self.y_ticks_visible)
   guard chart.set_tick_sizes(x?=self.x_tick_size, y?=self.y_tick_size) else {
     raise InvalidFixture("invalid ticks.size")

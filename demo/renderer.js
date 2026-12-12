@@ -723,9 +723,10 @@ function wrapRenderer(target, api, renderer) {
       return renderer ? position : null;
     },
     xPosToVal(positionCss) {
-      if (!currentSize || !isFinite(positionCss)) return null;
+      if (!renderer || !currentSize || !isFinite(positionCss)) return null;
+      const generation = lifecycleGeneration;
       const value = api.x_pos_to_val(renderer, positionCss);
-      return isFinite(value) ? value : null;
+      return isCurrent(generation) && isFinite(value) ? value : null;
     },
     nearestXSample(positionCss) {
       if (!renderer) return null;

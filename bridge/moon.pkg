@@ -2,6 +2,7 @@ import {
   "f4ah6o/uplot.mbt" @uplot,
   "f4ah6o/uplot.mbt/support",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/double",
   "moonbitlang/core/json",
 }
 

@@ -2057,6 +2057,37 @@ for (const target of ['js', 'wasm-gc']) {
     assert.equal(renderer.xPosToVal(reentrant), null);
   });
 
+  if (target === 'js') {
+    test(`${target}: xPosToVal returns null after bridge lifecycle reentry`, async t => {
+      const { renderer, config } = await setup(t, target);
+      const mathFloor = Math.floor;
+      const insideBridge = (reenter, call) => {
+        let entered = false;
+        Math.floor = function (value) {
+          if (!entered && new Error().stack.includes(asset('/_build/js/release/build/bridge/bridge.js').href)) {
+            entered = true;
+            Math.floor = mathFloor;
+            reenter();
+          }
+          return mathFloor(value);
+        };
+        try {
+          call();
+        } finally {
+          Math.floor = mathFloor;
+        }
+        assert.equal(entered, true, 'the callback must run within the bridge');
+      };
+      assert.notEqual(renderer.xPosToVal(0), null);
+      insideBridge(() => renderer.prepare(config, new Canvas()), () => renderer.setSize(420, 260));
+      assert.equal(renderer.xPosToVal(0), null, 'a prepared replacement is not a live chart');
+      renderer.create();
+      assert.notEqual(renderer.xPosToVal(0), null);
+      insideBridge(() => renderer.destroy(), () => renderer.create());
+      assert.equal(renderer.xPosToVal(0), null, 'a destroyed renderer has no live chart');
+    });
+  }
+
   test(`${target}: nearest X follows the chart without drawing or changing its canvas`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const x = config.operations[0].x;

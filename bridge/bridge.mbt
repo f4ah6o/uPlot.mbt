@@ -253,7 +253,9 @@ pub fn Renderer::x_val_to_pos(self : Renderer, value : Double) -> Double {
 ///|
 #export_name("x_pos_to_val")
 pub fn Renderer::x_pos_to_val(self : Renderer, position_css : Double) -> Double {
-  self.current.unwrap().pos_to_val(position_css, @uplot.X)
+  // The JS wrapper's size can be stale if creating/resizing reentered prepare.
+  guard self.current is Some(chart) else { return @double.not_a_number }
+  chart.pos_to_val(position_css, @uplot.X)
 }
 
 ///|

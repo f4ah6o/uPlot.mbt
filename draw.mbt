@@ -800,7 +800,8 @@ fn closest_point_row(x : Array[Double], value : Double) -> Int32 {
 fn Chart::auto_points_visible(self : Chart, series_index : Int32) -> Bool {
   let x = self.x
   guard x.length() >= 2 else { return false }
-  let { min, max, } = self.current.x_range
+  let { x_range: range, plot, .. } = self.current
+  let { min, max, } = range
   let mut first = closest_point_row(x, min)
   let mut last = closest_point_row(x, max)
   // Match the shared X index selection used by the pinned uPlot predicate.
@@ -812,10 +813,16 @@ fn Chart::auto_points_visible(self : Chart, series_index : Int32) -> Bool {
       last -= 1
     }
   }
-  let distance = self.val_to_pos(x[last], X) - self.val_to_pos(x[first], X)
+  // The pinned uPlot predicate uses canvas coordinates from its half-pixel
+  // aligned backing-store bbox. Only the density decision uses that box;
+  // markers retain the same geometry and clipping as explicit show=true.
+  let origin = pixel(plot.left * 2.0) / 2.0
+  let width = pixel(plot.width * 2.0) / 2.0
+  let distance = axis_position(X, range, x[last], origin, width) -
+    axis_position(X, range, x[first], origin, width)
   let line_width = self.series[series_index].width.max(1.0)
   let space = 2.0 * round_decimal(3.0 + line_width * 2.0, 3)
-  (last - first).to_double() <= distance.abs() / space
+  (last - first).to_double() <= distance.abs() / (space * self.dpr)
 }
 
 ///|

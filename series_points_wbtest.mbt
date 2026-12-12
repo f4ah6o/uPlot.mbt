@@ -61,6 +61,14 @@ test "auto point spacing uses the selected shared X endpoints and CSS width" {
         msg="round the spacing diameter to three decimals in CSS pixels",
       )
     }
+    chart.series[0] = { ..chart.series[0], width: 1.2, }
+    chart.set_size(323, 192)
+    assert_eq(
+      chart.auto_points_visible(0),
+      dpr == 1.25,
+      msg="259 CSS px rounds to 324 backing px at DPR 1.25, exactly 24 intervals",
+    )
+    chart.set_size(304, 192)
     chart.series[0] = { ..chart.series[0], width: 1, }
     chart.set_data(x[:13].to_owned(), [y[:13].to_owned()])
     chart.set_view(Explicit({ min: 0, max: 48, }), y_view)

@@ -221,7 +221,12 @@ async function checkAutoSeriesPoints(page, dpr) {
       const py = Math.floor(yPos(y) - dy * base.dpr);
       return hasInk(ctx.getImageData(px, py, 1, 1).data[channel]);
     });
-    const steps = [[25, null], [24, null], [23, null], [24, null], [null, 216], [null, 264], [48, 240]];
+    const steps = [
+      [25, null], [24, null], [23, null], [24, null], [null, 216], [null, 264],
+      // At DPR 1.25 only, 259 * DPR rounds to 324 device px, which
+      // is exactly 24 intervals of the fractional-width series' spacing.
+      [null, 259], [48, 240],
+    ];
     const oracle = [], rendered = [];
     try {
       for (const [max, width] of steps) {
@@ -232,7 +237,8 @@ async function checkAutoSeriesPoints(page, dpr) {
           chart.setScale('y', { min: -10, max: 10 });
         });
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        if (chart.bbox.width !== (width ?? 240) * base.dpr) throw new Error('Incorrect oracle plot width');
+        const oracleWidth = Math.round((width ?? 240) * base.dpr * 2) / 2;
+        if (chart.bbox.width !== oracleWidth) throw new Error('Incorrect oracle plot width');
         oracle.push(sample(chart.ctx, x => chart.valToPos(x, 'x', true),
           y => chart.valToPos(y, 'y', true), 3, alpha => alpha > 0));
       }
@@ -271,8 +277,8 @@ async function checkAutoSeriesPoints(page, dpr) {
     }
     return { oracle, rendered };
   }, { base, targets, compressed: autoPointData(12) });
-  const expected = [false, true, true, true, false, true, false]
-    .map((show, i) => [show, false, false, i === 5]);
+  const expected = [false, true, true, true, false, true, true, false]
+    .map((show, i) => [show, false, false, i === 5 || (i === 6 && dpr === 1.25)]);
   assert.deepEqual(frames.oracle, expected, `Pinned Auto marker ink, DPR ${dpr}`);
   for (const [i, target] of targets.entries()) {
     assert.deepEqual(frames.rendered[i], frames.oracle, `${target} Auto marker ink, DPR ${dpr}`);

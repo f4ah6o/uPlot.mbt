@@ -295,11 +295,14 @@ renderer.prepare({ ...config, series: [
   { color: '#005adc', width: 2, pathStyle: 'stepAfter', points: { show: true } },
   { color: '#005adc', width: 2, pathStyle: 'stepBefore', points: { show: false } },
   { color: '#005adc', width: 3.5, points: { show: true, size: 14.5 } },
+  { color: '#005adc', width: 1, pathStyle: 'stepAfter', points: { show: 'auto', size: 15 } },
 ] }, canvas);
 // @ts-expect-error A present points option must be an object.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: undefined }] }, canvas);
-// @ts-expect-error A present show value must be boolean.
+// @ts-expect-error Omit an unset show value.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: undefined } }] }, canvas);
+// @ts-expect-error Only the literal 'auto' is accepted as a string.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: 'always' } }] }, canvas);
 // @ts-expect-error Point size must be a number.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { size: '12' } }] }, canvas);
 // @ts-expect-error Omit an unset custom size.

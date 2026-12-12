@@ -318,8 +318,8 @@ function validateLinePoints(style) {
   if (points == null || typeof points !== 'object' || getPrototypeOf(points) !== objectPrototype) {
     throw new TypeError('points must be an object.');
   }
-  if (hasOwn(points, 'show') && typeof points.show !== 'boolean') {
-    throw new TypeError('points.show must be a boolean.');
+  if (hasOwn(points, 'show') && typeof points.show !== 'boolean' && points.show !== 'auto') {
+    throw new TypeError('points.show must be a boolean or "auto".');
   }
   if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
     throw new TypeError('points.size must be a positive finite number.');

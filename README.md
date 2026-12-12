@@ -208,7 +208,7 @@ Y の自動範囲には、表示中の棒で X の表示範囲にかかる値と
 
 ### 線系列のサンプル点
 
-ブラウザ、静的バンドル、native の JSON 設定では、`linear`、`stepAfter`、`stepBefore` の系列に `"points": {"show": true}` を指定できます。
+ブラウザ、静的バンドル、native の JSON 設定では、`linear`、`stepAfter`、`stepBefore` の系列に `"points": {"show": true}` または `"points": {"show": "auto"}` を指定できます。
 
 ```json
 {"color":"#005adc77","width":0,"points":{"show":true,"size":12}}
@@ -219,10 +219,12 @@ Y の自動範囲には、表示中の棒で X の表示範囲にかかる値と
 丸には系列色を使います。`size` を省略した場合の半径は 3 CSS px で、バッキングストア上の最小半径は 1.5 px です。系列ごとに塗りと線の後で描き、重複や重なりのある丸はまとめて 1 回合成します。
 `size` は有限の正の数で、CSS px 単位の直径を指定します。上限は 128 CSS px かつ DPR 適用後の 256 デバイス px です。直径は線幅やズームに依存しません。小さい直径はラスタライズで見えない場合があります。
 `null`、`undefined`、補間位置には丸を描きません。`spanGaps` は線の接続にだけ作用します。
+`show: "auto"` は、選んだ共通 X の端点間の距離が、行間隔の数としきい値の積以上なら点を表示します。判定には Y が欠損した行も含みます。しきい値は、線幅を最低 1 CSS px として `3 + 2 × 線幅` を小数第 3 位に丸めた値の 2 倍です。線幅 1 CSS px 以下で 10 CSS px、2 CSS px で 14 CSS px になります。ズームやリサイズで再判定し、`points.size` と DPR はしきい値に影響しません。
+狭い表示範囲では、固定 upstream と同じ端点選択により、範囲外の隣接行が判定に入ることがあります。この場合も丸を描くのは中心が表示範囲内にある行です。固定 upstream は線幅から求めた値を小数第 3 位まで丸めるため、端数を含む線幅では判定の境界が異なる場合があります。
 全点表示を有効にすると、その系列の `showIsolatedPoints` による丸は全点表示に含まれます。共通 X が 1 行の場合は、`show: true` と `size` の両方を指定するとその直径を使い、それ以外は従来の単一点描画を使います。
 
-`points` はオブジェクトで、真偽値の `show` と数値の `size` を指定できます。全点表示には `show: true` が必要です。明示的な `null`、`undefined`、配列、フィールドの型や範囲の違反、未知のフィールドはエラーです。ブラウザの `prepare()` が拒否した場合は、表示中のチャートと前回の準備済み設定を保持します。混在チャートでは線系列だけが `points` に対応します。単独の棒系列では旧来の `points` メタデータは無視され、`points.size` はエラーになります。
-MoonBit では `chart.set_series_points(index, true)` で従来の直径、`chart.set_series_points_with_size(index, true, 12)` で指定した直径を使います。無効な指定で `false` が返った場合はそれまでの点設定を保持します。
+`points` はオブジェクトで、真偽値または `"auto"` の `show` と数値の `size` を指定できます。`show` の既定値は `false` です。明示的な `null`、`undefined`、配列、フィールドの型や範囲の違反、未知のフィールドはエラーです。ブラウザの `prepare()` が拒否した場合は、表示中のチャートと前回の準備済み設定を保持します。混在チャートでは線系列だけが `points` に対応します。単独の棒系列では旧来の `points` メタデータは無視され、`points.size` はエラーになります。
+MoonBit では `chart.set_series_points(index, true)` で従来の直径、`chart.set_series_points_with_size(index, true, 12)` で指定した直径を使います。自動判定は `chart.set_series_points_mode(index, ByDensity)` で指定でき、`size=12` を添えると直径も指定できます。無効な指定で `false` が返った場合はそれまでの点設定を保持します。
 
 ### ブラウザと native の孤立点
 

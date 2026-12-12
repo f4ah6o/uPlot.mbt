@@ -20,6 +20,88 @@ fn sample_points_chart(
 }
 
 ///|
+test "auto point spacing uses the selected shared X endpoints and CSS width" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let x = Array::makei(41, i => i.to_double())
+  let y = Array::makei(41, i => {
+    if i % 3 == 0 {
+      Value(0)
+    } else if i % 3 == 1 {
+      Null
+    } else {
+      Undefined
+    }
+  })
+  let y_view = Explicit({ min: -1, max: 1, })
+  for dpr in [1.0, 1.25, 2.0] {
+    let chart = sample_points_chart(font, dpr)
+    chart.set_size(304, 192)
+    chart.set_data(x, [y])
+    for (max, expected) in [(25.0, false), (24.0, true), (23.0, true)] {
+      chart.set_view(Explicit({ min: 0, max, }), y_view)
+      assert_eq(chart.auto_points_visible(0), expected)
+    }
+    chart.set_view(Explicit({ min: 0, max: 24, }), y_view)
+    for (width, expected) in [(304.0, true), (280.0, false), (328.0, true)] {
+      chart.set_size(width, 192)
+      assert_eq(chart.auto_points_visible(0), expected)
+    }
+    chart.set_size(304, 192)
+    assert_true(chart.set_series_points_mode(0, ByDensity, size=15))
+    let automatic = chart.draw()
+    assert_true(chart.set_series_points_with_size(0, true, 15))
+    assert_true(chart.draw().pixels == automatic.pixels)
+    chart.series[0] = { ..chart.series[0], width: 2, }
+    assert_false(chart.auto_points_visible(0))
+    for (width, expected) in [(1.2, false), (1.0002, true), (1.0003, false)] {
+      chart.series[0] = { ..chart.series[0], width, }
+      assert_eq(
+        chart.auto_points_visible(0),
+        expected,
+        msg="round the spacing diameter to three decimals in CSS pixels",
+      )
+    }
+    chart.series[0] = { ..chart.series[0], width: 1, }
+    chart.set_data(x[:13].to_owned(), [y[:13].to_owned()])
+    chart.set_view(Explicit({ min: 0, max: 48, }), y_view)
+    assert_false(chart.auto_points_visible(0))
+    chart.set_data([0, 1, 1.04, 1.08, 2], [Array::make(5, Value(0))])
+    chart.set_view(Explicit({ min: 0.1, max: 1.09, }), y_view)
+    assert_false(
+      chart.auto_points_visible(0),
+      msg="trim the outside nearest row",
+    )
+    chart.set_view(Explicit({ min: 0.01, max: 0.99, }), y_view)
+    assert_true(
+      chart.auto_points_visible(0),
+      msg="retain adjacent outside rows",
+    )
+    assert_true(chart.set_series_points_mode(0, ByDensity, size=15))
+    let narrow = chart.draw()
+    assert_true(chart.set_series_points(0, false))
+    assert_true(
+      chart.draw().pixels == narrow.pixels,
+      msg="clip by marker center",
+    )
+  }
+}
+
+///|
+test "auto preserves the singleton and dense isolated marker fallbacks" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let chart = sample_points_chart(font, 1, isolated=true)
+  let y_view = Explicit({ min: -1, max: 1, })
+  for (x, y) in [([0.0], [Value(0)]), ([0.0, 1, 2], [Null, Value(0), Null])] {
+    chart.set_data(x, [y])
+    chart.set_view(Explicit({ min: -30, max: 30, }), y_view)
+    assert_true(chart.set_series_points(0, false))
+    let fallback = chart.draw()
+    assert_true(chart.set_series_points_mode(0, ByDensity, size=15))
+    assert_true(chart.draw().pixels == fallback.pixels)
+  }
+}
+
+///|
 test "point path fills a transparent union once with independent circles" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   for dpr in [1.0, 1.25, 2.0] {

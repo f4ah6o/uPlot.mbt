@@ -53,6 +53,15 @@ pub(all) enum PathStyle {
 }
 
 ///|
+/// Controls sample markers for a line or stepped series.
+#derive(Eq, Debug)
+pub(all) enum PointsShow {
+  Off
+  On
+  ByDensity
+}
+
+///|
 pub(all) enum Domain {
   Auto
   Explicit(Range)
@@ -164,7 +173,7 @@ pub struct Chart {
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
   priv show_isolated_points : Array[Bool]
-  priv show_points : Array[Bool]
+  priv show_points : Array[PointsShow]
   priv point_sizes : Array[Double?]
   priv font : @font.TTFont
   priv mut x : Array[Double]
@@ -410,7 +419,7 @@ pub fn Chart::new_with_options(
     fills: fills.copy(),
     fill_baselines: Array::make(series.length(), 0.0),
     show_isolated_points: show_isolated_points.copy(),
-    show_points: Array::make(series.length(), false),
+    show_points: Array::make(series.length(), Off),
     point_sizes: Array::make(series.length(), None),
     font,
     x: [],
@@ -464,7 +473,7 @@ pub fn Chart::enable_series_bars(
   guard self.series.length() > 1 &&
     self.bar_half_width is None &&
     (self.path_styles.is_empty() || self.path_styles.get(index) is Some(Linear)) &&
-    !(self.show_points.get(index) is Some(true)) &&
+    self.show_points.get(index) is Some(Off) &&
     !(self.show_isolated_points.get(index) is Some(true)) &&
     !(self.span_gaps.get(index) is Some(true)) &&
     self.fill_baselines.get(index) is Some(0.0) else {
@@ -491,6 +500,7 @@ fn Chart::configure_bars(
   let half = width / 2.0
   guard self.series.get(index) is Some(style) &&
     style.width > 0 &&
+    !(self.show_points.get(index) is Some(ByDensity)) &&
     !(self.point_sizes.get(index) is Some(Some(_))) &&
     !(self.line_dashes.get(index) is Some(Some(_))) &&
     width.is_finite() &&
@@ -595,7 +605,7 @@ pub fn Chart::set_series_points(
   index : Int32,
   show : Bool,
 ) -> Bool {
-  self.set_series_points_config(index, show, None)
+  self.set_series_points_mode(index, if show { On } else { Off })
 }
 
 ///|
@@ -608,15 +618,17 @@ pub fn Chart::set_series_points_with_size(
   show : Bool,
   size : Double,
 ) -> Bool {
-  self.set_series_points_config(index, show, Some(size))
+  self.set_series_points_mode(index, if show { On } else { Off }, size~)
 }
 
 ///|
-fn Chart::set_series_points_config(
+/// Set the marker mode and optional CSS-pixel diameter. ByDensity uses shared X
+/// spacing and the line width. Invalid options leave the series unchanged.
+pub fn Chart::set_series_points_mode(
   self : Chart,
   index : Int32,
-  show : Bool,
-  size : Double?,
+  show : PointsShow,
+  size? : Double,
 ) -> Bool {
   guard self.bar_width_at(index) is None &&
     index >= 0 &&

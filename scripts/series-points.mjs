@@ -225,7 +225,10 @@ async function checkAutoSeriesPoints(page, dpr) {
       [25, null], [24, null], [23, null], [24, null], [null, 216], [null, 264],
       // At DPR 1.25 only, 259 * DPR rounds to 324 device px, which
       // is exactly 24 intervals of the fractional-width series' spacing.
-      [null, 259], [48, 240],
+      [null, 259],
+      // 194 * 1.25 stays 242.5 device px, below the 243 needed
+      // for 18 intervals. Whole-pixel rounding would wrongly show it.
+      [18, 194], [48, 240],
     ];
     const oracle = [], rendered = [];
     try {
@@ -277,7 +280,7 @@ async function checkAutoSeriesPoints(page, dpr) {
     }
     return { oracle, rendered };
   }, { base, targets, compressed: autoPointData(12) });
-  const expected = [false, true, true, true, false, true, true, false]
+  const expected = [false, true, true, true, false, true, true, true, false]
     .map((show, i) => [show, false, false, i === 5 || (i === 6 && dpr === 1.25)]);
   assert.deepEqual(frames.oracle, expected, `Pinned Auto marker ink, DPR ${dpr}`);
   for (const [i, target] of targets.entries()) {

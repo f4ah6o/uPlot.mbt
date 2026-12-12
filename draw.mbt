@@ -778,6 +778,54 @@ fn Chart::paint_sample_dot(
 }
 
 ///|
+fn closest_point_row(x : Array[Double], value : Double) -> Int32 {
+  let mut left = 0
+  let mut right = x.length() - 1
+  while right - left > 1 {
+    let mid = left + (right - left) / 2
+    if x[mid] < value {
+      left = mid
+    } else {
+      right = mid
+    }
+  }
+  if value - x[left] <= x[right] - value {
+    left
+  } else {
+    right
+  }
+}
+
+///|
+fn Chart::auto_points_visible(self : Chart, series_index : Int32) -> Bool {
+  let x = self.x
+  guard x.length() >= 2 else { return false }
+  let { x_range: range, plot, .. } = self.current
+  let { min, max, } = range
+  let mut first = closest_point_row(x, min)
+  let mut last = closest_point_row(x, max)
+  // Match the shared X index selection used by the pinned uPlot predicate.
+  if last - first > 1 {
+    if x[first] < min {
+      first += 1
+    }
+    if x[last] > max {
+      last -= 1
+    }
+  }
+  // The pinned uPlot predicate uses canvas coordinates from its half-pixel
+  // aligned backing-store bbox. Only the density decision uses that box;
+  // markers retain the same geometry and clipping as explicit show=true.
+  let origin = pixel(plot.left * 2.0) / 2.0
+  let width = pixel(plot.width * 2.0) / 2.0
+  let distance = axis_position(X, range, x[last], origin, width) -
+    axis_position(X, range, x[first], origin, width)
+  let line_width = self.series[series_index].width.max(1.0)
+  let space = 2.0 * round_decimal(3.0 + line_width * 2.0, 3)
+  (last - first).to_double() <= distance.abs() / (space * self.dpr)
+}
+
+///|
 fn Chart::draw_series_points(
   self : Chart,
   ctx : @canvas.Context,
@@ -1088,7 +1136,7 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       continue
     }
     if self.x.length() == 1 {
-      if self.show_points[series_index] &&
+      if self.show_points[series_index] is On &&
         self.point_sizes[series_index] is Some(_) {
         self.draw_series_points(ctx, series_index)
       } else {
@@ -1115,7 +1163,12 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       dashed=dashed_paths is Some(_),
     )
     guard self.x.length() >= 2 else { continue }
-    if self.show_points[series_index] {
+    let show = match self.show_points[series_index] {
+      Off => false
+      On => true
+      ByDensity => self.auto_points_visible(series_index)
+    }
+    if show {
       self.draw_series_points(ctx, series_index)
     } else if !self.show_isolated_points.is_empty() &&
       self.show_isolated_points[series_index] &&

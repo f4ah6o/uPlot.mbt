@@ -65,12 +65,13 @@ test "line points validate show and size before creating a chart" {
   }
   for
     (style, expected) in [
-      ("", (false, None)),
-      (",\"points\":{}", (false, None)),
-      (",\"points\":{\"show\":false}", (false, None)),
-      (",\"points\":{\"show\":true}", (true, None)),
-      (",\"points\":{\"size\":0.5}", (false, Some(0.5))),
-      (",\"points\":{\"show\":true,\"size\":128}", (true, Some(128.0))),
+      ("", (@uplot.PointsShow::Off, None)),
+      (",\"points\":{}", (Off, None)),
+      (",\"points\":{\"show\":false}", (Off, None)),
+      (",\"points\":{\"show\":true}", (On, None)),
+      (",\"points\":{\"size\":0.5}", (Off, Some(0.5))),
+      (",\"points\":{\"show\":true,\"size\":128}", (On, Some(128.0))),
+      (",\"points\":{\"show\":\"auto\",\"size\":15}", (ByDensity, Some(15.0))),
     ] {
     assert_eq(Case::parse(config(style)).points, [expected])
   }

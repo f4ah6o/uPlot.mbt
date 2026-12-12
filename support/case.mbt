@@ -34,7 +34,7 @@ pub struct Case {
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
   show_isolated_points : Array[Bool]
-  priv points : Array[(Bool, Double?)]
+  priv points : Array[(@uplot.PointsShow, Double?)]
   operations : Array[Operation]
 }
 
@@ -176,18 +176,19 @@ fn axis_tick_size(axis : Json) -> Double? raise InvalidFixture {
 fn series_points(
   style : Json,
   dpr : Double,
-) -> (Bool, Double?) raise InvalidFixture {
+) -> (@uplot.PointsShow, Double?) raise InvalidFixture {
   match optional_field(style, "points") {
-    None => (false, None)
+    None => (Off, None)
     Some(Object(part)) => {
       for key, _ in part {
         if key != "show" && key != "size" {
           raise InvalidFixture("invalid points field")
         }
       }
-      let show = match part.get("show") {
-        None | Some(False) => false
-        Some(True) => true
+      let show : @uplot.PointsShow = match part.get("show") {
+        None | Some(False) => Off
+        Some(True) => On
+        Some(String("auto")) => ByDensity
         _ => raise InvalidFixture("invalid points.show")
       }
       let size = match part.get("size") {
@@ -349,7 +350,7 @@ pub fn Case::parse(text : String) -> Case raise {
   } else {
     styles.mapi((index, style) => {
       if index == bar_series_index {
-        (false, None)
+        (@uplot.PointsShow::Off, None)
       } else {
         series_points(style, dpr)
       }
@@ -469,12 +470,8 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
     }
   }
   for index, (show, size) in self.points {
-    if show || size is Some(_) {
-      let updated = match size {
-        Some(diameter) =>
-          chart.set_series_points_with_size(index, show, diameter)
-        None => chart.set_series_points(index, show)
-      }
+    if !(show is Off) || size is Some(_) {
+      let updated = chart.set_series_points_mode(index, show, size?)
       guard updated else { raise InvalidFixture("invalid series points") }
     }
   }

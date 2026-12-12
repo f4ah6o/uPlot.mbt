@@ -13,13 +13,33 @@ const customSize = 15;
 const xView = [-128, 128];
 const yView = [-10, 10];
 const legacyBarPoints = [{}, { show: false }, { show: true }, true, null, [],
-  { show: 'true', radius: 3 }];
+  { show: 'true', radius: 3 }, { show: 'auto' }];
 
 function config(dpr, style, x, y) {
   return {
     width: 320, height: 192, dpr, xAxis: axis, yAxis: axis,
     series: [{ color, width: 1, ...style }],
     operations: [{ kind: 'data', x, series: [y] }, { kind: 'view', x: xView, y: yView }],
+  };
+}
+
+function autoPointData(max) {
+  const x = Array.from({ length: max + 1 }, (_, i) => i);
+  return { kind: 'data', x, series: [
+    x.map(i => i === 6 ? null : i === 10 ? { kind: 'undefined' } : 4),
+    x.map(() => -4),
+  ] };
+}
+
+function autoPointConfig(dpr, max = 24, dataMax = 40) {
+  return {
+    width: 264, height: 192, dpr,
+    xAxis: { ...axis, show: false }, yAxis: { ...axis, show: false },
+    series: [
+      { color, width: 1, pathStyle: 'stepAfter', spanGaps: true, points: { show: 'auto', size: customSize } },
+      { color, width: 1.2, points: { show: 'auto' } },
+    ],
+    operations: [autoPointData(dataMax), { kind: 'view', x: [0, max], y: yView }],
   };
 }
 
@@ -80,12 +100,22 @@ export function checkNativeSeriesPoints(executable) {
   try {
     const render = value => {
       writeFileSync(input, JSON.stringify(value));
-      execFileSync(executable, [input, dir]);
+      execFileSync(executable, [input, dir], { stdio: 'inherit' });
       const layouts = JSON.parse(readFileSync(join(dir, 'layout.json')));
       return { ...PNG.sync.read(readFileSync(join(dir, '1.png'))), layout: layouts.at(-1) };
     };
     for (const dpr of dprs) {
       checkUnion(unionCases(dpr).map(render), dpr, 'Native');
+      for (const [max, dataMax, show] of [[25, 40, false], [24, 40, true], [48, 12, false]]) {
+        const auto = autoPointConfig(dpr, max, dataMax);
+        const explicit = enabled => ({ ...auto, series: auto.series.map((style, i) => ({
+          ...style, points: { ...style.points, show: i === 0 && enabled },
+        })) });
+        const label = `Native Auto [0,${max}], DPR ${dpr}`;
+        const actual = render(auto);
+        assert.deepEqual(actual, render(explicit(show)), label);
+        assert.notDeepEqual(actual.data, render(explicit(!show)).data, label);
+      }
       const style = { color, pathStyle: 'stepAfter', width: 4.5 };
       for (const [x, y] of [[[0], [0]], [[-70, 0, 70], [0, 0, 0]]]) {
         const custom = config(dpr, { ...style, points: { show: true, size: customSize } }, x, y);
@@ -116,13 +146,14 @@ export function checkNativeSeriesPoints(executable) {
       [1, { ...bar, points: { size: 12 } }],
     ]) {
       writeFileSync(input, JSON.stringify(config(dpr, style, [-96, 0, 96], [2, -2, 2])));
-      assert.equal(spawnSync(executable, [input, dir]).status, 1, 'Native invalid size rejected');
+      assert.equal(spawnSync(executable, [input, dir], { stdio: 'ignore' }).status, 1,
+        'Native invalid size rejected');
       assert.deepEqual(readFileSync(join(dir, '1.png')), previous, 'Native invalid size preserves output');
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  console.log('PASS Native series points: closed clip, duplicate and overlapping translucent circles');
+  console.log('PASS Native series points: Auto vs explicit flags, closed clip, translucent marker union');
 }
 
 export async function checkUpstreamSeriesPoints(page, dpr) {
@@ -163,6 +194,98 @@ export async function checkUpstreamSeriesPoints(page, dpr) {
   assert.equal(samples.single[3], 0);
   assert.deepEqual(samples.duplicate, samples.single);
   assert.deepEqual(samples.overlap, [119, 0, 119, 119]);
+}
+
+async function checkAutoSeriesPoints(page, dpr) {
+  const base = autoPointConfig(dpr);
+  const frames = await page.evaluate(async ({ base, targets, compressed }) => {
+    const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+    const font = await loadFont();
+    const data = op => [op.x, ...op.series.map(y => y.map(v => v?.kind === 'undefined' ? undefined : v))];
+    const [x, ...ys] = data(base.operations[0]);
+    const chart = new uPlot({
+      width: base.width, height: base.height, padding: [12, 12, 12, 12], pxAlign: 0,
+      legend: { show: false }, cursor: { show: false },
+      axes: [{ show: false }, { show: false }],
+      scales: { x: { time: false } },
+      series: [{}, ...base.series.map(({ color, width, points, spanGaps, pathStyle }) => ({
+        stroke: color, width, spanGaps,
+        ...(pathStyle === 'stepAfter' && { paths: uPlot.paths.stepped({ align: 1 }) }),
+        // Leave show unset to use the pinned distribution's density predicate.
+        points: { size: points.size ?? 6, width: 0, fill: color },
+      }))],
+    }, [x, ...ys], document.querySelector('#upstream'));
+    const probes = [[4, 4, 3], [6, 4, 3], [10, 4, 3], [4, -4, 2]];
+    const sample = (ctx, xPos, yPos, channel, hasInk) => probes.map(([x, y, dy]) => {
+      const px = Math.floor(xPos(x));
+      const py = Math.floor(yPos(y) - dy * base.dpr);
+      return hasInk(ctx.getImageData(px, py, 1, 1).data[channel]);
+    });
+    const steps = [
+      [25, null], [24, null], [23, null], [24, null], [null, 216], [null, 264],
+      // At DPR 1.25 only, 259 * DPR rounds to 324 device px, which
+      // is exactly 24 intervals of the fractional-width series' spacing.
+      [null, 259],
+      // 194 * 1.25 stays 242.5 device px, below the 243 needed
+      // for 18 intervals. Whole-pixel rounding would wrongly show it.
+      [18, 194], [48, 240],
+    ];
+    const oracle = [], rendered = [];
+    try {
+      for (const [max, width] of steps) {
+        chart.batch(() => {
+          if (max === 48) chart.setData(data(compressed));
+          if (width !== null) chart.setSize({ width: width + 24, height: base.height });
+          if (max !== null) chart.setScale('x', { min: 0, max });
+          chart.setScale('y', { min: -10, max: 10 });
+        });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const oracleWidth = Math.round((width ?? 240) * base.dpr * 2) / 2;
+        if (chart.bbox.width !== oracleWidth) throw new Error('Incorrect oracle plot width');
+        oracle.push(sample(chart.ctx, x => chart.valToPos(x, 'x', true),
+          y => chart.valToPos(y, 'y', true), 3, alpha => alpha > 0));
+      }
+      for (const target of targets) {
+        const renderer = await loadRenderer(target, font);
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        try {
+          renderer.prepare(base, canvas);
+          renderer.create();
+          renderer.apply(0);
+          renderer.apply(1);
+          rendered.push(steps.map(([max, width]) => {
+            if (max === 48) {
+              const [x, ...ys] = data(compressed);
+              if (!renderer.setData(x, ys)) throw new Error('Auto setData failed');
+            }
+            if (width !== null && !renderer.setSize(width + 24, base.height)) {
+              throw new Error('Auto resize failed');
+            }
+            if (max !== null && !renderer.setView([0, max], base.operations[1].y)) {
+              throw new Error('Auto zoom failed');
+            }
+            renderer.draw();
+            const { left, top, width: plotWidth } = renderer.plotBox();
+            if (plotWidth !== (width ?? 240) * base.dpr) throw new Error('Incorrect renderer plot width');
+            return sample(ctx, x => left + renderer.xValToPos(x) * base.dpr,
+              y => top + renderer.yValToPos(y) * base.dpr, 0, red => red < 255);
+          }));
+        } finally {
+          renderer.destroy();
+        }
+      }
+    } finally {
+      chart.destroy();
+    }
+    return { oracle, rendered };
+  }, { base, targets, compressed: autoPointData(12) });
+  const expected = [false, true, true, true, false, true, true, true, false]
+    .map((show, i) => [show, false, false, i === 5 || (i === 6 && dpr === 1.25)]);
+  assert.deepEqual(frames.oracle, expected, `Pinned Auto marker ink, DPR ${dpr}`);
+  for (const [i, target] of targets.entries()) {
+    assert.deepEqual(frames.rendered[i], frames.oracle, `${target} Auto marker ink, DPR ${dpr}`);
+  }
 }
 
 async function checkDenseSeriesPoints(page, dpr, size) {
@@ -339,6 +462,7 @@ export async function checkBrowserSeriesPoints(browser, url) {
     try {
       await page.goto(url + '/scripts/oracle.html');
       await checkUpstreamSeriesPoints(page, dpr);
+      await checkAutoSeriesPoints(page, dpr);
       await checkDenseSeriesPoints(page, dpr);
       if (dpr !== 1.25) {
         await checkDenseSeriesPoints(page, dpr, customSize);

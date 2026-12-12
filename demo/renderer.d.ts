@@ -33,8 +33,8 @@ export interface AxisOptions {
 }
 
 export interface SeriesPointsOptions {
-  /** Draw a round mark at each visible sample. Defaults to false. */
-  show?: boolean;
+  /** Draw visible sample markers. 'auto' uses shared X spacing. Defaults to false. */
+  show?: boolean | 'auto';
   /** Positive diameter up to 128 CSS pixels and 256 device pixels. */
   size?: number;
 }

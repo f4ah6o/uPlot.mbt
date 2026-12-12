@@ -2004,6 +2004,90 @@ for (const target of ['js', 'wasm-gc']) {
     assert.deepEqual(layout(), auto);
   });
 
+  test(`${target}: xPosToVal reads the current plot without coercion, snapshots, or drawing`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    assert.equal(renderer.xPosToVal(0), null);
+    renderer.prepare(chartConfig({ width: 501.25, height: 320.75 }), canvas);
+    assert.equal(renderer.xPosToVal(0), null);
+    renderer.create();
+    assert.equal(renderer.setData([10, 1010], [[1, 2]]), true);
+    renderer.draw();
+
+    const plotWidth = 397.25;
+    const before = renderer.layout();
+    const pixels = canvas.pixels;
+    const dimensions = canvas.dimensions();
+    const allocations = canvas.allocations;
+    const draws = t.mock.method(canvas.context, 'putImageData');
+    const decode = t.mock.method(TextDecoder.prototype, 'decode');
+    const reentrant = {
+      [Symbol.toPrimitive]() {
+        renderer.destroy();
+        assert.fail('xPosToVal coerced its input');
+      },
+    };
+    try {
+      for (const [fraction, expected] of [[-0.25, -240], [0, 10], [0.375, 385], [1, 1010], [1.25, 1260]]) {
+        assert.equal(renderer.xPosToVal(plotWidth * fraction), expected);
+      }
+      assert.equal(renderer.xPosToVal(Number.MAX_VALUE), null);
+      assert.equal(renderer.xPosToVal(-Number.MAX_VALUE), null);
+      for (const invalid of [NaN, Infinity, -Infinity, '0', null, undefined, false, 0n, Symbol(), new Number(0), reentrant]) {
+        assert.equal(renderer.xPosToVal(invalid), null);
+      }
+    } finally {
+      decode.mock.restore();
+    }
+    assert.equal(decode.mock.callCount(), 0);
+    assert.equal(draws.mock.callCount(), 0);
+    assert.deepEqual(renderer.layout(), before);
+    assert.deepEqual(canvas.dimensions(), dimensions);
+    assert.equal(canvas.pixels, pixels);
+    assert.equal(canvas.allocations, allocations);
+
+    assert.equal(renderer.setXRange(110, 910), true);
+    assert.equal(renderer.xPosToVal(plotWidth * 0.375), 410);
+    assert.equal(renderer.setSize(431.5, 280.25), true);
+    assert.equal(renderer.xPosToVal((431.5 - 104) * 0.375), 410);
+    assert.equal(draws.mock.callCount(), 0);
+    renderer.destroy();
+    assert.equal(renderer.xPosToVal(0), null);
+    assert.equal(renderer.xPosToVal(reentrant), null);
+  });
+
+  if (target === 'js') {
+    test(`${target}: xPosToVal returns null after bridge lifecycle reentry`, async t => {
+      const { renderer, config } = await setup(t, target);
+      const mathFloor = Math.floor;
+      const insideBridge = (reenter, call) => {
+        let entered = false;
+        Math.floor = function (value) {
+          if (!entered && new Error().stack.includes(asset('/_build/js/release/build/bridge/bridge.js').href)) {
+            entered = true;
+            Math.floor = mathFloor;
+            reenter();
+          }
+          return mathFloor(value);
+        };
+        try {
+          call();
+        } finally {
+          Math.floor = mathFloor;
+        }
+        assert.equal(entered, true, 'the callback must run within the bridge');
+      };
+      assert.notEqual(renderer.xPosToVal(0), null);
+      insideBridge(() => renderer.prepare(config, new Canvas()), () => renderer.setSize(420, 260));
+      assert.equal(renderer.xPosToVal(0), null, 'a prepared replacement is not a live chart');
+      renderer.create();
+      assert.notEqual(renderer.xPosToVal(0), null);
+      insideBridge(() => renderer.destroy(), () => renderer.create());
+      assert.equal(renderer.xPosToVal(0), null, 'a destroyed renderer has no live chart');
+    });
+  }
+
   test(`${target}: nearest X follows the chart without drawing or changing its canvas`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const x = config.operations[0].x;

@@ -2,6 +2,7 @@ export const fontUrl = new URL('./assets/Cousine-Regular.ttf', import.meta.url).
 const MAX_CANVAS_AXIS_PIXELS = 32_768;
 
 const { getPrototypeOf, getOwnPropertyDescriptor, hasOwn } = Object;
+const { isFinite } = Number;
 const objectPrototype = Object.prototype;
 const bytePrototype = Uint8Array.prototype;
 const clampedPrototype = Uint8ClampedArray.prototype;
@@ -720,6 +721,12 @@ function wrapRenderer(target, api, renderer) {
       if (!currentSize) return null;
       const position = api.x_val_to_pos(renderer, value);
       return renderer ? position : null;
+    },
+    xPosToVal(positionCss) {
+      if (!renderer || !currentSize || !isFinite(positionCss)) return null;
+      const generation = lifecycleGeneration;
+      const value = api.x_pos_to_val(renderer, positionCss);
+      return isCurrent(generation) && isFinite(value) ? value : null;
     },
     nearestXSample(positionCss) {
       if (!renderer) return null;

@@ -742,6 +742,77 @@ export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
   }
 }
 
+export async function checkXPosToVal(browser, url, { xAxis, yAxis }) {
+  for (const dpr of [1, 1.25, 2]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      await page.evaluate(async ({ dpr, xAxis, yAxis }) => {
+        const check = (ok, message) => { if (!ok) throw new Error(message); };
+        check(devicePixelRatio === dpr, `Expected DPR ${dpr}, got ${devicePixelRatio}`);
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const font = await loadFont();
+        const x = [10, 15, 24, 30];
+        const series = [[1, 4, 2, 5]];
+        const upstream = new uPlot({
+          width: 640, height: 360,
+          scales: { x: { time: false } },
+          series: [{}, {}],
+        }, [x, series[0]], document.querySelector('#upstream'));
+        try {
+          await Promise.resolve();
+          const backends = await Promise.all(['js', 'wasm-gc'].map(async target => {
+            const renderer = await loadRenderer(target, font);
+            renderer.prepare({
+              width: 501.25, height: 320.75, dpr, xAxis, yAxis,
+              series: [{ color: '#005adc', width: 2 }],
+              operations: [{ kind: 'data', x, series }],
+            }, document.createElement('canvas'));
+            renderer.create();
+            renderer.apply(0);
+            return { target, renderer };
+          }));
+
+          function compare(stage, min, max) {
+            const upstreamWidth = upstream.over.getBoundingClientRect().width;
+            check(upstreamWidth > 0, `uPlot DPR ${dpr} ${stage}: empty plot`);
+            for (const { target, renderer } of backends) {
+              const plotWidth = renderer.plotBox().width / dpr;
+              check(plotWidth > 0, `${target} DPR ${dpr} ${stage}: empty plot`);
+              for (const fraction of [-0.25, 0, 0.375, 0.5, 1, 1.25]) {
+                const expected = upstream.posToVal(fraction * upstreamWidth, 'x');
+                const actual = renderer.xPosToVal(fraction * plotWidth);
+                const label = `${target} DPR ${dpr} ${stage} at ${fraction}`;
+                check(Math.abs(expected - (min + (max - min) * fraction)) < 1e-10,
+                  `${label}: unexpected uPlot value ${expected}`);
+                check(Number.isFinite(actual) && Math.abs(actual - expected) < 1e-10,
+                  `${label}: got ${actual}, expected ${expected}`);
+              }
+            }
+          }
+
+          compare('initial', 10, 30);
+          upstream.batch(() => upstream.setScale('x', { min: 12.5, max: 26 }));
+          for (const { target, renderer } of backends) {
+            check(renderer.setXRange(12.5, 26), `${target}: zoom rejected`);
+          }
+          compare('zoom', 12.5, 26);
+          upstream.batch(() => upstream.setSize({ width: 480, height: 280 }));
+          for (const { target, renderer } of backends) {
+            check(renderer.setSize(431.5, 280.25), `${target}: resize rejected`);
+          }
+          compare('resize after zoom', 12.5, 26);
+        } finally {
+          upstream.destroy();
+        }
+      }, { dpr, xAxis, yAxis });
+      console.log(`PASS JS and WasmGC DPR ${dpr}: plot-relative X values vs pinned uPlot posToVal`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 export async function checkNearestX(browser, url, { xAxis, yAxis }) {
   for (const dpr of [1, 2, 1.25]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });

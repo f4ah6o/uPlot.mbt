@@ -83,6 +83,12 @@ test "line points validate show, size and space before creating a chart" {
     ] {
     assert_eq(Case::parse(config(style)).points, [expected])
   }
+  for literal in ["-0", "-0.0"] {
+    let negative_zero = Case::parse(
+      config(",\"points\":{\"show\":\"auto\",\"space\":\{literal}}"),
+    ).points[0].2.unwrap()
+    assert_eq(1.0 / negative_zero, -1.0 / 0.0)
+  }
   for
     value in [
       "null", "true", "0", "[]", "{\"show\":null}", "{\"show\":\"true\"}", "{\"radius\":3}",

@@ -116,6 +116,11 @@ test "explicit auto point spacing handles zero and keeps settings on rejection" 
     assert_true(
       chart.set_series_points_mode_with_space(0, ByDensity, -0.0, size=15),
     )
+    assert_false(chart.auto_points_visible(0))
+    assert_true(chart.draw().pixels == off)
+    assert_true(
+      chart.set_series_points_mode_with_space(0, ByDensity, 0.0, size=15),
+    )
     assert_true(chart.auto_points_visible(0))
     assert_true(chart.draw().pixels == on)
     for space in [-1.0, 1.0 / 0.0, 0.0 / 0.0] {
@@ -144,6 +149,17 @@ test "explicit auto point spacing handles zero and keeps settings on rejection" 
     assert_false(chart.auto_points_visible(0))
     assert_true(chart.draw().pixels == off)
   }
+}
+
+///|
+test "custom marker spacing uses the oracle division at a finite rounding boundary" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let chart = sample_points_chart(font, 1.0)
+  chart.set_size(129, 192)
+  chart.set_data([0, 1, 2, 3, 4, 5, 6, 7], [Array::make(8, Value(0))])
+  chart.set_view(Explicit({ min: 0, max: 7, }), Explicit({ min: -1, max: 1, }))
+  assert_true(chart.set_series_points_mode_with_space(0, ByDensity, 65.0 / 7.0))
+  assert_false(chart.auto_points_visible(0))
 }
 
 ///|

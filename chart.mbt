@@ -649,7 +649,7 @@ pub fn Chart::set_series_points_mode_with_space(
   size? : Double,
 ) -> Bool {
   guard space.is_finite() && space >= 0.0 else { return false }
-  self.configure_series_points(index, show, size, Some(space.abs()))
+  self.configure_series_points(index, show, size, Some(space))
 }
 
 ///|

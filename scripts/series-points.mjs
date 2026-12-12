@@ -337,7 +337,7 @@ async function checkPointSpace(page, dpr) {
     const prototype = Path2D.prototype;
     const originalArc = prototype.arc;
     const arcYs = [];
-    let chart;
+    let chart, signedPinned;
     try {
       prototype.arc = function (x, y, ...args) {
         arcYs.push(y);
@@ -367,12 +367,18 @@ async function checkPointSpace(page, dpr) {
           ink: probe(chart.ctx, x => chart.valToPos(x, 'x', true), yPos, rgba => rgba[3] > 0),
         });
       }
+      chart.series[1].points.space = -0;
+      chart.series[2].points.space = 0;
+      chart.redraw(true);
+      await settle();
+      signedPinned = probe(chart.ctx, x => chart.valToPos(x, 'x', true),
+        y => chart.valToPos(y, 'y', true), rgba => rgba[3] > 0);
     } finally {
       prototype.arc = originalArc;
       chart?.destroy();
     }
 
-    const rendered = [];
+    const rendered = [], signedRendered = [];
     for (const target of targets) {
       const renderer = await loadRenderer(target, font);
       const canvas = document.createElement('canvas');
@@ -402,19 +408,34 @@ async function checkPointSpace(page, dpr) {
           renderer.draw();
           return { ink, matchesExplicit: png === canvas.toDataURL() };
         }));
+        prepare({ ...base,
+          // Also exercise collision avoidance with an ordinary user string.
+          xAxis: { ...base.xAxis, title: '__uplot_signed_point_space__' },
+          series: base.series.map((style, j) => ({
+            ...style, points: { ...style.points, space: j === 0 ? -0 : 0 },
+          })),
+        });
+        renderer.draw();
+        const { left, top } = renderer.plotBox();
+        signedRendered.push(probe(ctx, x => left + renderer.xValToPos(x) * dpr,
+          y => top + renderer.yValToPos(y) * dpr, rgba => rgba[0] < 255));
       } finally {
         renderer.destroy();
       }
     }
-    return { pinned, rendered };
+    return { pinned, rendered, signedPinned, signedRendered };
   }, { base: pointSpaceConfig(dpr), targets, widths, shows });
   const ink = shows.map(flags => flags.map(show => [show, false, show]));
   assert.deepEqual(frames.pinned, shows.map((flags, i) => ({
     arcs: flags.map(show => show ? 4 : 0), ink: ink[i],
   })), `Pinned point space DPR ${dpr}`);
+  assert.deepEqual(frames.signedPinned, [[false, false, false], [true, false, true]],
+    `Pinned signed-zero point space DPR ${dpr}`);
   for (const [i, target] of targets.entries()) {
     assert.deepEqual(frames.rendered[i], ink.map(ink => ({ ink, matchesExplicit: true })),
       `${target} point space and raster parity DPR ${dpr}`);
+    assert.deepEqual(frames.signedRendered[i], frames.signedPinned,
+      `${target} signed-zero point space DPR ${dpr}`);
   }
 }
 

@@ -312,6 +312,39 @@ function validateAxisVisibility(config, name, part) {
   }
 }
 
+function serializeChartConfig(config) {
+  const finite = value => {
+    // JSON would otherwise turn a non-finite Y into an accepted null gap.
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new RangeError('Chart configuration numbers must be finite.');
+    }
+    return value;
+  };
+  const ordinary = JSON.stringify(config, (_, value) => finite(value));
+  const signedZeroPoints = new Set();
+  if (Array.isArray(config?.series)) {
+    for (const style of config.series) {
+      const points = style?.points;
+      if (points != null && hasOwn(points, 'space') && Object.is(points.space, -0)) {
+        signedZeroPoints.add(points);
+      }
+    }
+  }
+  if (signedZeroPoints.size === 0) return ordinary;
+  // Preserve IEEE -0 for this one field without requiring JSON.rawJSON.
+  // The quoted token is absent from ordinary JSON (including user strings),
+  // so only the inserted tokens will be replaced by a signed numeric zero.
+  let token = '__uplot_signed_point_space__';
+  let quoted = JSON.stringify(token);
+  while (ordinary.includes(quoted)) {
+    token += '_';
+    quoted = JSON.stringify(token);
+  }
+  return JSON.stringify(config, function (key, value) {
+    return key === 'space' && signedZeroPoints.has(this) ? token : finite(value);
+  }).replaceAll(quoted, '-0.0');
+}
+
 function validateLinePoints(style) {
   if (style == null || !hasOwn(style, 'points')) return;
   const { points } = style;
@@ -493,13 +526,7 @@ function wrapRenderer(target, api, renderer) {
           }
         }
       }
-      const serialized = JSON.stringify(accepted, (_, value) => {
-        // JSON would otherwise turn a non-finite Y into an accepted null gap.
-        if (typeof value === 'number' && !Number.isFinite(value)) {
-          throw new RangeError('Chart configuration numbers must be finite.');
-        }
-        return value;
-      });
+      const serialized = serializeChartConfig(accepted);
       if (!isCurrent(generation)) return;
       const { width: clonedWidth, height: clonedHeight } = accepted;
       const getContext = nextCanvas.getContext;

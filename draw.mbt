@@ -943,6 +943,23 @@ fn paint_axis_border(
 }
 
 ///|
+fn Chart::paint_bottom_border(self : Chart, target : @canvas.Canvas) -> Unit {
+  let { left, width, .. } = self.current.plot
+  let dpr = self.dpr
+  // uPlot rounds the axis position to a device pixel and the segment origin
+  // and length to half pixels, then offsets both coordinates.
+  let half = round_decimal(self.x_border_width.unwrap_or(2.0) * dpr, 3) / 2.0
+  let offset = half - half.floor()
+  let start = pixel(left * 2.0) / 2.0 + offset
+  // Scale the CSS position once to keep an exact half-pixel tie.
+  let css_bottom = OUTER_PADDING + self.size.plot_css_height
+  let y = pixel(css_bottom * dpr) + offset
+  let end = start + pixel(width * 2.0) / 2.0
+  let color = self.x_border_stroke.unwrap_or(@canvas.Color::rgba(0, 0, 0, 0.07))
+  paint_axis_border(target, start, y - half, end, y + half, color)
+}
+
+///|
 /// Rasterize the current layout into an opaque RGBA8 backing store.
 pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let { pixel_width, pixel_height, .. } = self.size
@@ -955,8 +972,12 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   let right = left + width
   let bottom = top + height
   let dpr = self.dpr
-  let grid = @canvas.Path2D::new()
-  let marks = @canvas.Path2D::new()
+  let mut grid = @canvas.Path2D::new()
+  let mut marks = @canvas.Path2D::new()
+  let grid_color = @canvas.Color::rgb(233, 233, 233)
+  let mark_color = @canvas.Color::rgb(170, 170, 170)
+  let x_border = self.x_axis_visible && self.x_border_visible
+  let custom_x_border = x_border && self.x_border_width.unwrap_or(2.0) != 2.0
   let x_mark_size = if self.x_ticks_visible {
     pixel(self.x_tick_size * dpr)
   } else {
@@ -993,6 +1014,15 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       Top,
     )
   }
+  if custom_x_border {
+    // An opt-in width can reach the interior Y guides. Follow uPlot's axis
+    // stacking here, while preserving the combined legacy guide raster.
+    stroke(ctx, grid, grid_color, dpr)
+    stroke(ctx, marks, mark_color, dpr)
+    self.paint_bottom_border(target)
+    grid = @canvas.Path2D::new()
+    marks = @canvas.Path2D::new()
+  }
   let y_font = pixel(self.y_axis.font_size * dpr)
   for tick in layout.y_ticks {
     let y = tick.position
@@ -1026,34 +1056,21 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       vertical=true,
     )
   }
-  stroke(ctx, grid, @canvas.Color::rgb(233, 233, 233), dpr)
-  stroke(ctx, marks, @canvas.Color::rgb(170, 170, 170), dpr)
-  let x_border = self.x_axis_visible && self.x_border_visible
-  let y_border = self.y_axis_visible && self.y_border_visible
-  if x_border || y_border {
-    // uPlot rounds the axis position to a device pixel and the segment
-    // origin and length to half pixels, then offsets both coordinates.
-    let border_width = round_decimal(2.0 * dpr, 3)
-    let half = border_width / 2.0
+  stroke(ctx, grid, grid_color, dpr)
+  stroke(ctx, marks, mark_color, dpr)
+  if x_border && !custom_x_border {
+    self.paint_bottom_border(target)
+  }
+  if self.y_axis_visible && self.y_border_visible {
+    let half = round_decimal(self.y_border_width.unwrap_or(2.0) * dpr, 3) / 2.0
     let offset = half - half.floor()
-    let default_stroke = @canvas.Color::rgba(0, 0, 0, 0.07)
-    if x_border {
-      let start = pixel(left * 2.0) / 2.0 + offset
-      // Round the CSS axis position after scaling once. Summing two scaled
-      // coordinates can put an exact half-pixel edge one ulp below the tie.
-      let css_bottom = OUTER_PADDING + self.size.plot_css_height
-      let y = pixel(css_bottom * dpr) + offset
-      let end = start + pixel(width * 2.0) / 2.0
-      let color = self.x_border_stroke.unwrap_or(default_stroke)
-      paint_axis_border(target, start, y - half, end, y + half, color)
-    }
-    if y_border {
-      let start = pixel(top * 2.0) / 2.0 + offset
-      let x = pixel(left) + offset
-      let end = start + pixel(height * 2.0) / 2.0
-      let color = self.y_border_stroke.unwrap_or(default_stroke)
-      paint_axis_border(target, x - half, start, x + half, end, color)
-    }
+    let start = pixel(top * 2.0) / 2.0 + offset
+    let x = pixel(left) + offset
+    let end = start + pixel(height * 2.0) / 2.0
+    let color = self.y_border_stroke.unwrap_or(
+      @canvas.Color::rgba(0, 0, 0, 0.07),
+    )
+    paint_axis_border(target, x - half, start, x + half, end, color)
   }
   ctx.save()
   ctx.begin_path()

@@ -295,8 +295,13 @@ function validateAxisVisibility(config, name, part) {
   if (hasOwn(visibility, 'show') && typeof visibility.show !== 'boolean') {
     throw new TypeError(`${name}.${part}.show must be a boolean.`);
   }
-  if (part === 'border' && hasOwn(visibility, 'stroke') && typeof visibility.stroke !== 'string') {
-    throw new TypeError(`${name}.border.stroke must be a color string.`);
+  if (part === 'border') {
+    if (hasOwn(visibility, 'stroke') && typeof visibility.stroke !== 'string') {
+      throw new TypeError(`${name}.border.stroke must be a color string.`);
+    }
+    if (hasOwn(visibility, 'width') && !Number.isFinite(visibility.width)) {
+      throw new TypeError(`${name}.border.width must be a finite number.`);
+    }
   }
   if (part === 'ticks' && hasOwn(visibility, 'size')) {
     const { size } = visibility;

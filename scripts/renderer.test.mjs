@@ -6,7 +6,9 @@ import { runInNewContext } from 'node:vm';
 import { alignSeries, loadRenderer } from '../demo/renderer.js';
 import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
-import { borderConfig, borderStrokeConfigs, checkBorderStrokes } from './axis-border.mjs';
+import {
+  borderConfig, borderStrokeConfigs, borderWidthConfig, checkBorderStrokes, checkBorderWidths,
+} from './axis-border.mjs';
 import { checkTickFrames, checkTickSizeFrames, tickConfig, tickModes, tickSizeModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
@@ -335,11 +337,77 @@ for (const target of ['js', 'wasm-gc']) {
     }
   });
 
+  test(`${target}: fractional border widths preserve geometry and require show`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const frame = config => {
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      return { layout: renderer.layout(), width: canvas.width, rgba: canvas.pixels };
+    };
+    try {
+      const config = borderWidthConfig();
+      const base = frame(borderConfig(config.dpr));
+      checkBorderWidths(frame(config), base, target);
+      assert.equal(renderer.setSize(config.width, config.height, 1.5), true);
+      renderer.draw();
+      const resized = { layout: renderer.layout(), width: canvas.width, rgba: canvas.pixels };
+      assert.deepEqual(resized, frame({ ...config, dpr: 1.5 }));
+      delete config.xAxis.border.show;
+      delete config.yAxis.border.show;
+      assert.deepEqual(frame(config), base);
+      const defaultWidths = borderConfig(config.dpr, {
+        options: [{ show: true }, { show: true }],
+      });
+      const defaultFrame = frame(defaultWidths);
+      defaultWidths.xAxis.border.width = 2;
+      defaultWidths.yAxis.border.width = 2;
+      assert.deepEqual(frame(defaultWidths), defaultFrame);
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  test(`${target}: resize rolls back when a hidden border width becomes invalid at the new DPR`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    const state = () => [canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)];
+    try {
+      const config = borderWidthConfig();
+      Object.assign(config.xAxis, { show: false, border: { show: true, width: 128 } });
+      config.yAxis.border = { width: 0.0005 };
+      renderer.prepare(config, canvas);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      const { width, height } = config;
+      assert.equal(renderer.setSize(width, height, 2), true);
+      renderer.draw();
+      const expected = state();
+      for (const dpr of [2.01, 0.99]) {
+        assert.equal(renderer.setSize(width + 10, height + 10, dpr), false);
+        assert.deepEqual(state(), expected);
+        renderer.draw();
+        assert.deepEqual(state(), expected);
+      }
+      assert.equal(renderer.setSize(width + 10, height + 10, 1), true);
+    } finally {
+      renderer.destroy();
+    }
+  });
+
   test(`${target}: prepare validates the cloned border without re-reading the input`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);
     const canvas = new Canvas();
     const config = borderStrokeConfigs()[0];
+    config.xAxis.border.width = 1.25;
     const snapshot = input => {
       renderer.prepare(input, canvas);
       renderer.create();
@@ -353,6 +421,7 @@ for (const target of ['js', 'wasm-gc']) {
       let axisReads = 0;
       let borderReads = 0;
       let strokeReads = 0;
+      let widthReads = 0;
       const axis = { ...config.xAxis,
         get border() {
           assert.equal(++borderReads, 1);
@@ -361,6 +430,10 @@ for (const target of ['js', 'wasm-gc']) {
             get stroke() {
               assert.equal(++strokeReads, 1);
               return config.xAxis.border.stroke;
+            },
+            get width() {
+              assert.equal(++widthReads, 1);
+              return config.xAxis.border.width;
             },
           };
         },
@@ -372,7 +445,7 @@ for (const target of ['js', 'wasm-gc']) {
         },
       };
       assert.deepEqual(snapshot(input), expected);
-      assert.deepEqual([axisReads, borderReads, strokeReads], [1, 1, 1]);
+      assert.deepEqual([axisReads, borderReads, strokeReads, widthReads], [1, 1, 1, 1]);
     } finally {
       renderer.destroy();
     }
@@ -406,6 +479,8 @@ for (const target of ['js', 'wasm-gc']) {
         if (part === 'border') {
           invalid.push(...[undefined, null, true, 5, [], {}, new String('#ff0000')]
             .map(stroke => ({ show: false, stroke })));
+          invalid.push(...[undefined, null, true, '2', [], {}, new Number(2), NaN, Infinity, -Infinity]
+            .map(width => ({ show: false, width })));
         }
         for (const visibility of invalid) {
           const next = { ...config, [axis]: { ...config[axis], [part]: visibility } };
@@ -417,6 +492,13 @@ for (const target of ['js', 'wasm-gc']) {
           const untouched = new Canvas();
           for (const stroke of ['', '#xyz', 'rgba(0,0,0,0.5)junk']) {
             const next = { ...config, [axis]: { ...config[axis], border: { stroke } } };
+            assert.throws(() => renderer.prepare(next, untouched));
+            assert.equal(untouched.allocations, 0);
+            renderer.draw();
+            assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+          }
+          for (const [width, dpr] of [[0, 1], [-1, 1], [128.01, 1], [128, 2.01], [0.00049, 1]]) {
+            const next = { ...config, dpr, [axis]: { ...config[axis], show: false, border: { width } } };
             assert.throws(() => renderer.prepare(next, untouched));
             assert.equal(untouched.allocations, 0);
             renderer.draw();

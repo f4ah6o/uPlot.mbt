@@ -142,6 +142,8 @@ pub struct Chart {
   priv mut y_border_visible : Bool
   priv mut x_border_stroke : @canvas.Color?
   priv mut y_border_stroke : @canvas.Color?
+  priv mut x_border_width : Double?
+  priv mut y_border_width : Double?
   priv mut x_ticks_visible : Bool
   priv mut y_ticks_visible : Bool
   priv mut x_tick_size : Double
@@ -386,6 +388,8 @@ pub fn Chart::new_with_options(
     y_border_visible: false,
     x_border_stroke: None,
     y_border_stroke: None,
+    x_border_width: None,
+    y_border_width: None,
     x_ticks_visible: true,
     y_ticks_visible: true,
     x_tick_size: TICK_SIZE,
@@ -531,6 +535,35 @@ pub fn Chart::set_border_strokes(
 ) -> Unit {
   self.x_border_stroke = x
   self.y_border_stroke = y
+}
+
+///|
+/// Check an explicit border width in CSS pixels at the given DPR.
+pub fn valid_axis_border_width(width : Double, dpr : Double) -> Bool {
+  let device_width = width * dpr
+  width > 0.0 &&
+  width <= 128.0 &&
+  device_width > 0.0 &&
+  device_width <= 256.0 &&
+  round_decimal(device_width, 3) > 0.0
+}
+
+///|
+/// Set the bottom (X) and left (Y) border widths in CSS pixels.
+/// None restores 2 CSS pixels. If either explicit width is invalid, both widths
+/// are preserved and the method returns false. Visibility and layout are independent.
+pub fn Chart::set_border_widths(
+  self : Chart,
+  x~ : Double?,
+  y~ : Double?,
+) -> Bool {
+  if (x is Some(width) && !valid_axis_border_width(width, self.dpr)) ||
+    (y is Some(width) && !valid_axis_border_width(width, self.dpr)) {
+    return false
+  }
+  self.x_border_width = x
+  self.y_border_width = y
+  true
 }
 
 ///|
@@ -759,6 +792,16 @@ pub fn Chart::set_size_with_dpr(
   )
   if dpr != self.dpr {
     validate_axis_dpr(self.x_axis, self.y_axis, dpr)
+    if (
+        self.x_border_width is Some(width) &&
+        !valid_axis_border_width(width, dpr)
+      ) ||
+      (
+        self.y_border_width is Some(width) &&
+        !valid_axis_border_width(width, dpr)
+      ) {
+      raise InvalidAxis
+    }
     validate_series_dpr(self.series, dpr)
     for size in self.point_sizes {
       if size is Some(value) && !valid_series_point_size(value, dpr) {

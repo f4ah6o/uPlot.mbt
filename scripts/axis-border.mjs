@@ -14,6 +14,7 @@ export const borderModes = [
   { name: 'both on', options: [{ show: true }, { show: true }], visible: [true, true] },
 ];
 const dprs = [1, 1.25, 1.7, 2];
+const widthDpr = 1.25;
 const offsets = [-3, -2, -1, 0, 1, 2, 3];
 const white = [255, 255, 255];
 const red = [255, 0, 0];
@@ -35,7 +36,7 @@ export function borderConfig(dpr, mode = borderModes[0]) {
     title: '', size: 41, titleSize: 0, spacing: 50, fontSize: 12,
     grid: { show: false }, ticks: { show: false },
   };
-  const axes = [0, 1].map(index => mode.options ? { ...axis, border: mode.options[index] } : { ...axis });
+  const axes = [0, 1].map(index => mode.options ? { ...axis, border: { ...mode.options[index] } } : { ...axis });
   return {
     width: 320, height: dpr === 1.7 ? 218 : 192, dpr, xAxis: axes[0], yAxis: axes[1],
     series: [{ color: '#005adc', width: 1 }],
@@ -52,6 +53,35 @@ export function borderStrokeConfigs() {
     config.operations[0].series[0].fill(null);
     return config;
   });
+}
+
+export function borderWidthConfig() {
+  return borderConfig(widthDpr, {
+    options: [{ show: true, width: 1 }, { show: true, width: 2.5 }],
+  });
+}
+
+function crossingConfig() {
+  const config = borderConfig(1);
+  config.xAxis.size = 40;
+  config.yAxis.size = 40;
+  config.yAxis.spacing = 25;
+  config.xAxis.border = { show: true, width: 96, stroke: '#ff0000' };
+  config.yAxis.grid = { show: true };
+  config.operations[0].series[0].fill(null);
+  return config;
+}
+
+function checkBorderGridCrossing(row, target) {
+  const { left, top, width, height } = row.layout?.plot ?? row.plot;
+  assert.deepEqual([left, top, width, height], [52, 12, 256, 128], target);
+  const rgb = y => [...row.rgba.subarray((y * row.width + 100) * 4, (y * row.width + 100) * 4 + 3)];
+  const adjacent = rgb(112);
+  assert.deepEqual(adjacent, [255, 0, 0], `${target}: solid red border near the intersection`);
+  const crossing = rgb(114);
+  assert.ok(crossing.every(channel => Math.abs(channel - 233) <= 2),
+    `${target}: Y-grid line should overlay the bottom border at (100, 114), got ${crossing}`);
+  return crossing;
 }
 
 export function checkBorderStrokes(rows, target, upstream) {
@@ -113,14 +143,16 @@ function compareProfiles(actual, expected, label) {
   }
 }
 
-function checkCoverage(row, base, visible, plot, strokeWidth, label, fromAlpha) {
-  const half = strokeWidth / 2;
-  const offset = strokeWidth % 2 / 2;
+function checkCoverage(row, base, visible, plot, [xWidth, yWidth], label, fromAlpha) {
+  const xHalf = xWidth / 2;
+  const yHalf = yWidth / 2;
+  const xOffset = xWidth % 2 / 2;
+  const yOffset = yWidth % 2 / 2;
   const snapHalf = value => Math.round(value * 2) / 2;
-  const left = snapHalf(plot.left) + offset;
-  const top = snapHalf(plot.top) + offset;
-  const bottom = Math.round(plot.bottom) + offset;
-  const x = Math.round(plot.left) + offset;
+  const left = snapHalf(plot.left) + xOffset;
+  const top = snapHalf(plot.top) + yOffset;
+  const bottom = Math.round(plot.bottom) + xOffset;
+  const x = Math.round(plot.left) + yOffset;
   const right = left + snapHalf(plot.width);
   const endY = top + snapHalf(plot.height);
   const overlap = (coordinate, start, end) =>
@@ -129,9 +161,9 @@ function checkCoverage(row, base, visible, plot, strokeWidth, label, fromAlpha) 
     const px = (i / 4) % row.width;
     const py = Math.floor(i / 4 / row.width);
     const bottomCoverage = visible[0]
-      ? overlap(px, left, right) * overlap(py, bottom - half, bottom + half) : 0;
+      ? overlap(px, left, right) * overlap(py, bottom - xHalf, bottom + xHalf) : 0;
     const leftCoverage = visible[1]
-      ? overlap(px, x - half, x + half) * overlap(py, top, endY) : 0;
+      ? overlap(px, x - yHalf, x + yHalf) * overlap(py, top, endY) : 0;
     if (!bottomCoverage && !leftCoverage) {
       assert.ok(row.rgba[i] === base.rgba[i] && row.rgba[i + 1] === base.rgba[i + 1] &&
         row.rgba[i + 2] === base.rgba[i + 2] && row.rgba[i + 3] === base.rgba[i + 3],
@@ -151,19 +183,32 @@ function checkCoverage(row, base, visible, plot, strokeWidth, label, fromAlpha) 
   }
 }
 
-function checkRows(rows, dpr, target, fromAlpha = false) {
-  const base = rows[0];
-  const { left, top, width, height } = base.layout?.plot ?? base.plot;
+function borderPlot(dpr) {
   // uPlot rounds the bbox fields to half pixels independently of the
   // one-pixel rounding applied to the original CSS axis positions.
   const config = borderConfig(dpr);
   const cssLeft = 12 + config.yAxis.size;
-  const profilesAt = {
+  return {
     left: cssLeft * dpr, top: 12 * dpr,
     bottom: (config.height - config.xAxis.size - 12) * dpr,
     width: (config.width - cssLeft - 12) * dpr,
     height: (config.height - config.xAxis.size - 24) * dpr,
   };
+}
+
+export function checkBorderWidths(row, base, target) {
+  assert.deepEqual(row.layout, base.layout, target);
+  assert.equal(row.width, base.width, target);
+  assert.equal(row.rgba.length, base.rgba.length, target);
+  const plot = borderPlot(widthDpr);
+  checkCoverage(row, base, [true, true], plot, [1.25, 3.125], target, false);
+  return profiles(row, plot, false);
+}
+
+function checkRows(rows, dpr, target, fromAlpha = false) {
+  const base = rows[0];
+  const { left, top, width, height } = base.layout?.plot ?? base.plot;
+  const profilesAt = borderPlot(dpr);
   for (const [field, value] of Object.entries({ left, top, width, height })) {
     assert.ok(Math.abs(value - profilesAt[field]) <= 0.25, `${target} DPR ${dpr}: plot ${field}`);
   }
@@ -181,7 +226,7 @@ function checkRows(rows, dpr, target, fromAlpha = false) {
     if (!visible.some(Boolean)) {
       assert.deepEqual(row.rgba, base.rgba, label);
     } else {
-      checkCoverage(row, base, visible, profilesAt, strokeWidth, label, fromAlpha);
+      checkCoverage(row, base, visible, profilesAt, [strokeWidth, strokeWidth], label, fromAlpha);
     }
     const strips = profiles(row, profilesAt, fromAlpha);
     compareProfiles(strips, visible.map(show => show ? ideal : offsets.map(() => 0)), label);
@@ -206,7 +251,11 @@ export function checkNativeAxisBorder(executable) {
     for (const dpr of dprs) {
       const rows = borderModes.map((mode, index) => render(borderConfig(dpr, mode), index));
       result[dpr] = checkRows(rows, dpr, 'native');
+      if (dpr === widthDpr) {
+        result.widths = checkBorderWidths(render(borderWidthConfig(), 'widths'), rows[0], 'native');
+      }
     }
+    result.crossing = checkBorderGridCrossing(render(crossingConfig(), 'crossing'), 'native');
     result.strokes = borderStrokeConfigs().map(render);
     checkBorderStrokes(result.strokes, 'native');
     const input = join(dir, 'invalid.json');
@@ -222,9 +271,18 @@ export function checkNativeAxisBorder(executable) {
         assert.equal(rejected.status, 1, `native must reject ${axis}.border.stroke = ${JSON.stringify(stroke)}`);
         delete config[axis].border;
       }
+      for (const [width, dpr] of [[null, 1], [false, 1], ['2', 1], [[], 1], [{}, 1],
+        [0, 1], [-1, 1], [128.01, 1], [128, 2.01], [0.00049, 1]]) {
+        const invalid = borderConfig(dpr);
+        Object.assign(invalid[axis], { show: false, border: { width } });
+        writeFileSync(input, JSON.stringify(invalid));
+        const rejected = spawnSync(executable, [input, output], { stdio: 'ignore' });
+        assert.ifError(rejected.error);
+        assert.equal(rejected.status, 1, `native must reject ${axis}.border.width = ${JSON.stringify(width)} at DPR ${dpr}`);
+      }
     }
     assert.deepEqual(readdirSync(output), []);
-    console.log('PASS axis borders: native color validation, RGBA, layout and stroke coverage');
+    console.log('PASS axis borders: native color and width validation, RGBA, layout and stroke coverage');
     return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -237,7 +295,8 @@ export async function checkBrowserAxisBorder(browser, url, native) {
     try {
       await page.goto(url + '/scripts/oracle.html');
       const configs = borderModes.map(mode => borderConfig(dpr, mode));
-      if (dpr === 1) configs.push(...borderStrokeConfigs());
+      if (dpr === 1) configs.push(...borderStrokeConfigs(), crossingConfig());
+      if (dpr === widthDpr) configs.push(borderWidthConfig());
       const { pinned, targets } = await page.evaluate(async configs => {
         const capture = (ctx, geometry) => {
           const { width, height } = ctx.canvas;
@@ -248,7 +307,11 @@ export async function checkBrowserAxisBorder(browser, url, native) {
         for (const config of configs) {
           const { width, height, xAxis, yAxis, operations: [data, view] } = config;
           const axes = [xAxis, yAxis].map(({ size, grid, ticks, border }) => ({
-            size, grid, ticks, ...(border === undefined ? {} : { border }),
+            size, ticks, ...(border === undefined ? {} : { border }),
+            grid: grid.show ? { ...grid, stroke: '#e9e9e9', width: 1 } : grid,
+            // Use the renderer's 20-unit Y splits so we compare paint order,
+            // not the two engines' distinct automatic tick choices.
+            ...(grid.show ? { splits: () => [0, 20, 40, 60, 80, 100] } : {}),
           }));
           const plot = new uPlot({
             width, height, axes, padding: [12, 12, 12, 12],
@@ -290,14 +353,31 @@ export async function checkBrowserAxisBorder(browser, url, native) {
       }, configs);
       const decode = rows => rows.map(row => ({ ...row, rgba: Buffer.from(row.rgba, 'base64') }));
       const pinnedRows = decode(pinned);
+      const pinnedCrossing = dpr === 1 ? checkBorderGridCrossing(pinnedRows.pop(), 'pinned uPlot') : null;
+      let pinnedWidths;
+      if (dpr === widthDpr) {
+        const row = pinnedRows.pop();
+        assert.deepEqual(row.plot, pinnedRows[0].plot, 'pinned uPlot fractional border layout');
+        pinnedWidths = profiles(row, borderPlot(dpr), true);
+        compareProfiles(native.widths, pinnedWidths, 'native vs pinned uPlot fractional widths');
+      }
       const pinnedStrokes = pinnedRows.splice(borderModes.length);
       const expected = checkRows(pinnedRows, dpr, 'pinned uPlot', true);
       if (dpr === 1) {
         checkBorderStrokes(pinnedStrokes, 'pinned uPlot');
         checkBorderStrokes(native.strokes, 'native', pinnedStrokes);
+        assert.deepEqual(native.crossing, pinnedCrossing, 'native vs pinned uPlot at the grid crossing');
       }
       for (const [target, rows] of Object.entries(targets)) {
         const targetRows = decode(rows);
+        if (pinnedCrossing) {
+          const actual = checkBorderGridCrossing(targetRows.pop(), target);
+          assert.deepEqual(actual, pinnedCrossing, `${target} vs pinned uPlot at the grid crossing`);
+        }
+        if (pinnedWidths) {
+          const actualWidths = checkBorderWidths(targetRows.pop(), targetRows[0], target);
+          compareProfiles(actualWidths, pinnedWidths, `${target} vs pinned uPlot fractional widths`);
+        }
         const targetStrokes = targetRows.splice(borderModes.length);
         const actual = checkRows(targetRows, dpr, target);
         if (dpr === 1) checkBorderStrokes(targetStrokes, target, pinnedStrokes);

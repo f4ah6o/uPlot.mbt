@@ -1033,11 +1033,11 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
   if x_border || y_border {
     // uPlot rounds the axis position to a device pixel and the segment
     // origin and length to half pixels, then offsets both coordinates.
-    let border_width = round_decimal(2.0 * dpr, 3)
-    let half = border_width / 2.0
-    let offset = half - half.floor()
     let default_stroke = @canvas.Color::rgba(0, 0, 0, 0.07)
     if x_border {
+      let half = round_decimal(self.x_border_width.unwrap_or(2.0) * dpr, 3) /
+        2.0
+      let offset = half - half.floor()
       let start = pixel(left * 2.0) / 2.0 + offset
       // Round the CSS axis position after scaling once. Summing two scaled
       // coordinates can put an exact half-pixel edge one ulp below the tie.
@@ -1048,6 +1048,9 @@ pub fn Chart::draw(self : Chart) -> @canvas.Canvas {
       paint_axis_border(target, start, y - half, end, y + half, color)
     }
     if y_border {
+      let half = round_decimal(self.y_border_width.unwrap_or(2.0) * dpr, 3) /
+        2.0
+      let offset = half - half.floor()
       let start = pixel(top * 2.0) / 2.0 + offset
       let x = pixel(left) + offset
       let end = start + pixel(height * 2.0) / 2.0

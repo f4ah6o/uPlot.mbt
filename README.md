@@ -81,13 +81,15 @@ TypeScript プロジェクトで使う場合は、`dist/browser/` をプロジ�
 ### 軸ごとの境界線
 
 ブラウザ、静的バンドル、native の JSON 設定では、`xAxis.border.show: true` で描画領域の下辺を、`yAxis.border.show: true` で左辺を描画します。
-線幅は 2 CSS px です。`xAxis.border.stroke` と `yAxis.border.stroke` で軸ごとに色を指定でき、省略時は `rgba(0,0,0,0.07)` です。
+`xAxis.border.width` と `yAxis.border.width` で軸ごとに線幅を指定でき、省略時は 2 CSS px です。
+明示する線幅は 0 より大きく 128 CSS px 以下の有限数で、DPR を掛けた値は 256 以下、かつ小数第 3 位に丸めた後も正である必要があります。非表示の軸も検証し、この条件を満たさない DPR へのリサイズは反映しません。
+`xAxis.border.stroke` と `yAxis.border.stroke` で軸ごとに色を指定でき、省略時は `rgba(0,0,0,0.07)` です。
 色の形式は系列の `fill` と同じで、アルファ付きの色や `transparent` も使えます。
-`border.show` の既定値は `false` なので、色だけを指定した場合も境界線は非表示です。
+`border.show` の既定値は `false` なので、色や線幅だけを指定した場合も境界線は非表示です。
 グリッド線と目盛線の表示設定から独立し、軸に `show: false` を指定するとその境界線も消えます。境界線の設定で描画領域の寸法は変わりません。
 `border` にはオブジェクト、`show` には真偽値、`stroke` には有効な色文字列が必要です。明示的な `null` や JavaScript の `undefined` は拒否されます。
 ブラウザでは設定をコピーし、コピーを検証してから反映します。
-MoonBit では `Chart::set_border_strokes` で色を設定でき、`None` を渡すとその軸の色が既定値に戻ります。
+MoonBit では `Chart::set_border_strokes` で色を、`Chart::set_border_widths` で線幅を設定できます。`None` を渡すとその軸の設定が既定値に戻ります。無効な線幅を渡すと `false` を返し、両軸の線幅が維持されます。
 
 ### 異なる時刻で採った系列をそろえる
 

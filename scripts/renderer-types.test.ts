@@ -103,8 +103,8 @@ renderer.prepare({ ...config, yAxis: { ...axis, grid: { show: undefined } } }, c
 renderer.prepare({ ...config, xAxis: { ...axis, grid: { show: 'false' } } }, canvas);
 
 renderer.prepare({
-  ...config, xAxis: { ...axis, border: { show: true, stroke: '#ff000080' } },
-  yAxis: { ...axis, border: { stroke: 'transparent' } },
+  ...config, xAxis: { ...axis, border: { show: true, stroke: '#ff000080', width: 1 } },
+  yAxis: { ...axis, border: { stroke: 'transparent', width: 2.5 } },
 }, canvas);
 // @ts-expect-error An explicitly present border must be an object.
 renderer.prepare({ ...config, xAxis: { ...axis, border: undefined } }, canvas);
@@ -116,6 +116,10 @@ renderer.prepare({ ...config, xAxis: { ...axis, border: { show: 'false' } } }, c
 renderer.prepare({ ...config, xAxis: { ...axis, border: { stroke: undefined } } }, canvas);
 // @ts-expect-error Null is not a border stroke.
 renderer.prepare({ ...config, yAxis: { ...axis, border: { stroke: null } } }, canvas);
+// @ts-expect-error An explicitly present border width must be a number.
+renderer.prepare({ ...config, xAxis: { ...axis, border: { width: undefined } } }, canvas);
+// @ts-expect-error A string is not a numeric border width.
+renderer.prepare({ ...config, yAxis: { ...axis, border: { width: '2' } } }, canvas);
 renderer.prepare({
   ...config, xAxis: { ...axis, ticks: { show: false } }, yAxis: { ...axis, ticks: {} },
 }, canvas);

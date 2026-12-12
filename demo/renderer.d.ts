@@ -16,6 +16,13 @@ export interface AxisOptions {
     show?: boolean;
     /** Color string, using the same formats as series fill. Defaults to rgba(0,0,0,0.07). */
     stroke?: string;
+    /**
+     * Finite width greater than 0 and at most 128 CSS pixels. Defaults to 2.
+     * Explicit widths must be at most 256 device pixels and stay positive after rounding
+     * to three decimal places, including for hidden axes and after a DPR change.
+     * Use show: true to display the border.
+     */
+    width?: number;
   };
   ticks?: {
     /** Show this axis's tick marks. Defaults to true. Hidden marks move labels toward the plot. */

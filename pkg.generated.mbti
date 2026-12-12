@@ -14,6 +14,8 @@ pub fn linear_ticks(Range, Double, Double) -> Array[Tick] raise ChartError
 
 pub fn range_num(Double, Double, Double, Bool) -> Range raise ChartError
 
+pub fn valid_axis_border_width(Double, Double) -> Bool
+
 // Errors
 #derive(@debug.Debug)
 pub suberror ChartError {
@@ -56,6 +58,7 @@ pub fn Chart::pos_to_val(Self, Double, ScaleAxis, canvas? : Bool) -> Double
 pub fn Chart::sample_at(Self, Int32) -> (Double, Array[Sample])?
 pub fn Chart::set_border_strokes(Self, x~ : @canvas.Color?, y~ : @canvas.Color?) -> Unit
 pub fn Chart::set_border_visibility(Self, x~ : Bool, y~ : Bool) -> Unit
+pub fn Chart::set_border_widths(Self, x~ : Double?, y~ : Double?) -> Bool
 pub fn Chart::set_data(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
 pub fn Chart::set_data_preserving_view(Self, Array[Double], Array[Array[Sample]]) -> Unit raise ChartError
 pub fn Chart::set_grid_visibility(Self, x~ : Bool, y~ : Bool) -> Unit

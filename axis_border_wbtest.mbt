@@ -17,4 +17,10 @@ test "border setter redraws both plot edges without changing layout" {
   assert_eq(@json.ToJson::to_json(chart.layout()), layout)
   chart.set_border_visibility(x=false, y=false)
   assert_true(chart.draw().pixels == original)
+  chart.set_border_strokes(x=Some(@canvas.Color::rgb(255, 0, 0)), y=None)
+  assert_true(chart.draw().pixels == original)
+  chart.set_border_visibility(x=true, y=false)
+  assert_true(chart.draw().pixels != bottom)
+  chart.set_border_strokes(x=None, y=None)
+  assert_true(chart.draw().pixels == bottom)
 }

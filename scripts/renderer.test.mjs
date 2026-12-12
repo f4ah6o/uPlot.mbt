@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { alignSeries, loadRenderer } from '../demo/renderer.js';
 import { barConfig } from './bars.mjs';
 import { checkGridRows, gridConfig, gridDprs, gridModes } from './axis-grid.mjs';
-import { borderConfig, borderModes } from './axis-border.mjs';
+import { borderConfig, borderStrokeConfigs, checkBorderStrokes } from './axis-border.mjs';
 import { checkTickFrames, checkTickSizeFrames, tickConfig, tickModes, tickSizeModes } from './axis-ticks.mjs';
 import { assertPlotBoxTransfers, assertViewRangesTransfers, measureSnapshotTransfers } from './browser-bundle.mjs';
 
@@ -299,7 +299,9 @@ for (const target of ['js', 'wasm-gc']) {
     };
     try {
       for (const [hidden, visible] of [['xAxis', 'yAxis'], ['yAxis', 'xAxis']]) {
-        const config = borderConfig(1.25, borderModes.at(-1));
+        const config = borderConfig(1.25, {
+          options: [{ show: true, stroke: '#ff0000' }, { show: true, stroke: '#0000ff' }],
+        });
         config[hidden].show = false;
         const bothOn = snapshot(config);
         config[hidden].border = { show: false };
@@ -314,11 +316,30 @@ for (const target of ['js', 'wasm-gc']) {
     }
   });
 
+  test(`${target}: border stroke colors reach the rasterizer independently`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const canvas = new Canvas();
+    try {
+      const rows = borderStrokeConfigs().map(config => {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        renderer.apply(0);
+        renderer.apply(1);
+        renderer.draw();
+        return { layout: renderer.layout(), width: canvas.width, rgba: canvas.pixels };
+      });
+      checkBorderStrokes(rows, target);
+    } finally {
+      renderer.destroy();
+    }
+  });
+
   test(`${target}: prepare validates the cloned border without re-reading the input`, async t => {
     mockBridgeFetch(t, target);
     const renderer = await loadRenderer(target, font);
     const canvas = new Canvas();
-    const config = borderConfig(1.25, borderModes.at(-1));
+    const config = borderStrokeConfigs()[0];
     const snapshot = input => {
       renderer.prepare(input, canvas);
       renderer.create();
@@ -331,10 +352,17 @@ for (const target of ['js', 'wasm-gc']) {
       const expected = snapshot(config);
       let axisReads = 0;
       let borderReads = 0;
+      let strokeReads = 0;
       const axis = { ...config.xAxis,
         get border() {
           assert.equal(++borderReads, 1);
-          return { show: true };
+          return {
+            show: true,
+            get stroke() {
+              assert.equal(++strokeReads, 1);
+              return config.xAxis.border.stroke;
+            },
+          };
         },
       };
       const input = { ...config,
@@ -344,7 +372,7 @@ for (const target of ['js', 'wasm-gc']) {
         },
       };
       assert.deepEqual(snapshot(input), expected);
-      assert.deepEqual([axisReads, borderReads], [1, 1]);
+      assert.deepEqual([axisReads, borderReads, strokeReads], [1, 1, 1]);
     } finally {
       renderer.destroy();
     }
@@ -375,11 +403,25 @@ for (const target of ['js', 'wasm-gc']) {
           invalid.push(...[undefined, null, true, '5', [], {}, new Number(5),
             -0.01, 128.01, NaN, Infinity, -Infinity].map(size => ({ show: false, size })));
         }
+        if (part === 'border') {
+          invalid.push(...[undefined, null, true, 5, [], {}, new String('#ff0000')]
+            .map(stroke => ({ show: false, stroke })));
+        }
         for (const visibility of invalid) {
           const next = { ...config, [axis]: { ...config[axis], [part]: visibility } };
           assert.throws(() => renderer.prepare(next, candidate), TypeError);
           renderer.draw();
           assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+        }
+        if (part === 'border') {
+          const untouched = new Canvas();
+          for (const stroke of ['', '#xyz', 'rgba(0,0,0,0.5)junk']) {
+            const next = { ...config, [axis]: { ...config[axis], border: { stroke } } };
+            assert.throws(() => renderer.prepare(next, untouched));
+            assert.equal(untouched.allocations, 0);
+            renderer.draw();
+            assert.deepEqual([canvas.dimensions(), canvas.pixels, renderer.layout(), renderer.sampleAt(2)], expected);
+          }
         }
       }
       render();

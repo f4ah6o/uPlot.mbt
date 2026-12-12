@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -15,6 +15,20 @@ export const borderModes = [
 ];
 const dprs = [1, 1.25, 1.7, 2];
 const offsets = [-3, -2, -1, 0, 1, 2, 3];
+const white = [255, 255, 255];
+const red = [255, 0, 0];
+const blue = [0, 0, 255];
+const defaultGray = [237, 237, 237];
+const strokeModes = [
+  { name: 'distinct colors', options: [{ show: true, stroke: '#ff0000' }, { show: true, stroke: '#0000ff' }],
+    expected: [red, blue] },
+  { name: 'stroke alone', options: [{ stroke: '#ff0000' }, { show: true, stroke: '#0000ff' }],
+    expected: [white, blue] },
+  { name: 'alpha and transparent', options: [{ show: true, stroke: 'rgba(255,0,0,0.5)' }, { show: true, stroke: 'transparent' }],
+    expected: [[255, 128, 128], white] },
+  { name: 'omitted strokes', options: [{ show: true }, { show: true }],
+    expected: [defaultGray, defaultGray] },
+];
 
 export function borderConfig(dpr, mode = borderModes[0]) {
   const axis = {
@@ -30,6 +44,42 @@ export function borderConfig(dpr, mode = borderModes[0]) {
       { kind: 'view', x: [0, 4], y: [0, 100] },
     ],
   };
+}
+
+export function borderStrokeConfigs() {
+  return strokeModes.map(mode => {
+    const config = borderConfig(1, mode);
+    config.operations[0].series[0].fill(null);
+    return config;
+  });
+}
+
+export function checkBorderStrokes(rows, target, upstream) {
+  assert.equal(rows.length, strokeModes.length, target);
+  const geometry = row => row.layout ?? row.plot;
+  const bounds = ({ left, top, width, height }) => [left, top, width, height];
+  rows.forEach((row, index) => {
+    const { name, expected } = strokeModes[index];
+    const label = `${target} ${name}`;
+    assert.deepEqual(geometry(row), geometry(rows[0]), label);
+    const [left, top, width, height] = bounds(row.layout?.plot ?? row.plot);
+    if (upstream) assert.deepEqual([left, top, width, height], bounds(upstream[index].plot), label);
+    const points = [[left + Math.floor(width / 2), top + height - 1], [left, top + Math.floor(height / 2)]];
+    const pixelOnWhite = (frame, x, y) => {
+      const offset = (y * frame.width + x) * 4;
+      const [r, g, b, a] = frame.rgba.subarray(offset, offset + 4);
+      return [r, g, b].map(channel => Math.round(255 - (255 - channel) * a / 255));
+    };
+    points.forEach(([x, y], axis) => {
+      const actual = pixelOnWhite(row, x, y);
+      const matches = rgb => actual.every((channel, i) => Math.abs(channel - rgb[i]) <= 1);
+      assert.ok(matches(expected[axis]), `${label}: [${actual}] vs [${expected[axis]}]`);
+      if (upstream) {
+        const pinned = pixelOnWhite(upstream[index], x, y);
+        assert.ok(matches(pinned), `${label}: [${actual}] vs pinned uPlot [${pinned}]`);
+      }
+    });
+  });
 }
 
 function profiles({ rgba, width }, { left, top, bottom, width: w, height: h }, fromAlpha) {
@@ -143,20 +193,38 @@ export function checkNativeAxisBorder(executable) {
   const dir = mkdtempSync(join(tmpdir(), 'uplot-axis-border-native-'));
   try {
     const result = {};
+    const render = (config, index) => {
+      const output = join(dir, String(index));
+      mkdirSync(output, { recursive: true });
+      const input = join(dir, 'case.json');
+      writeFileSync(input, JSON.stringify(config));
+      execFileSync(executable, [input, output], { stdio: 'inherit' });
+      const [, layout] = JSON.parse(readFileSync(join(output, 'layout.json')));
+      const { data: rgba, width } = PNG.sync.read(readFileSync(join(output, '1.png')));
+      return { layout, rgba, width };
+    };
     for (const dpr of dprs) {
-      const rows = borderModes.map((mode, index) => {
-        const output = join(dir, String(index));
-        mkdirSync(output, { recursive: true });
-        const input = join(dir, 'case.json');
-        writeFileSync(input, JSON.stringify(borderConfig(dpr, mode)));
-        execFileSync(executable, [input, output], { stdio: 'inherit' });
-        const [, layout] = JSON.parse(readFileSync(join(output, 'layout.json')));
-        const { data: rgba, width } = PNG.sync.read(readFileSync(join(output, '1.png')));
-        return { layout, rgba, width };
-      });
+      const rows = borderModes.map((mode, index) => render(borderConfig(dpr, mode), index));
       result[dpr] = checkRows(rows, dpr, 'native');
     }
-    console.log('PASS axis borders: native RGBA, layout and stroke coverage at DPR 1, 1.25, 1.7, 2');
+    result.strokes = borderStrokeConfigs().map(render);
+    checkBorderStrokes(result.strokes, 'native');
+    const input = join(dir, 'invalid.json');
+    const output = join(dir, 'invalid');
+    mkdirSync(output);
+    const config = borderConfig(1);
+    for (const axis of ['xAxis', 'yAxis']) {
+      for (const stroke of [null, 42, 'not-a-color']) {
+        config[axis].border = { stroke };
+        writeFileSync(input, JSON.stringify(config));
+        const rejected = spawnSync(executable, [input, output], { stdio: 'ignore' });
+        assert.ifError(rejected.error);
+        assert.equal(rejected.status, 1, `native must reject ${axis}.border.stroke = ${JSON.stringify(stroke)}`);
+        delete config[axis].border;
+      }
+    }
+    assert.deepEqual(readdirSync(output), []);
+    console.log('PASS axis borders: native color validation, RGBA, layout and stroke coverage');
     return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -168,6 +236,8 @@ export async function checkBrowserAxisBorder(browser, url, native) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });
     try {
       await page.goto(url + '/scripts/oracle.html');
+      const configs = borderModes.map(mode => borderConfig(dpr, mode));
+      if (dpr === 1) configs.push(...borderStrokeConfigs());
       const { pinned, targets } = await page.evaluate(async configs => {
         const capture = (ctx, geometry) => {
           const { width, height } = ctx.canvas;
@@ -184,7 +254,10 @@ export async function checkBrowserAxisBorder(browser, url, native) {
             width, height, axes, padding: [12, 12, 12, 12],
             legend: { show: false }, cursor: { show: false },
             scales: { x: { time: false, range: view.x }, y: { range: view.y } },
-            series: [{}, { stroke: '#005adc', width: 1, points: { show: false } }],
+            series: [{}, {
+              show: !data.series[0].every(value => value === null),
+              stroke: '#005adc', width: 1, points: { show: false },
+            }],
           }, [data.x, data.series[0]], document.querySelector('#upstream'));
           try {
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -214,11 +287,20 @@ export async function checkBrowserAxisBorder(browser, url, native) {
           }
         }
         return { pinned, targets };
-      }, borderModes.map(mode => borderConfig(dpr, mode)));
+      }, configs);
       const decode = rows => rows.map(row => ({ ...row, rgba: Buffer.from(row.rgba, 'base64') }));
-      const expected = checkRows(decode(pinned), dpr, 'pinned uPlot', true);
+      const pinnedRows = decode(pinned);
+      const pinnedStrokes = pinnedRows.splice(borderModes.length);
+      const expected = checkRows(pinnedRows, dpr, 'pinned uPlot', true);
+      if (dpr === 1) {
+        checkBorderStrokes(pinnedStrokes, 'pinned uPlot');
+        checkBorderStrokes(native.strokes, 'native', pinnedStrokes);
+      }
       for (const [target, rows] of Object.entries(targets)) {
-        const actual = checkRows(decode(rows), dpr, target);
+        const targetRows = decode(rows);
+        const targetStrokes = targetRows.splice(borderModes.length);
+        const actual = checkRows(targetRows, dpr, target);
+        if (dpr === 1) checkBorderStrokes(targetStrokes, target, pinnedStrokes);
         actual.forEach((strips, i) =>
           compareProfiles(strips, expected[i], `${target} vs pinned uPlot DPR ${dpr} ${borderModes[i].name}`));
       }

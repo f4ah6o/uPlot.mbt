@@ -324,8 +324,11 @@ function validateLinePoints(style) {
   if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
     throw new TypeError('points.size must be a positive finite number.');
   }
-  if (Object.keys(points).some(key => key !== 'show' && key !== 'size')) {
-    throw new TypeError('points accepts only show and size.');
+  if (hasOwn(points, 'space') && (!Number.isFinite(points.space) || points.space < 0)) {
+    throw new TypeError('points.space must be a finite nonnegative number.');
+  }
+  if (Object.keys(points).some(key => key !== 'show' && key !== 'size' && key !== 'space')) {
+    throw new TypeError('points accepts only show, size and space.');
   }
 }
 
@@ -522,6 +525,9 @@ function wrapRenderer(target, api, renderer) {
             }
             if (style?.points != null && hasOwn(style.points, 'size')) {
               throw new TypeError('points.size is only supported for line series.');
+            }
+            if (style?.points != null && hasOwn(style.points, 'space')) {
+              throw new TypeError('points.space is only supported for line series.');
             }
             // Require a primitive bar width in the cloned input as well as in JSON.
             if (style == null || !hasOwn(style, 'barWidthX') || !Number.isFinite(style.barWidthX)) {

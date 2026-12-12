@@ -175,6 +175,7 @@ pub struct Chart {
   priv show_isolated_points : Array[Bool]
   priv show_points : Array[PointsShow]
   priv point_sizes : Array[Double?]
+  priv point_spaces : Array[Double?]
   priv font : @font.TTFont
   priv mut x : Array[Double]
   priv mut values : Array[Array[Sample]]
@@ -421,6 +422,7 @@ pub fn Chart::new_with_options(
     show_isolated_points: show_isolated_points.copy(),
     show_points: Array::make(series.length(), Off),
     point_sizes: Array::make(series.length(), None),
+    point_spaces: Array::make(series.length(), None),
     font,
     x: [],
     values,
@@ -502,6 +504,7 @@ fn Chart::configure_bars(
     style.width > 0 &&
     !(self.show_points.get(index) is Some(ByDensity)) &&
     !(self.point_sizes.get(index) is Some(Some(_))) &&
+    !(self.point_spaces.get(index) is Some(Some(_))) &&
     !(self.line_dashes.get(index) is Some(Some(_))) &&
     width.is_finite() &&
     half > 0 else {
@@ -623,12 +626,39 @@ pub fn Chart::set_series_points_with_size(
 
 ///|
 /// Set the marker mode and optional CSS-pixel diameter. ByDensity uses shared X
-/// spacing and the line width. Invalid options leave the series unchanged.
+/// spacing and the line width, clearing any explicit spacing threshold.
+/// Invalid options leave the series unchanged.
 pub fn Chart::set_series_points_mode(
   self : Chart,
   index : Int32,
   show : PointsShow,
   size? : Double,
+) -> Bool {
+  self.configure_series_points(index, show, size, None)
+}
+
+///|
+/// Set the marker mode, explicit finite nonnegative CSS-pixel spacing
+/// threshold for ByDensity, and optional CSS-pixel diameter.
+/// Invalid options leave the series unchanged.
+pub fn Chart::set_series_points_mode_with_space(
+  self : Chart,
+  index : Int32,
+  show : PointsShow,
+  space : Double,
+  size? : Double,
+) -> Bool {
+  guard space.is_finite() && space >= 0.0 else { return false }
+  self.configure_series_points(index, show, size, Some(space.abs()))
+}
+
+///|
+fn Chart::configure_series_points(
+  self : Chart,
+  index : Int32,
+  show : PointsShow,
+  size : Double?,
+  space : Double?,
 ) -> Bool {
   guard self.bar_width_at(index) is None &&
     index >= 0 &&
@@ -640,6 +670,7 @@ pub fn Chart::set_series_points_mode(
   }
   self.show_points[index] = show
   self.point_sizes[index] = size
+  self.point_spaces[index] = space
   true
 }
 

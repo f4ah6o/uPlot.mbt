@@ -34,7 +34,7 @@ pub struct Case {
   priv fills : Array[@canvas.Color?]
   priv fill_baselines : Array[Double]
   show_isolated_points : Array[Bool]
-  priv points : Array[(@uplot.PointsShow, Double?)]
+  priv points : Array[(@uplot.PointsShow, Double?, Double?)]
   operations : Array[Operation]
 }
 
@@ -176,12 +176,12 @@ fn axis_tick_size(axis : Json) -> Double? raise InvalidFixture {
 fn series_points(
   style : Json,
   dpr : Double,
-) -> (@uplot.PointsShow, Double?) raise InvalidFixture {
+) -> (@uplot.PointsShow, Double?, Double?) raise InvalidFixture {
   match optional_field(style, "points") {
-    None => (Off, None)
+    None => (Off, None, None)
     Some(Object(part)) => {
       for key, _ in part {
-        if key != "show" && key != "size" {
+        if key != "show" && key != "size" && key != "space" {
           raise InvalidFixture("invalid points field")
         }
       }
@@ -198,7 +198,13 @@ fn series_points(
           value * dpr <= 256.0 => Some(value)
         _ => raise InvalidFixture("invalid points.size")
       }
-      (show, size)
+      let space = match part.get("space") {
+        None => None
+        Some(Number(value, ..)) if value.is_finite() && value >= 0.0 =>
+          Some(value)
+        _ => raise InvalidFixture("invalid points.space")
+      }
+      (show, size, space)
     }
     _ => raise InvalidFixture("invalid points")
   }
@@ -291,9 +297,14 @@ pub fn Case::parse(text : String) -> Case raise {
           }
         }
       }
-      if optional_field(style, "points") is Some(Object(points)) &&
-        points.get("size") is Some(_) {
-        raise InvalidFixture("points.size is only supported for line series")
+      if optional_field(style, "points") is Some(Object(points)) {
+        for key in ["size", "space"] {
+          if points.get(key) is Some(_) {
+            raise InvalidFixture(
+              "points." + key + " is only supported for line series",
+            )
+          }
+        }
       }
       bar_series_index = index
       bar_width_x = Some(width)
@@ -350,7 +361,7 @@ pub fn Case::parse(text : String) -> Case raise {
   } else {
     styles.mapi((index, style) => {
       if index == bar_series_index {
-        (@uplot.PointsShow::Off, None)
+        (@uplot.PointsShow::Off, None, None)
       } else {
         series_points(style, dpr)
       }
@@ -469,11 +480,15 @@ pub fn Case::new_chart(self : Case, font : Bytes) -> @uplot.Chart raise {
       chart.set_series_fill_to(index, baseline)
     }
   }
-  for index, (show, size) in self.points {
-    if !(show is Off) || size is Some(_) {
-      let updated = chart.set_series_points_mode(index, show, size?)
-      guard updated else { raise InvalidFixture("invalid series points") }
+  for index, (show, size, space) in self.points {
+    let updated = match space {
+      Some(value) =>
+        chart.set_series_points_mode_with_space(index, show, value, size?)
+      None if !(show is Off) || size is Some(_) =>
+        chart.set_series_points_mode(index, show, size?)
+      None => true
     }
+    guard updated else { raise InvalidFixture("invalid series points") }
   }
   chart.set_grid_visibility(x=self.x_grid_visible, y=self.y_grid_visible)
   chart.set_border_visibility(x=self.x_border_visible, y=self.y_border_visible)

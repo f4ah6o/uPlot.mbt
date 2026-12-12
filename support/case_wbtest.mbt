@@ -55,7 +55,7 @@ test "common chart configuration requires boolean showIsolatedPoints" {
 }
 
 ///|
-test "line points validate show and size before creating a chart" {
+test "line points validate show, size and space before creating a chart" {
   let axis =
     #|{"title":"","size":28,"titleSize":0,"spacing":50,"fontSize":12}
   fn config(style : String) -> String {
@@ -65,13 +65,21 @@ test "line points validate show and size before creating a chart" {
   }
   for
     (style, expected) in [
-      ("", (@uplot.PointsShow::Off, None)),
-      (",\"points\":{}", (Off, None)),
-      (",\"points\":{\"show\":false}", (Off, None)),
-      (",\"points\":{\"show\":true}", (On, None)),
-      (",\"points\":{\"size\":0.5}", (Off, Some(0.5))),
-      (",\"points\":{\"show\":true,\"size\":128}", (On, Some(128.0))),
-      (",\"points\":{\"show\":\"auto\",\"size\":15}", (ByDensity, Some(15.0))),
+      ("", (@uplot.PointsShow::Off, None, None)),
+      (",\"points\":{}", (Off, None, None)),
+      (",\"points\":{\"show\":false}", (Off, None, None)),
+      (",\"points\":{\"show\":true}", (On, None, None)),
+      (",\"points\":{\"size\":0.5}", (Off, Some(0.5), None)),
+      (",\"points\":{\"show\":true,\"size\":128}", (On, Some(128.0), None)),
+      (
+        ",\"points\":{\"show\":\"auto\",\"size\":15}",
+        (ByDensity, Some(15.0), None),
+      ),
+      (
+        ",\"points\":{\"show\":\"auto\",\"size\":15,\"space\":10.25}",
+        (ByDensity, Some(15.0), Some(10.25)),
+      ),
+      (",\"points\":{\"space\":0}", (Off, None, Some(0.0))),
     ] {
     assert_eq(Case::parse(config(style)).points, [expected])
   }
@@ -79,7 +87,9 @@ test "line points validate show and size before creating a chart" {
     value in [
       "null", "true", "0", "[]", "{\"show\":null}", "{\"show\":\"true\"}", "{\"radius\":3}",
       "{\"size\":null}", "{\"size\":\"12\"}", "{\"size\":true}", "{\"size\":0}",
-      "{\"size\":-1}", "{\"size\":128.01}", "{\"size\":1e999}",
+      "{\"size\":-1}", "{\"size\":128.01}", "{\"size\":1e999}", "{\"space\":null}",
+      "{\"space\":\"10\"}", "{\"space\":true}", "{\"show\":false,\"space\":-1}",
+      "{\"show\":true,\"space\":1e999}",
     ] {
     let rejected = try {
       ignore(Case::parse(config(",\"points\":\{value}")))
@@ -111,18 +121,21 @@ test "line points validate show and size before creating a chart" {
     InvalidFixture("invalid points.size") => ()
     err => raise err
   }
-  try {
-    ignore(
-      Case::parse(
-        config(
-          ",\"pathStyle\":\"bars\",\"barWidthX\":1,\"points\":{\"size\":6}",
+  for key in ["size", "space"] {
+    try {
+      ignore(
+        Case::parse(
+          config(
+            ",\"pathStyle\":\"bars\",\"barWidthX\":1,\"points\":{\"\{key}\":6}",
+          ),
         ),
-      ),
-    )
-    fail("expected bar to reject size")
-  } catch {
-    InvalidFixture("points.size is only supported for line series") => ()
-    err => raise err
+      )
+      fail("expected bar to reject \{key}")
+    } catch {
+      InvalidFixture(message) =>
+        assert_eq(message, "points.\{key} is only supported for line series")
+      err => raise err
+    }
   }
 }
 

@@ -2281,6 +2281,40 @@ for (const target of ['js', 'wasm-gc']) {
     assert.notDeepEqual(frames[0].pixels, frames[1].pixels);
   });
 
+  test(`${target}: signed point spaces follow the serialized series order`, async t => {
+    const { renderer, config } = await setup(t, target);
+    t.after(() => renderer.destroy());
+    const canvas = new Canvas();
+    const first = { color: '#005adc', width: 1, points: { show: 'auto', space: -0 } };
+    const second = { color: '#bf340d', width: 1, points: { show: 'auto', space: 0 } };
+    const base = { ...config, operations: [
+      { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 1, 1, 1, 1], [2, 2, 2, 2, 2]] },
+      { kind: 'view', x: [0, 4], y: [0, 3] },
+    ] };
+    function frame(series, reverseInJSON = false) {
+      const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON');
+      try {
+        if (reverseInJSON) {
+          Object.defineProperty(Array.prototype, 'toJSON', { configurable: true, value(key) {
+            return key === 'series' && this[0]?.points ? this.toReversed() : this;
+          } });
+        }
+        renderer.prepare({ ...base, series }, canvas);
+      } finally {
+        if (descriptor) Object.defineProperty(Array.prototype, 'toJSON', descriptor);
+        else delete Array.prototype.toJSON;
+      }
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      return canvas.pixels;
+    }
+    const expected = frame([second, first]);
+    assert.notDeepEqual(frame([{ ...second, points: first.points }, { ...first, points: second.points }]), expected);
+    assert.deepEqual(frame([first, second], true), expected);
+  });
+
   test(`${target}: invalid point space preserves the active and prepared chart`, async t => {
     const style = { color: '#005adc', width: 1, pathStyle: 'stepBefore' };
     const operations = [

@@ -350,21 +350,28 @@ function jsonMemberStart(json, objectStart, quotedKey) {
 
 function serializeChartConfig(config) {
   const signedZeroSeries = new Set();
-  if (config != null && hasOwn(config, 'series') && Array.isArray(config.series)) {
-    for (let i = 0; i < config.series.length; i++) {
-      if (!hasOwn(config.series, i)) continue;
-      const style = config.series[i];
-      if (style == null || !hasOwn(style, 'points')) continue;
-      const { points } = style;
-      if (points != null && hasOwn(points, 'space') && Object.is(points.space, -0)) {
-        signedZeroSeries.add(i);
-      }
-    }
-  }
-  const serialized = JSON.stringify(config, (_, value) => {
+  let root = true;
+  let chart, styles, style, points, seriesIndex;
+  const serialized = JSON.stringify(config, function (key, value) {
     // JSON would otherwise turn a non-finite Y into an accepted null gap.
     if (typeof value === 'number' && !Number.isFinite(value)) {
       throw new RangeError('Chart configuration numbers must be finite.');
+    }
+    // Record positions during the actual traversal, after any toJSON hooks.
+    if (root) {
+      chart = value;
+      root = false;
+    } else if (this === chart) {
+      styles = key === 'series' && Array.isArray(value) ? value : undefined;
+      style = points = undefined;
+    } else if (this === styles) {
+      style = value;
+      points = undefined;
+      seriesIndex = Number(key);
+    } else if (this === style) {
+      points = key === 'points' ? value : undefined;
+    } else if (this === points && key === 'space' && Object.is(value, -0)) {
+      signedZeroSeries.add(seriesIndex);
     }
     return value;
   });

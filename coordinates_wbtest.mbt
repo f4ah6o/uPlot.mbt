@@ -138,7 +138,12 @@ test "coordinate projection keeps finite huge and subnormal positions and values
     y_axis_visible=false,
     reverse_y=true,
   )
-  for (span, value) in [(0.5, 1.0e308), (256.0, 1.0e-322)] {
+  for
+    (span, value) in [
+      (0.5, 1.0e308),
+      (256.0, 1.0e-322),
+      (216.0, @double.max_value),
+    ] {
     chart.set_size(424.0, 24.0 + span)
     chart.set_view(Auto, Explicit({ min: 0.0, max: span, }))
     assert_eq(chart.plot_box().height / 2.0, span)
@@ -146,6 +151,22 @@ test "coordinate projection keeps finite huge and subnormal positions and values
       assert_eq(chart.val_to_pos(signed, Y), signed)
       assert_eq(chart.pos_to_val(signed, Y), signed)
     }
+  }
+  let descending = Chart::new_with_options(
+    424.0,
+    280.0,
+    2.0,
+    Axis::new("", 28, 50),
+    Axis::new("", 56, 30),
+    [{ color: @canvas.Color::black(), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    x_axis_visible=false,
+    y_axis_visible=false,
+  )
+  descending.set_view(Auto, Explicit({ min: -256.0, max: 0.0, }))
+  for value in [1.0e-322, -1.0e-322] {
+    assert_eq(descending.val_to_pos(-value, Y), value)
+    assert_eq(descending.pos_to_val(value, Y), -value)
   }
 }
 

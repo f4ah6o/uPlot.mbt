@@ -2121,7 +2121,7 @@ for (const target of ['js', 'wasm-gc']) {
     const renderer = await loadRenderer(target, font);
     const axis = { ...xAxis, show: false };
     try {
-      for (const [span, value] of [[0.5, 1e308], [256, 1e-322]]) {
+      for (const [span, value] of [[0.5, 1e308], [256, 1e-322], [216, Number.MAX_VALUE]]) {
         renderer.prepare(chartConfig({
           width: 424, height: 24 + span, dpr: 2, xAxis: axis, yAxis: axis, reverseY: true,
         }), new Canvas());
@@ -2132,6 +2132,15 @@ for (const target of ['js', 'wasm-gc']) {
           assert.equal(renderer.yValToPos(sign * value), sign * value);
           assert.equal(renderer.yPosToVal(sign * value), sign * value);
         }
+      }
+      renderer.prepare(chartConfig({
+        width: 424, height: 280, dpr: 2, xAxis: axis, yAxis: axis, reverseY: false,
+      }), new Canvas());
+      renderer.create();
+      assert.equal(renderer.setView(null, [-256, 0]), true);
+      for (const value of [1e-322, -1e-322]) {
+        assert.equal(renderer.yValToPos(-value), value);
+        assert.equal(renderer.yPosToVal(value), -value);
       }
     } finally {
       renderer.destroy();

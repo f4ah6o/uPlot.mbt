@@ -38,8 +38,10 @@ fn coordinate_mul_div(
   let multiplier_exp = coordinate_exponent(multiplier)
   let divisor_exp = coordinate_exponent(divisor)
   let scaled = @math.scalbn(value, -value_exp) *
-    @math.scalbn(multiplier, -multiplier_exp) /
-    @math.scalbn(divisor, -divisor_exp)
+    (
+      @math.scalbn(multiplier, -multiplier_exp) /
+      @math.scalbn(divisor, -divisor_exp)
+    )
   @math.scalbn(scaled, value_exp + multiplier_exp - divisor_exp + power)
 }
 
@@ -60,19 +62,39 @@ fn axis_position(
     // Extrapolation can overflow in the subtraction even with a finite span.
     (value * 0.5 - range.min * 0.5) / (span * 0.5)
   }
+  let descending = axis is Y && !reverse_y
+  let oriented = axis.orient(fraction, reverse_y)
+  let projected = length * oriented
   if value.is_finite() &&
-    offset != 0.0 &&
-    (!fraction.is_finite() || fraction.abs() < @double.min_positive) &&
-    length > 0.0 {
-    let distance = if offset.is_finite() {
-      coordinate_mul_div(offset, length, span)
-    } else {
-      coordinate_mul_div(value * 0.5 - range.min * 0.5, length, span, power=1)
+    length > 0.0 &&
+    (
+      !fraction.is_finite() ||
+      !projected.is_finite() ||
+      (fraction.abs() < @double.min_positive && offset != 0.0) ||
+      (
+        projected == 0.0 &&
+        value != (if descending { range.max } else { range.min })
+      )
+    ) {
+    // A descending axis projects its small offsets from the top endpoint.
+    // Subtracting a fraction from 1 can otherwise flatten nearby values to 0.
+    let delta = if descending { range.max - value } else { offset }
+    if delta == 0.0 {
+      return origin
     }
-    return origin +
-      (if axis is Y && !reverse_y { length - distance } else { distance })
+    let scaled = if delta.is_finite() {
+      coordinate_mul_div(delta, length, span)
+    } else {
+      let half = if descending {
+        range.max * 0.5 - value * 0.5
+      } else {
+        value * 0.5 - range.min * 0.5
+      }
+      coordinate_mul_div(half, length, span, power=1)
+    }
+    return origin + scaled
   }
-  origin + length * axis.orient(fraction, reverse_y)
+  origin + projected
 }
 
 ///|
@@ -146,30 +168,35 @@ pub fn Chart::pos_to_val(
     distance / length
   }
   let fraction = axis.orient(proportion, self.reverse_y)
+  let span = range.max - range.min
+  let offset = span * fraction
+  let translated = range.min + offset
+  let descending = axis is Y && !self.reverse_y
+  if distance.is_finite() &&
+    distance != 0.0 &&
+    length > 0.0 &&
+    (
+      !proportion.is_finite() ||
+      !translated.is_finite() ||
+      proportion.abs() < @double.min_positive ||
+      (descending && fraction == 1.0)
+    ) {
+    let anchor = if descending { range.max } else { range.min }
+    let delta = if descending { -distance } else { distance }
+    let projected = coordinate_mul_div(delta, span, length)
+    // The translated result can fit even if the unanchored displacement
+    // is too large. Apply the same factor of two to the anchor.
+    if !projected.is_finite() {
+      return (anchor * 0.5 + coordinate_mul_div(delta, span, length, power=-1)) *
+        2.0
+    }
+    return anchor + projected
+  }
   if fraction == 1.0 {
     return range.max
   }
-  let span = range.max - range.min
-  if !proportion.is_finite() || proportion.abs() < @double.min_positive {
-    if distance.is_finite() && distance != 0.0 && length > 0.0 {
-      let descending = axis is Y && !self.reverse_y
-      let anchor = if descending { range.max } else { range.min }
-      let delta = if descending { -distance } else { distance }
-      let projected = coordinate_mul_div(delta, span, length)
-      // The translated result can fit even if the unanchored displacement
-      // is too large. Apply the same factor of two to the anchor.
-      if !projected.is_finite() {
-        return (
-            anchor * 0.5 + coordinate_mul_div(delta, span, length, power=-1)
-          ) *
-          2.0
-      }
-      return anchor + projected
-    }
-  }
-  let offset = span * fraction
   if offset.is_finite() || !fraction.is_finite() {
-    range.min + offset
+    translated
   } else {
     (range.min * 0.5 + span * 0.5 * fraction) * 2.0
   }

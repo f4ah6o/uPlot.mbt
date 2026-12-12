@@ -259,6 +259,20 @@ pub fn Renderer::x_pos_to_val(self : Renderer, position_css : Double) -> Double 
 }
 
 ///|
+#export_name("y_val_to_pos")
+pub fn Renderer::y_val_to_pos(self : Renderer, value : Double) -> Double {
+  guard self.current is Some(chart) else { return @double.not_a_number }
+  chart.val_to_pos(value, @uplot.Y)
+}
+
+///|
+#export_name("y_pos_to_val")
+pub fn Renderer::y_pos_to_val(self : Renderer, position_css : Double) -> Double {
+  guard self.current is Some(chart) else { return @double.not_a_number }
+  chart.pos_to_val(position_css, @uplot.Y)
+}
+
+///|
 #export_name("nearest_x_sample")
 pub fn Renderer::nearest_x_sample(
   self : Renderer,

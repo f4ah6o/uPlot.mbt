@@ -33,6 +33,8 @@ type PrepareSignature = Assert<Equal<Renderer['prepare'], LegacyPrepare>>;
 type BarPrepareConfig = Assert<Equal<Parameters<BarRenderer['prepare']>, Parameters<LegacyPrepare>>>;
 type LoaderRenderer = Awaited<ReturnType<typeof loadRenderer>>;
 type LoaderReadout = Assert<Equal<LoaderRenderer['xPosToVal'], (positionCss: number) => number | null>>;
+type LoaderYValToPos = Assert<Equal<LoaderRenderer['yValToPos'], (value: number) => number | null>>;
+type LoaderYPosToVal = Assert<Equal<LoaderRenderer['yPosToVal'], (positionCss: number) => number | null>>;
 type MixedBarMethods = Assert<Equal<keyof MixedBarRenderer, keyof BarRenderer>>;
 interface LegacyBarSeriesOptions {
   color: string;
@@ -61,11 +63,17 @@ const legacyLoadRenderer: (target: RenderTarget, font: Uint8Array) => Promise<Re
 const legacyRendererPromise: Promise<Renderer> = loadRenderer('js', font);
 const renderer = await loadRenderer('wasm-gc', font);
 const legacyMixedBarPromise: Promise<MixedBarRenderer> = loadRenderer('wasm-gc', font);
-const { xPosToVal, ...legacyMixedBarMock } = renderer;
+const { xPosToVal, yValToPos, yPosToVal, ...legacyMixedBarMock } = renderer;
 const mixedBarMock: MixedBarRenderer = legacyMixedBarMock;
 const xValue: number | null = xPosToVal(12.5);
 // @ts-expect-error Positions must be numeric primitives.
 xPosToVal('12.5');
+const yPosition: number | null = yValToPos(12.5);
+const yValue: number | null = yPosToVal(12.5);
+// @ts-expect-error Values must be numeric primitives.
+yValToPos('12.5');
+// @ts-expect-error Positions must be numeric primitives.
+yPosToVal('12.5');
 const axis = { size: 36, titleSize: 0, spacing: 50, fontSize: 12, title: '' };
 const x = [0, 1, 2] as const;
 const bounds = [0.5, 1.5] as const;

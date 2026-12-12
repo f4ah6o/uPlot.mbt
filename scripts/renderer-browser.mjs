@@ -742,6 +742,90 @@ export async function checkRendererIsolation(browser, url, { xAxis, yAxis }) {
   }
 }
 
+export async function checkYCoordinates(browser, url) {
+  for (const dpr of [1, 1.25, 2]) {
+    const page = await browser.newPage({ deviceScaleFactor: dpr });
+    try {
+      await page.goto(url + '/scripts/oracle.html');
+      await page.evaluate(async dpr => {
+        const check = (ok, message) => { if (!ok) throw new Error(message); };
+        check(devicePixelRatio === dpr, `Expected DPR ${dpr}, got ${devicePixelRatio}`);
+        const { loadFont, loadRenderer } = await import('/demo/renderer.js');
+        const font = await loadFont();
+        const axis = { title: '', size: 35, titleSize: 0, spacing: 40, fontSize: 12, show: false };
+        const width = 424, height = 240;
+        const x = [0, 1, 2, 3], y = [-5, 14, 2, 26];
+        const initial = [-10, 30], zoom = [-4, 20];
+        const near = (actual, expected) => Number.isFinite(actual) && Math.abs(actual - expected) < 1e-10;
+        for (const reverseY of [false, true]) {
+          const upstream = new window.uPlot({
+            width, height, padding: [12, 12, 12, 12],
+            axes: [axis, axis], cursor: { show: false }, legend: { show: false },
+            scales: { x: { time: false }, y: { range: initial, dir: reverseY ? -1 : 1 } },
+            series: [{}, {}],
+          }, [x, y], document.querySelector('#upstream'));
+          try {
+            await Promise.resolve();
+            const backends = await Promise.all(['js', 'wasm-gc'].map(async target => {
+              const renderer = await loadRenderer(target, font);
+              renderer.prepare({
+                width, height, dpr, reverseY, xAxis: axis, yAxis: axis,
+                series: [{ color: '#005adc', width: 2 }],
+                operations: [],
+              }, document.createElement('canvas'));
+              renderer.create();
+              check(renderer.setData(x, [y]) && renderer.setView(null, initial), `${target}: setup rejected`);
+              return { target, renderer };
+            }));
+
+            function compare(stage, [min, max], expectedHeight) {
+              const plotHeight = upstream.over.getBoundingClientRect().height;
+              const label = `DPR ${dpr}, reverseY ${reverseY}, ${stage}`;
+              check(plotHeight === expectedHeight, `${label}: unexpected uPlot height ${plotHeight}`);
+              check(upstream.scales.y.min === min && upstream.scales.y.max === max,
+                `${label}: unexpected uPlot Y range`);
+              for (const { target, renderer } of backends) {
+                check(near(renderer.plotBox().height / dpr, plotHeight), `${target} ${label}: plot heights differ`);
+                for (const fraction of [-0.25, 0, 0.375, 1, 1.25]) {
+                  const value = min + (max - min) * fraction;
+                  const css = plotHeight * fraction;
+                  const expectedCss = upstream.valToPos(value, 'y');
+                  const actualCss = renderer.yValToPos(value);
+                  const expectedValue = upstream.posToVal(css, 'y');
+                  const actualValue = renderer.yPosToVal(css);
+                  check(near(actualCss, expectedCss),
+                    `${target} ${label}: yValToPos(${value}) = ${actualCss}, expected ${expectedCss}`);
+                  check(near(actualValue, expectedValue),
+                    `${target} ${label}: yPosToVal(${css}) = ${actualValue}, expected ${expectedValue}`);
+                }
+              }
+            }
+
+            compare('initial', initial, height - 24);
+            upstream.batch(() => upstream.setScale('y', { min: zoom[0], max: zoom[1] }));
+            for (const { target, renderer } of backends) {
+              check(renderer.setView(null, zoom), `${target}: Y zoom rejected`);
+            }
+            compare('Y zoom', zoom, height - 24);
+            const resizedHeight = 288;
+            upstream.batch(() => upstream.setSize({ width: 480, height: resizedHeight }));
+            for (const { target, renderer } of backends) {
+              check(renderer.setSize(480, resizedHeight), `${target}: resize rejected`);
+            }
+            compare('resize after Y zoom', zoom, resizedHeight - 24);
+            for (const { renderer } of backends) renderer.destroy();
+          } finally {
+            upstream.destroy();
+          }
+        }
+      }, dpr);
+      console.log(`PASS JS and WasmGC DPR ${dpr}: both Y CSS conversions vs pinned uPlot`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 export async function checkXPosToVal(browser, url, { xAxis, yAxis }) {
   for (const dpr of [1, 1.25, 2]) {
     const page = await browser.newPage({ deviceScaleFactor: dpr });

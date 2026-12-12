@@ -544,6 +544,9 @@ JS と WasmGC の `loadRenderer()` が返すインスタンスでは、`xPosToVa
 ブラウザ上の絶対座標やデバイスピクセルではなく、描画領域内の相対位置を渡します。再描画は行いません。
 チャートが未生成か破棄済みの場合、または引数や計算結果が有限な数値でない場合は `null` を返します。
 
+`loadRenderer()` の `yValToPos(value)` と `yPosToVal(positionCss)` は、現在の Y 軸の値と、描画領域の上端から下向きに測った CSS ピクセル位置を相互に変換します。
+`reverseY: true` では最小値が上端になります。範囲外は線形に外挿し、再描画は行いません。チャートが存在しない場合や引数・結果が有限な数値でない場合は `null` を返します。
+
 JS と WasmGC の `loadRenderer` が返すインスタンスの `sampleAt(index)` は、新しい `[x, values]` を返します。
 `values` の各要素は系列の設定順で、数値、`null`、または JavaScript の `undefined` です。
 入力設定で `Undefined` を指定するときは `{ kind: 'undefined' }` を使います。

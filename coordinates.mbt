@@ -18,6 +18,32 @@ fn ScaleAxis::orient(
 }
 
 ///|
+// Only used for a finite, nonzero operand when its projection ratio is
+// outside the normal range. Extract a power of two without a logarithm.
+fn coordinate_exponent(value : Double) -> Int32 {
+  let subnormal = value.abs() < @double.min_positive
+  let normalized = if subnormal { value * 4503599627370496.0 } else { value }
+  let biased = ((normalized.reinterpret_as_uint64() >> 52) & 0x7ffUL).to_int()
+  biased - 1023 - (if subnormal { 52 } else { 0 })
+}
+
+///|
+fn coordinate_mul_div(
+  value : Double,
+  multiplier : Double,
+  divisor : Double,
+  power~ : Int32 = 0,
+) -> Double {
+  let value_exp = coordinate_exponent(value)
+  let multiplier_exp = coordinate_exponent(multiplier)
+  let divisor_exp = coordinate_exponent(divisor)
+  let scaled = @math.scalbn(value, -value_exp) *
+    @math.scalbn(multiplier, -multiplier_exp) /
+    @math.scalbn(divisor, -divisor_exp)
+  @math.scalbn(scaled, value_exp + multiplier_exp - divisor_exp + power)
+}
+
+///|
 fn axis_position(
   axis : ScaleAxis,
   range : Range,
@@ -33,6 +59,18 @@ fn axis_position(
   } else {
     // Extrapolation can overflow in the subtraction even with a finite span.
     (value * 0.5 - range.min * 0.5) / (span * 0.5)
+  }
+  if value.is_finite() &&
+    offset != 0.0 &&
+    (!fraction.is_finite() || fraction.abs() < @double.min_positive) &&
+    length > 0.0 {
+    let distance = if offset.is_finite() {
+      coordinate_mul_div(offset, length, span)
+    } else {
+      coordinate_mul_div(value * 0.5 - range.min * 0.5, length, span, power=1)
+    }
+    return origin +
+      (if axis is Y && !reverse_y { length - distance } else { distance })
   }
   origin + length * axis.orient(fraction, reverse_y)
 }
@@ -100,17 +138,35 @@ pub fn Chart::pos_to_val(
   canvas~ : Bool = false,
 ) -> Double {
   let (range, origin, length) = self.axis_geometry(axis, canvas)
+  let distance = position - origin
   // Subtracting a fractional Canvas origin can round the far edge off 1.
   let proportion = if position == origin + length && position != origin {
     1.0
   } else {
-    (position - origin) / length
+    distance / length
   }
   let fraction = axis.orient(proportion, self.reverse_y)
   if fraction == 1.0 {
     return range.max
   }
   let span = range.max - range.min
+  if !proportion.is_finite() || proportion.abs() < @double.min_positive {
+    if distance.is_finite() && distance != 0.0 && length > 0.0 {
+      let descending = axis is Y && !self.reverse_y
+      let anchor = if descending { range.max } else { range.min }
+      let delta = if descending { -distance } else { distance }
+      let projected = coordinate_mul_div(delta, span, length)
+      // The translated result can fit even if the unanchored displacement
+      // is too large. Apply the same factor of two to the anchor.
+      if !projected.is_finite() {
+        return (
+            anchor * 0.5 + coordinate_mul_div(delta, span, length, power=-1)
+          ) *
+          2.0
+      }
+      return anchor + projected
+    }
+  }
   let offset = span * fraction
   if offset.is_finite() || !fraction.is_finite() {
     range.min + offset

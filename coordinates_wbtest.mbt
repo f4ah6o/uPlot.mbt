@@ -125,6 +125,31 @@ test "coordinate extrapolation handles a finite result across large values" {
 }
 
 ///|
+test "coordinate projection keeps finite huge and subnormal positions and values" {
+  let chart = Chart::new_with_options(
+    424.0,
+    24.5,
+    2.0,
+    Axis::new("", 28, 50),
+    Axis::new("", 56, 30),
+    [{ color: @canvas.Color::black(), width: 2, }],
+    @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf"),
+    x_axis_visible=false,
+    y_axis_visible=false,
+    reverse_y=true,
+  )
+  for (span, value) in [(0.5, 1.0e308), (256.0, 1.0e-322)] {
+    chart.set_size(424.0, 24.0 + span)
+    chart.set_view(Auto, Explicit({ min: 0.0, max: span, }))
+    assert_eq(chart.plot_box().height / 2.0, span)
+    for signed in [value, -value] {
+      assert_eq(chart.val_to_pos(signed, Y), signed)
+      assert_eq(chart.pos_to_val(signed, Y), signed)
+    }
+  }
+}
+
+///|
 test "nearest X selects visible samples and the earliest duplicate" {
   for dpr in [1.0, 2.0, 1.1] {
     let chart = coordinate_test_chart(dpr)

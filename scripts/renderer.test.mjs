@@ -2116,6 +2116,28 @@ for (const target of ['js', 'wasm-gc']) {
     }
   });
 
+  test(`${target}: linear Y conversions preserve finite results at floating-point limits`, async t => {
+    mockBridgeFetch(t, target);
+    const renderer = await loadRenderer(target, font);
+    const axis = { ...xAxis, show: false };
+    try {
+      for (const [span, value] of [[0.5, 1e308], [256, 1e-322]]) {
+        renderer.prepare(chartConfig({
+          width: 424, height: 24 + span, dpr: 2, xAxis: axis, yAxis: axis, reverseY: true,
+        }), new Canvas());
+        renderer.create();
+        assert.equal(renderer.setView(null, [0, span]), true);
+        assert.equal(renderer.plotBox().height / 2, span);
+        for (const sign of [-1, 1]) {
+          assert.equal(renderer.yValToPos(sign * value), sign * value);
+          assert.equal(renderer.yPosToVal(sign * value), sign * value);
+        }
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+
   if (target === 'js') {
     test(`${target}: coordinate readouts return null after bridge lifecycle reentry`, async t => {
       const { renderer, config } = await setup(t, target);

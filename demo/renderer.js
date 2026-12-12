@@ -312,6 +312,92 @@ function validateAxisVisibility(config, name, part) {
   }
 }
 
+// Find the end of a value in compact JSON produced by JSON.stringify.
+// Called only for the uncommon, explicit -0 point spacing input.
+function jsonValueEnd(json, start) {
+  let depth = 0;
+  for (let i = start; i < json.length; i++) {
+    switch (json[i]) {
+      case '"':
+        while (i + 1 < json.length && json[++i] !== '"') {
+          if (json[i] === '\\') i++;
+        }
+        if (depth === 0) return i + 1;
+        break;
+      case '{':
+      case '[': depth++; break;
+      case '}':
+      case ']':
+        if (depth === 0) return i;
+        if (--depth === 0) return i + 1;
+        break;
+      case ',': if (depth === 0) return i; break;
+    }
+  }
+  return json.length;
+}
+
+function jsonMemberStart(json, objectStart, quotedKey) {
+  if (json[objectStart] !== '{') return -1;
+  for (let key = objectStart + 1; json[key] === '"';) {
+    const keyEnd = jsonValueEnd(json, key);
+    const value = keyEnd + 1;
+    if (json.slice(key, keyEnd) === quotedKey) return value;
+    key = jsonValueEnd(json, value) + 1;
+  }
+  return -1;
+}
+
+function serializeChartConfig(config) {
+  const signedZeroSeries = new Set();
+  let root = true;
+  let chart, styles, style, points, seriesIndex;
+  const serialized = JSON.stringify(config, function (key, value) {
+    // JSON would otherwise turn a non-finite Y into an accepted null gap.
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new RangeError('Chart configuration numbers must be finite.');
+    }
+    // Record positions during the actual traversal, after any toJSON hooks.
+    if (root) {
+      chart = value;
+      root = false;
+    } else if (this === chart) {
+      styles = key === 'series' && Array.isArray(value) ? value : undefined;
+      style = points = undefined;
+    } else if (this === styles) {
+      style = value;
+      points = undefined;
+      seriesIndex = Number(key);
+    } else if (this === style) {
+      points = key === 'points' ? value : undefined;
+    } else if (this === points && key === 'space' && Object.is(value, -0)) {
+      signedZeroSeries.add(seriesIndex);
+    }
+    return value;
+  });
+  if (signedZeroSeries.size === 0 || serialized == null) return serialized;
+  // Restore only the primitive point-space values in this one snapshot.
+  // Serializing the cloned config again would repeat boxed-value coercion.
+  const series = jsonMemberStart(serialized, 0, '"series"');
+  if (serialized[series] !== '[') return serialized;
+  let result = '', from = 0;
+  for (let i = 0, style = series + 1; style < serialized.length && serialized[style] !== ']'; i++) {
+    if (signedZeroSeries.has(i)) {
+      const points = jsonMemberStart(serialized, style, '"points"');
+      const space = jsonMemberStart(serialized, points, '"space"');
+      const end = serialized[space + 1];
+      if (serialized[space] === '0' && (end === ',' || end === '}')) {
+        result += serialized.slice(from, space) + '-0.0';
+        from = space + 1;
+      }
+    }
+    const end = jsonValueEnd(serialized, style);
+    if (serialized[end] !== ',') break;
+    style = end + 1;
+  }
+  return result + serialized.slice(from);
+}
+
 function validateLinePoints(style) {
   if (style == null || !hasOwn(style, 'points')) return;
   const { points } = style;
@@ -324,8 +410,11 @@ function validateLinePoints(style) {
   if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
     throw new TypeError('points.size must be a positive finite number.');
   }
-  if (Object.keys(points).some(key => key !== 'show' && key !== 'size')) {
-    throw new TypeError('points accepts only show and size.');
+  if (hasOwn(points, 'space') && (!Number.isFinite(points.space) || points.space < 0)) {
+    throw new TypeError('points.space must be a finite nonnegative number.');
+  }
+  if (Object.keys(points).some(key => key !== 'show' && key !== 'size' && key !== 'space')) {
+    throw new TypeError('points accepts only show, size and space.');
   }
 }
 
@@ -490,13 +579,7 @@ function wrapRenderer(target, api, renderer) {
           }
         }
       }
-      const serialized = JSON.stringify(accepted, (_, value) => {
-        // JSON would otherwise turn a non-finite Y into an accepted null gap.
-        if (typeof value === 'number' && !Number.isFinite(value)) {
-          throw new RangeError('Chart configuration numbers must be finite.');
-        }
-        return value;
-      });
+      const serialized = serializeChartConfig(accepted);
       if (!isCurrent(generation)) return;
       const { width: clonedWidth, height: clonedHeight } = accepted;
       const getContext = nextCanvas.getContext;
@@ -522,6 +605,9 @@ function wrapRenderer(target, api, renderer) {
             }
             if (style?.points != null && hasOwn(style.points, 'size')) {
               throw new TypeError('points.size is only supported for line series.');
+            }
+            if (style?.points != null && hasOwn(style.points, 'space')) {
+              throw new TypeError('points.space is only supported for line series.');
             }
             // Require a primitive bar width in the cloned input as well as in JSON.
             if (style == null || !hasOwn(style, 'barWidthX') || !Number.isFinite(style.barWidthX)) {

@@ -2245,6 +2245,117 @@ for (const target of ['js', 'wasm-gc']) {
     renderer.destroy();
   });
 
+  test(`${target}: signed point space takes one configuration snapshot`, async t => {
+    const { renderer, config } = await setup(t, target);
+    t.after(() => renderer.destroy());
+    const title = 'Quoted "series" [] {} \\ with "points" and "space":0';
+    const frames = [];
+    for (const space of [0, -0]) {
+      const candidate = new Canvas();
+      const original = String.prototype.toString;
+      let calls = 0;
+      String.prototype.toString = function () {
+        const value = original.call(this);
+        return value !== title || ++calls === 1 ? value : 'Wrong second title';
+      };
+      try {
+        renderer.prepare({
+          ...config,
+          xAxis: { ...config.xAxis, title: new String(title) },
+          series: [{ color: '#005adc', width: 1, points: { show: 'auto', space } }],
+          operations: [{
+            kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 1, 1, 1, 1]],
+          }, { kind: 'view', x: [0, 4], y: [0, 2] }],
+        }, candidate);
+      } finally {
+        String.prototype.toString = original;
+      }
+      assert.equal(calls, 1);
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      frames.push(barFrame(renderer, candidate));
+    }
+    assert.deepEqual(frames[0].dimensions, frames[1].dimensions);
+    assert.notDeepEqual(frames[0].pixels, frames[1].pixels);
+  });
+
+  test(`${target}: signed point spaces follow the serialized series order`, async t => {
+    const { renderer, config } = await setup(t, target);
+    t.after(() => renderer.destroy());
+    const canvas = new Canvas();
+    const first = { color: '#005adc', width: 1, points: { show: 'auto', space: -0 } };
+    const second = { color: '#bf340d', width: 1, points: { show: 'auto', space: 0 } };
+    const base = { ...config, operations: [
+      { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 1, 1, 1, 1], [2, 2, 2, 2, 2]] },
+      { kind: 'view', x: [0, 4], y: [0, 3] },
+    ] };
+    function frame(series, reverseInJSON = false) {
+      const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON');
+      try {
+        if (reverseInJSON) {
+          Object.defineProperty(Array.prototype, 'toJSON', { configurable: true, value(key) {
+            return key === 'series' && this[0]?.points ? this.toReversed() : this;
+          } });
+        }
+        renderer.prepare({ ...base, series }, canvas);
+      } finally {
+        if (descriptor) Object.defineProperty(Array.prototype, 'toJSON', descriptor);
+        else delete Array.prototype.toJSON;
+      }
+      renderer.create();
+      renderer.apply(0);
+      renderer.apply(1);
+      renderer.draw();
+      return canvas.pixels;
+    }
+    const expected = frame([second, first]);
+    assert.notDeepEqual(frame([{ ...second, points: first.points }, { ...first, points: second.points }]), expected);
+    assert.deepEqual(frame([first, second], true), expected);
+  });
+
+  test(`${target}: invalid point space preserves the active and prepared chart`, async t => {
+    const style = { color: '#005adc', width: 1, pathStyle: 'stepBefore' };
+    const operations = [
+      { kind: 'data', x: [0, 1, 2, 3, 4], series: [[2, 2, null, 2, 2]] },
+      { kind: 'view', x: [0, 4], y: [0, 4] },
+    ];
+    const { renderer, canvas, config } = await setup(t, target, {
+      series: [{ ...style, points: { show: 'auto', size: 12, space: 0 } }], operations,
+    });
+    t.after(() => renderer.destroy());
+    renderer.apply(1);
+    renderer.draw();
+    const prepared = barFrame(renderer, canvas);
+    assert.equal(renderer.setSeriesVisible(0, false), true);
+    renderer.draw();
+    const hidden = barFrame(renderer, canvas);
+    assert.notDeepEqual(hidden.pixels, prepared.pixels);
+
+    const bar = { ...style, pathStyle: 'bars', barWidthX: 0.5 };
+    const invalid = [
+      ...[{}, { show: false }, { show: true }, { show: 'auto' }].flatMap(points =>
+        [undefined, null, '10', true, new Number(10), -1, NaN, Infinity, -Infinity]
+          .map(space => ({ ...style, points: { ...points, space } }))),
+      { ...bar, points: { space: undefined } },
+      { ...bar, points: { space: 0 } },
+      { ...bar, points: Object.assign([], { space: 0 }) },
+      { ...bar, pathStyle: new String('bars'), points: { space: undefined } },
+    ];
+    const candidate = new Canvas();
+    for (const style of invalid) {
+      assert.throws(() => renderer.prepare({ ...config, series: [style] }, candidate));
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
+    renderer.create();
+    operations.forEach((_, i) => renderer.apply(i));
+    renderer.draw();
+    assert.deepEqual(barFrame(renderer, canvas), prepared);
+  });
+
   test(`${target}: crossing Auto Y is opt-in and tracks replacement data and visibility`, async t => {
     const { renderer, canvas, config } = await setup(t, target);
     const x = [0, 25, 50, 75, 100];
@@ -2678,7 +2789,7 @@ for (const target of ['js', 'wasm-gc']) {
         { ...config, series: ordered(bar, { ...line, points: new Boolean(true) }) },
         { ...config, series: ordered(bar, { ...line, fillTo: new Number(8) }) },
         ...[{ dash: [6, 4] }, { fillTo: 10 }, { fill: 22 }, { stacked: true },
-          { barWidthX: new Number(.6) }, { points: undefined }].map(option =>
+          { barWidthX: new Number(.6) }, { points: undefined }, { points: { space: 0 } }].map(option =>
           ({ ...config, series: ordered({ ...bar, ...option }, line) })),
         { ...config, operations: [...config.operations, {
           kind: 'data', x: [1, 1.5], series: [[1, null], [8, 8]],

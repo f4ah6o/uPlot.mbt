@@ -65,6 +65,7 @@ pub fn Chart::set_grid_visibility(Self, x~ : Bool, y~ : Bool) -> Unit
 pub fn Chart::set_series_fill_to(Self, Int32, Double) -> Unit raise ChartError
 pub fn Chart::set_series_points(Self, Int32, Bool) -> Bool
 pub fn Chart::set_series_points_mode(Self, Int32, PointsShow, size? : Double) -> Bool
+pub fn Chart::set_series_points_mode_with_space(Self, Int32, PointsShow, Double, size? : Double) -> Bool
 pub fn Chart::set_series_points_with_size(Self, Int32, Bool, Double) -> Bool
 pub fn Chart::set_series_visible(Self, Int32, Bool) -> Bool
 pub fn Chart::set_size(Self, Double, Double) -> Unit raise ChartError

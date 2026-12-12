@@ -43,6 +43,22 @@ function autoPointConfig(dpr, max = 24, dataMax = 40) {
   };
 }
 
+function pointSpaceConfig(dpr) {
+  const x = [0, 1, 2, 3, 4];
+  return {
+    width: 64, height: 120, dpr,
+    xAxis: { ...axis, show: false }, yAxis: { ...axis, show: false },
+    series: [
+      { color, width: 1, pathStyle: 'stepAfter', points: { show: 'auto', size: 12, space: 10 } },
+      { color, width: 1, points: { show: 'auto', size: 12, space: 10.25 } },
+    ],
+    operations: [
+      { kind: 'data', x, series: [[4, 4, null, 4, 4], [-4, -4, null, -4, -4]] },
+      { kind: 'view', x: [0, 4], y: yView },
+    ],
+  };
+}
+
 function unionCases(dpr) {
   // Nulls separate every finite row into a run with no stroke. Only the
   // fourth frame draws the partially overlapping circle.
@@ -102,10 +118,26 @@ export function checkNativeSeriesPoints(executable) {
       writeFileSync(input, JSON.stringify(value));
       execFileSync(executable, [input, dir], { stdio: 'inherit' });
       const layouts = JSON.parse(readFileSync(join(dir, 'layout.json')));
-      return { ...PNG.sync.read(readFileSync(join(dir, '1.png'))), layout: layouts.at(-1) };
+      return { ...PNG.sync.read(readFileSync(join(dir, `${layouts.length - 1}.png`))), layout: layouts.at(-1) };
     };
     for (const dpr of dprs) {
       checkUnion(unionCases(dpr).map(render), dpr, 'Native');
+      for (const [width, shows] of [[64, [true, false]], [66, [true, true]]]) {
+        const base = pointSpaceConfig(dpr);
+        const auto = width === base.width ? base : { ...base, operations: [
+          ...base.operations, { kind: 'resize', width, height: base.height },
+        ] };
+        const explicit = flags => ({ ...auto, series: auto.series.map((style, i) => ({
+          ...style, points: { show: flags[i], size: style.points.size },
+        })) });
+        const label = `Native point space, plot ${width - 24} CSS px, DPR ${dpr}`;
+        const actual = render(auto);
+        assert.deepEqual(actual, render(explicit(shows)), label);
+        assert.notDeepEqual(actual.data, render(explicit(shows.map(show => !show))).data, label);
+        assert.deepEqual(actual, render({ ...auto, series: auto.series.map((style, i) => ({
+          ...style, points: { ...style.points, show: shows[i], space: shows[i] ? 100 : 0 },
+        })) }), `${label}: explicit flags ignore space`);
+      }
       for (const [max, dataMax, show] of [[25, 40, false], [24, 40, true], [48, 12, false]]) {
         const auto = autoPointConfig(dpr, max, dataMax);
         const explicit = enabled => ({ ...auto, series: auto.series.map((style, i) => ({
@@ -144,11 +176,13 @@ export function checkNativeSeriesPoints(executable) {
       [1, { points: { show: true, size: 0 } }],
       [3, { points: { size: 100 } }],
       [1, { ...bar, points: { size: 12 } }],
+      [1, { points: { show: false, space: -1 } }],
+      [1, { ...bar, points: { space: 0 } }],
     ]) {
       writeFileSync(input, JSON.stringify(config(dpr, style, [-96, 0, 96], [2, -2, 2])));
       assert.equal(spawnSync(executable, [input, dir], { stdio: 'ignore' }).status, 1,
-        'Native invalid size rejected');
-      assert.deepEqual(readFileSync(join(dir, '1.png')), previous, 'Native invalid size preserves output');
+        'Native invalid points rejected');
+      assert.deepEqual(readFileSync(join(dir, '1.png')), previous, 'Native invalid points preserves output');
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -285,6 +319,123 @@ async function checkAutoSeriesPoints(page, dpr) {
   assert.deepEqual(frames.oracle, expected, `Pinned Auto marker ink, DPR ${dpr}`);
   for (const [i, target] of targets.entries()) {
     assert.deepEqual(frames.rendered[i], frames.oracle, `${target} Auto marker ink, DPR ${dpr}`);
+  }
+}
+
+async function checkPointSpace(page, dpr) {
+  const widths = [64, 66, 64];
+  const shows = [[true, false], [true, true], [true, false]];
+  const frames = await page.evaluate(async ({ base, targets, widths, shows }) => {
+    const { loadRenderer, loadFont } = await import('/demo/renderer.js');
+    const font = await loadFont();
+    const { dpr } = base;
+    const [{ x, series }, view] = base.operations;
+    const probe = (ctx, xPos, yPos, hasInk) => [4, -4].map(y => [1, 2, 3].map(x =>
+      hasInk(ctx.getImageData(Math.floor(xPos(x)), Math.floor(yPos(y) - 3 * dpr), 1, 1).data)));
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const pinned = [];
+    const prototype = Path2D.prototype;
+    const originalArc = prototype.arc;
+    const arcYs = [];
+    let chart, signedPinned;
+    try {
+      prototype.arc = function (x, y, ...args) {
+        arcYs.push(y);
+        return originalArc.call(this, x, y, ...args);
+      };
+      chart = new uPlot({
+        width: base.width, height: base.height, padding: [12, 12, 12, 12], pxAlign: 0,
+        legend: { show: false }, cursor: { show: false },
+        axes: [{ show: false }, { show: false }],
+        scales: { x: { time: false, range: view.x }, y: { range: view.y } },
+        series: [{}, ...base.series.map(({ color, width, pathStyle, points }) => ({
+          stroke: color, width,
+          ...(pathStyle === 'stepAfter' && { paths: uPlot.paths.stepped({ align: 1 }) }),
+          points: { space: points.space, size: points.size, width: 0, fill: color },
+        }))],
+      }, [x, ...series], document.querySelector('#upstream'));
+      for (const [i, width] of widths.entries()) {
+        if (i > 0) {
+          arcYs.length = 0;
+          chart.setSize({ width, height: base.height });
+        }
+        await settle();
+        if (chart.bbox.width !== (width - 24) * dpr) throw new Error('Unexpected pinned plot width');
+        const yPos = y => chart.valToPos(y, 'y', true);
+        pinned.push({
+          arcs: [4, -4].map(y => arcYs.filter(cy => Math.abs(cy - yPos(y)) < 1).length),
+          ink: probe(chart.ctx, x => chart.valToPos(x, 'x', true), yPos, rgba => rgba[3] > 0),
+        });
+      }
+      chart.series[1].points.space = -0;
+      chart.series[2].points.space = 0;
+      chart.redraw(true);
+      await settle();
+      signedPinned = probe(chart.ctx, x => chart.valToPos(x, 'x', true),
+        y => chart.valToPos(y, 'y', true), rgba => rgba[3] > 0);
+    } finally {
+      prototype.arc = originalArc;
+      chart?.destroy();
+    }
+
+    const rendered = [], signedRendered = [];
+    for (const target of targets) {
+      const renderer = await loadRenderer(target, font);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const prepare = config => {
+        renderer.prepare(config, canvas);
+        renderer.create();
+        config.operations.forEach((_, i) => renderer.apply(i));
+      };
+      try {
+        prepare(base);
+        const auto = widths.map((width, i) => {
+          if (i > 0 && !renderer.setSize(width, base.height)) throw new Error('Point space resize failed');
+          renderer.draw();
+          const { left, top, width: plotWidth } = renderer.plotBox();
+          if (plotWidth !== (width - 24) * dpr) throw new Error('Unexpected renderer plot width');
+          return {
+            png: canvas.toDataURL(),
+            ink: probe(ctx, x => left + renderer.xValToPos(x) * dpr,
+              y => top + renderer.yValToPos(y) * dpr, rgba => rgba[0] < 255),
+          };
+        });
+        rendered.push(auto.map(({ png, ink }, i) => {
+          prepare({ ...base, width: widths[i], series: base.series.map((style, j) => ({
+            ...style, points: { show: shows[i][j], size: style.points.size },
+          })) });
+          renderer.draw();
+          return { ink, matchesExplicit: png === canvas.toDataURL() };
+        }));
+        prepare({ ...base,
+          // A property-looking literal in normal config is unrelated.
+          xAxis: { ...base.xAxis, title: 'Quoted "series" and "points": {"space":0}' },
+          series: base.series.map((style, j) => ({
+            ...style, points: { ...style.points, space: j === 0 ? -0 : 0 },
+          })),
+        });
+        renderer.draw();
+        const { left, top } = renderer.plotBox();
+        signedRendered.push(probe(ctx, x => left + renderer.xValToPos(x) * dpr,
+          y => top + renderer.yValToPos(y) * dpr, rgba => rgba[0] < 255));
+      } finally {
+        renderer.destroy();
+      }
+    }
+    return { pinned, rendered, signedPinned, signedRendered };
+  }, { base: pointSpaceConfig(dpr), targets, widths, shows });
+  const ink = shows.map(flags => flags.map(show => [show, false, show]));
+  assert.deepEqual(frames.pinned, shows.map((flags, i) => ({
+    arcs: flags.map(show => show ? 4 : 0), ink: ink[i],
+  })), `Pinned point space DPR ${dpr}`);
+  assert.deepEqual(frames.signedPinned, [[false, false, false], [true, false, true]],
+    `Pinned signed-zero point space DPR ${dpr}`);
+  for (const [i, target] of targets.entries()) {
+    assert.deepEqual(frames.rendered[i], ink.map(ink => ({ ink, matchesExplicit: true })),
+      `${target} point space and raster parity DPR ${dpr}`);
+    assert.deepEqual(frames.signedRendered[i], frames.signedPinned,
+      `${target} signed-zero point space DPR ${dpr}`);
   }
 }
 
@@ -463,6 +614,7 @@ export async function checkBrowserSeriesPoints(browser, url) {
       await page.goto(url + '/scripts/oracle.html');
       await checkUpstreamSeriesPoints(page, dpr);
       await checkAutoSeriesPoints(page, dpr);
+      await checkPointSpace(page, dpr);
       await checkDenseSeriesPoints(page, dpr);
       if (dpr !== 1.25) {
         await checkDenseSeriesPoints(page, dpr, customSize);

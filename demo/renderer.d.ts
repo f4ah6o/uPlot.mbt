@@ -37,6 +37,8 @@ export interface SeriesPointsOptions {
   show?: boolean | 'auto';
   /** Positive diameter up to 128 CSS pixels and 256 device pixels. */
   size?: number;
+  /** Finite nonnegative spacing threshold in CSS pixels for 'auto'. Defaults to a line-width-derived threshold. */
+  space?: number;
 }
 
 export interface SeriesOptions {

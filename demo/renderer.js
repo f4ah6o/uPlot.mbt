@@ -348,7 +348,7 @@ function jsonMemberStart(json, objectStart, quotedKey) {
   return -1;
 }
 
-function serializeChartConfig(config) {
+function serializeChartConfig(config, seriesInputs) {
   const signedZeroSeries = new Set();
   let root = true;
   let chart, styles, style, points, seriesIndex;
@@ -368,10 +368,19 @@ function serializeChartConfig(config) {
       style = value;
       points = undefined;
       seriesIndex = Number(key);
+      // Keep the style returned by hooks at its actual serialized index.
+      seriesInputs[seriesIndex] = { style };
     } else if (this === style) {
       points = key === 'points' ? value : undefined;
-    } else if (this === points && key === 'space' && Object.is(value, -0)) {
-      signedZeroSeries.add(seriesIndex);
+    } else if (this === points && key === 'space') {
+      // toJSON may have converted an invalid data value into a number.
+      const descriptor = getOwnPropertyDescriptor(this, key);
+      if (descriptor && hasOwn(descriptor, 'value')) {
+        seriesInputs[seriesIndex].originalSpace = descriptor.value;
+      }
+      // Capture even undefined before JSON omits it or unboxes a Number.
+      seriesInputs[seriesIndex].space = value;
+      if (Object.is(value, -0)) signedZeroSeries.add(seriesIndex);
     }
     return value;
   });
@@ -398,7 +407,14 @@ function serializeChartConfig(config) {
   return result + serialized.slice(from);
 }
 
-function validateLinePoints(style) {
+function validatePointSpace(space) {
+  if (!Number.isFinite(space) || space < 0) {
+    throw new TypeError('points.space must be a finite nonnegative number.');
+  }
+}
+
+function validateLinePoints(input) {
+  const { style } = input;
   if (style == null || !hasOwn(style, 'points')) return;
   const { points } = style;
   if (points == null || typeof points !== 'object' || getPrototypeOf(points) !== objectPrototype) {
@@ -410,9 +426,10 @@ function validateLinePoints(style) {
   if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
     throw new TypeError('points.size must be a positive finite number.');
   }
-  if (hasOwn(points, 'space') && (!Number.isFinite(points.space) || points.space < 0)) {
-    throw new TypeError('points.space must be a finite nonnegative number.');
-  }
+  // The replacer skips non-enumerable properties added by series hooks.
+  if (hasOwn(input, 'originalSpace')) validatePointSpace(input.originalSpace);
+  if (hasOwn(input, 'space')) validatePointSpace(input.space);
+  else if (hasOwn(points, 'space')) validatePointSpace(points.space);
   if (Object.keys(points).some(key => key !== 'show' && key !== 'size' && key !== 'space')) {
     throw new TypeError('points accepts only show, size and space.');
   }
@@ -568,8 +585,15 @@ function wrapRenderer(target, api, renderer) {
       validateAxisVisibility(accepted, 'yAxis', 'border');
       validateAxisVisibility(accepted, 'xAxis', 'ticks');
       validateAxisVisibility(accepted, 'yAxis', 'ticks');
+      // Series hooks can replace, drop or mutate styles during stringify.
+      const clonedSpaces = [];
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
+          const points = style != null && getOwnPropertyDescriptor(style, 'points')?.value;
+          if (points != null && typeof points === 'object') {
+            const space = getOwnPropertyDescriptor(points, 'space');
+            if (space && hasOwn(space, 'value')) clonedSpaces.push(space.value);
+          }
           if (style != null && hasOwn(style, 'fill') && typeof style.fill !== 'string') {
             throw new TypeError('fill must be a color string.');
           }
@@ -579,8 +603,10 @@ function wrapRenderer(target, api, renderer) {
           }
         }
       }
-      const serialized = serializeChartConfig(accepted);
+      const seriesInputs = [];
+      const serialized = serializeChartConfig(accepted, seriesInputs);
       if (!isCurrent(generation)) return;
+      for (const space of clonedSpaces) validatePointSpace(space);
       const { width: clonedWidth, height: clonedHeight } = accepted;
       const getContext = nextCanvas.getContext;
       if (!isCurrent(generation)) return;
@@ -596,9 +622,9 @@ function wrapRenderer(target, api, renderer) {
       const bars = barIndex !== -1;
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
-      if (Array.isArray(accepted.series)) {
-        for (let index = 0; index < accepted.series.length; index++) {
-          const style = accepted.series[index];
+      if (seriesInputs.length) {
+        for (const [index, entry] of seriesInputs.entries()) {
+          const { style } = entry;
           if (index === barIndex) {
             if (style != null && hasOwn(style, 'dash')) {
               throw new TypeError('dash is only supported for line series.');
@@ -620,7 +646,7 @@ function wrapRenderer(target, api, renderer) {
             continue;
           }
           // Check the cloned line fields that JSON can drop or unbox.
-          validateLinePoints(style);
+          validateLinePoints(entry);
           if (style != null && hasOwn(style, 'dash')) {
             const lengths = style.dash;
             if (!Array.isArray(lengths) || lengths.length !== 2 ||

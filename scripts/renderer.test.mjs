@@ -58,6 +58,24 @@ class Canvas {
   dimensions() { return [this.width, this.height, this.style.width, this.style.height]; }
 }
 
+function withSeriesJSON(transform, run, numericSpace = false) {
+  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON');
+  let calls = 0;
+  try {
+    Object.defineProperty(Array.prototype, 'toJSON', { configurable: true, value(key) {
+      if (key === 'space' && numericSpace) return 0;
+      if (key !== 'series' || !this[0]?.color) return this;
+      calls++;
+      return transform(this);
+    } });
+    run();
+    assert.equal(calls, 1);
+  } finally {
+    if (descriptor) Object.defineProperty(Array.prototype, 'toJSON', descriptor);
+    else delete Array.prototype.toJSON;
+  }
+}
+
 function mockBridgeFetch(t, target) {
   if (target === 'wasm-gc') {
     t.mock.method(globalThis, 'fetch', async url => {
@@ -2291,19 +2309,9 @@ for (const target of ['js', 'wasm-gc']) {
       { kind: 'data', x: [0, 1, 2, 3, 4], series: [[1, 1, 1, 1, 1], [2, 2, 2, 2, 2]] },
       { kind: 'view', x: [0, 4], y: [0, 3] },
     ] };
-    function frame(series, reverseInJSON = false) {
-      const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON');
-      try {
-        if (reverseInJSON) {
-          Object.defineProperty(Array.prototype, 'toJSON', { configurable: true, value(key) {
-            return key === 'series' && this[0]?.points ? this.toReversed() : this;
-          } });
-        }
-        renderer.prepare({ ...base, series }, canvas);
-      } finally {
-        if (descriptor) Object.defineProperty(Array.prototype, 'toJSON', descriptor);
-        else delete Array.prototype.toJSON;
-      }
+    function frame(series, transform) {
+      if (transform) withSeriesJSON(transform, () => renderer.prepare({ ...base, series }, canvas));
+      else renderer.prepare({ ...base, series }, canvas);
       renderer.create();
       renderer.apply(0);
       renderer.apply(1);
@@ -2312,7 +2320,21 @@ for (const target of ['js', 'wasm-gc']) {
     }
     const expected = frame([second, first]);
     assert.notDeepEqual(frame([{ ...second, points: first.points }, { ...first, points: second.points }]), expected);
-    assert.deepEqual(frame([first, second], true), expected);
+    const reverse = styles => styles.toReversed();
+    assert.deepEqual(frame([first, second], reverse), expected);
+
+    const bar = { color: second.color, width: 1, pathStyle: 'bars', barWidthX: 0.5 };
+    const positive = { ...first, points: second.points };
+    // Keep the line above the bars in either drawing order.
+    for (const series of [[first, bar], [bar, first]]) {
+      const direct = series.toReversed();
+      base.operations[0].series = direct.map(style => Array(5).fill(style === bar ? 1 : 2));
+      const mixed = frame(direct);
+      assert.notDeepEqual(frame(direct.map(style => style === first ? positive : style)), mixed);
+      assert.deepEqual(frame(series, reverse), mixed);
+      assert.deepEqual(frame(series, styles => styles.toReversed().map(style =>
+        style.points ? { ...style, points: { ...style.points, space: -0 } } : style)), mixed);
+    }
   });
 
   test(`${target}: invalid point space preserves the active and prepared chart`, async t => {
@@ -2346,6 +2368,53 @@ for (const target of ['js', 'wasm-gc']) {
     const candidate = new Canvas();
     for (const style of invalid) {
       assert.throws(() => renderer.prepare({ ...config, series: [style] }, candidate));
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
+    for (const enumerable of [false, true]) {
+      let reads = 0;
+      withSeriesJSON(series => {
+        Object.defineProperty(series[0].points, 'space', {
+          enumerable,
+          get() { reads++; return enumerable ? undefined : -1; },
+        });
+        return series;
+      }, () => {
+        assert.throws(() => renderer.prepare(config, candidate), /points\.space/);
+      });
+      assert.equal(reads, 1);
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
+
+    const stringify = t.mock.method(JSON, 'stringify');
+    for (const drop of [true, false]) {
+      let reads = 0;
+      const invalidLine = { ...style, points: { get space() { reads++; return []; } } };
+      const series = drop ? [invalidLine, ...config.series] : [invalidLine];
+      const before = stringify.mock.callCount();
+      withSeriesJSON(([line, ...rest]) => drop ? rest : [{ ...line, points: { space: 0 } }], () => {
+        assert.throws(() => renderer.prepare({ ...config, series }, candidate), /points\.space/);
+      });
+      assert.equal(stringify.mock.callCount() - before, 1);
+      assert.equal(reads, 1);
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
+    stringify.mock.restore();
+
+    withSeriesJSON(series => series, () => {
+      const line = { ...style, points: { space: [] } };
+      assert.throws(() => renderer.prepare({ ...config, series: [line] }, candidate), /points\.space/);
+    }, true);
+    assert.equal(candidate.allocations, 0);
+    assert.deepEqual(barFrame(renderer, canvas), hidden);
+    for (const space of [new Number(-0), undefined]) {
+      withSeriesJSON(([line]) => [{ ...line, points: { ...line.points, space } }], () => {
+        assert.throws(() => renderer.prepare(config, candidate), /points\.space/);
+      });
       assert.equal(candidate.allocations, 0);
       assert.deepEqual(candidate.dimensions(), [300, 150, undefined, undefined]);
       assert.deepEqual(barFrame(renderer, canvas), hidden);

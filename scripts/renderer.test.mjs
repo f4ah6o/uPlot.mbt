@@ -2332,12 +2332,33 @@ for (const target of ['js', 'wasm-gc']) {
       const mixed = frame(direct);
       assert.notDeepEqual(frame(direct.map(style => style === first ? positive : style)), mixed);
       assert.deepEqual(frame(series, reverse), mixed);
+      const stringify = t.mock.method(JSON, 'stringify');
+      let reads = 0;
+      assert.deepEqual(frame(series, styles => styles.toReversed().map(item =>
+        item.points ? { ...item, get points() { reads++; return item.points; } }
+          : { ...item, get barWidthX() { reads++; return item.barWidthX; } })), mixed);
+      assert.equal(stringify.mock.callCount(), 1);
+      stringify.mock.restore();
+      assert.equal(reads, 4); // Both getters run during serialization and raw validation.
       assert.deepEqual(frame(series, styles => styles.toReversed().map(style =>
         style.points ? { ...style, points: { ...style.points, space: -0 } } : style)), mixed);
     }
   });
 
-  test(`${target}: invalid point space preserves the active and prepared chart`, async t => {
+  test(`${target}: a numeric size getter survives raw validation`, async t => {
+    const { renderer, config } = await setup(t, target);
+    t.after(() => renderer.destroy());
+    const stringify = t.mock.method(JSON, 'stringify');
+    let reads = 0;
+    withSeriesJSON(series => {
+      series[0].points = { get size() { reads++; return 2; } };
+      return series;
+    }, () => renderer.prepare(config, new Canvas()));
+    assert.equal(stringify.mock.callCount(), 1);
+    assert.equal(reads, 2);
+  });
+
+  test(`${target}: invalid series styles preserve the active and prepared chart`, async t => {
     const style = { color: '#005adc', width: 1, pathStyle: 'stepBefore' };
     const operations = [
       { kind: 'data', x: [0, 1, 2, 3, 4], series: [[2, 2, null, 2, 2]] },
@@ -2383,12 +2404,87 @@ for (const target of ['js', 'wasm-gc']) {
       }, () => {
         assert.throws(() => renderer.prepare(config, candidate), /points\.space/);
       });
-      assert.equal(reads, 1);
+      assert.equal(reads, enumerable ? 2 : 1);
       assert.equal(candidate.allocations, 0);
       assert.deepEqual(barFrame(renderer, canvas), hidden);
     }
 
     const stringify = t.mock.method(JSON, 'stringify');
+    const cases = [
+      [{ ...style, points: { size: -1 } }, /points\.size/],
+      [{ ...style, points: { show: 3 } }, /points\.show/],
+      [{ ...style, points: [] }, /points must/],
+      [{ ...style, points: { extra: undefined } }, /points accepts/],
+      [{ ...style, dash: [1, new Number(2)] }, /dash/],
+      [{ ...style, fillTo: new Number(0) }, /fillTo/],
+      [{ ...bar, barWidthX: new Number(0.5) }, /barWidthX/],
+      [{ ...bar, barWidthX: 0 }, /barWidthX/],
+      [{ ...bar, dash: undefined }, /dash/],
+      [{ ...bar, points: { size: undefined } }, /points\.size/],
+      [{ ...bar, points: { space: undefined } }, /points\.space/],
+    ];
+    for (const [bad, pattern] of cases) {
+      for (const transform of [
+        () => [style],
+        series => series.slice(1),
+        ([original]) => {
+          for (const key of Object.keys(original)) delete original[key];
+          return [Object.assign(original, style)];
+        },
+      ]) {
+        const before = stringify.mock.callCount();
+        withSeriesJSON(transform, () => {
+          assert.throws(() => renderer.prepare({ ...config, series: [bad, style] }, candidate), pattern);
+        });
+        assert.equal(stringify.mock.callCount() - before, 1);
+      }
+      withSeriesJSON(() => [bad], () => {
+        assert.throws(() => renderer.prepare(config, candidate));
+      });
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
+    for (const series of [[style, bar], [bar, style]]) {
+      const invalid = series.map(item => item === bar ? { ...bar, points: undefined } : item);
+      withSeriesJSON(() => [style], () => {
+        assert.throws(() => renderer.prepare({ ...config, series: invalid }, candidate), /Mixed bars/);
+      });
+    }
+    for (const key of ['size', 'show']) {
+      let reads = 0;
+      const before = stringify.mock.callCount();
+      withSeriesJSON(([line]) => [{ ...line, points: { get [key]() { reads++; return undefined; } } }], () => {
+        assert.throws(() => renderer.prepare(config, candidate), new RegExp('points[.]' + key));
+      });
+      assert.equal(stringify.mock.callCount() - before, 1);
+      assert.equal(reads, 2); // Serialization and raw validation.
+    }
+    for (const [item, key, value, pattern] of [
+      [{ ...style, points: {} }, 'size', 2, /points\.size/],
+      [{ ...style, points: {} }, 'show', true, /points\.show/],
+      [{ ...style, points: {} }, 'space', 0, /points\.space/],
+      [{ ...style, dash: [1, 2] }, '0', 1, /dash/],
+      [{ ...style }, 'fillTo', 0, /fillTo/],
+      [{ ...bar }, 'barWidthX', 0.5, /barWidthX/],
+    ]) {
+      let reads = 0, conversions = 0;
+      const before = stringify.mock.callCount();
+      withSeriesJSON(() => {
+        Object.defineProperty(item.points ?? item.dash ?? item, key, {
+          enumerable: true,
+          get() {
+            reads++;
+            return { toJSON() { conversions++; return value; } };
+          },
+        });
+        return [item];
+      }, () => assert.throws(() => renderer.prepare(config, candidate), pattern));
+      assert.equal(stringify.mock.callCount() - before, 1);
+      assert.equal(conversions, 1);
+      assert.equal(reads, 2);
+      assert.equal(candidate.allocations, 0);
+      assert.deepEqual(barFrame(renderer, canvas), hidden);
+    }
     for (const drop of [true, false]) {
       let reads = 0;
       const invalidLine = { ...style, points: { get space() { reads++; return []; } } };

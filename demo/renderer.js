@@ -373,13 +373,10 @@ function serializeChartConfig(config, seriesInputs) {
     } else if (this === style) {
       points = key === 'points' ? value : undefined;
     } else if (this === points && key === 'space') {
-      // toJSON may have converted an invalid data value into a number.
+      const input = seriesInputs[seriesIndex];
       const descriptor = getOwnPropertyDescriptor(this, key);
-      if (descriptor && hasOwn(descriptor, 'value')) {
-        seriesInputs[seriesIndex].originalSpace = descriptor.value;
-      }
-      // Capture even undefined before JSON omits it or unboxes a Number.
-      seriesInputs[seriesIndex].space = value;
+      if (descriptor && hasOwn(descriptor, 'value')) input.originalSpace = descriptor.value;
+      input.space = value;
       if (Object.is(value, -0)) signedZeroSeries.add(seriesIndex);
     }
     return value;
@@ -413,23 +410,68 @@ function validatePointSpace(space) {
   }
 }
 
-function validateLinePoints(input) {
+function validateSeriesFlags(input) {
   const { style } = input;
-  if (style == null || !hasOwn(style, 'points')) return;
-  const { points } = style;
+  if (style == null) return;
+  if (hasOwn(style, 'fill') && typeof style.fill !== 'string') {
+    throw new TypeError('fill must be a color string.');
+  }
+  if (hasOwn(style, 'showIsolatedPoints') && typeof style.showIsolatedPoints !== 'boolean') {
+    throw new TypeError('showIsolatedPoints must be a boolean.');
+  }
+}
+
+function validateSeriesStyle(input, bar, mixed) {
+  const { style } = input;
+  if (style == null) return;
+  const hasPoints = hasOwn(style, 'points');
+  const points = hasPoints ? style.points : undefined;
+  if (bar) {
+    if (hasOwn(style, 'dash')) throw new TypeError('dash is only supported for line series.');
+    for (const key of ['size', 'space']) {
+      if (points != null && hasOwn(points, key)) {
+        throw new TypeError(`points.${key} is only supported for line series.`);
+      }
+    }
+    const width = hasOwn(style, 'barWidthX') && style.barWidthX;
+    if (!Number.isFinite(width) || width / 2 <= 0) {
+      throw new TypeError('barWidthX must be a finite positive number.');
+    }
+    if (mixed && Object.keys(style).some(key =>
+      !['color', 'width', 'pathStyle', 'barWidthX', 'fill'].includes(key))) {
+      throw new TypeError('Mixed bars accept only color, width, pathStyle, barWidthX and fill.');
+    }
+    return;
+  }
+  if (hasOwn(style, 'dash')) {
+    const lengths = style.dash;
+    if (!Array.isArray(lengths) || lengths.length !== 2 ||
+        !['0', '1'].every(key => {
+          const length = lengths[key];
+          return Number.isFinite(length) && length > 0;
+        })) {
+      throw new TypeError('dash must contain two finite positive lengths.');
+    }
+  }
+  if (hasOwn(style, 'fillTo') && !Number.isFinite(style.fillTo)) {
+    throw new TypeError('fillTo must be a finite number.');
+  }
+  if (!hasPoints) return;
   if (points == null || typeof points !== 'object' || getPrototypeOf(points) !== objectPrototype) {
     throw new TypeError('points must be an object.');
   }
-  if (hasOwn(points, 'show') && typeof points.show !== 'boolean' && points.show !== 'auto') {
+  const show = hasOwn(points, 'show') ? points.show : false;
+  if (typeof show !== 'boolean' && show !== 'auto') {
     throw new TypeError('points.show must be a boolean or "auto".');
   }
-  if (hasOwn(points, 'size') && (!Number.isFinite(points.size) || points.size <= 0)) {
+  const size = hasOwn(points, 'size') ? points.size : 1;
+  if (!Number.isFinite(size) || size <= 0) {
     throw new TypeError('points.size must be a positive finite number.');
   }
-  // The replacer skips non-enumerable properties added by series hooks.
+  // The replacer sees accessor results after toJSON and skips non-enumerable keys.
   if (hasOwn(input, 'originalSpace')) validatePointSpace(input.originalSpace);
-  if (hasOwn(input, 'space')) validatePointSpace(input.space);
   else if (hasOwn(points, 'space')) validatePointSpace(points.space);
+  if (hasOwn(input, 'space')) validatePointSpace(input.space);
   if (Object.keys(points).some(key => key !== 'show' && key !== 'size' && key !== 'space')) {
     throw new TypeError('points accepts only show, size and space.');
   }
@@ -585,28 +627,25 @@ function wrapRenderer(target, api, renderer) {
       validateAxisVisibility(accepted, 'yAxis', 'border');
       validateAxisVisibility(accepted, 'xAxis', 'ticks');
       validateAxisVisibility(accepted, 'yAxis', 'ticks');
-      // Series hooks can replace, drop or mutate styles during stringify.
-      const clonedSpaces = [];
+      // Check the untouched clone before hooks can replace, drop or edit it.
+      // Defer rejection until after stringify so reentrant lifecycle changes win.
+      let seriesError;
       if (Array.isArray(accepted.series)) {
         for (const style of accepted.series) {
-          const points = style != null && getOwnPropertyDescriptor(style, 'points')?.value;
-          if (points != null && typeof points === 'object') {
-            const space = getOwnPropertyDescriptor(points, 'space');
-            if (space && hasOwn(space, 'value')) clonedSpaces.push(space.value);
-          }
-          if (style != null && hasOwn(style, 'fill') && typeof style.fill !== 'string') {
-            throw new TypeError('fill must be a color string.');
-          }
-          if (style != null && hasOwn(style, 'showIsolatedPoints') &&
-              typeof style.showIsolatedPoints !== 'boolean') {
-            throw new TypeError('showIsolatedPoints must be a boolean.');
+          validateSeriesFlags({ style });
+          try {
+            const path = style != null && hasOwn(style, 'pathStyle') && style.pathStyle;
+            const bar = path === 'bars' || (path instanceof String && String.prototype.valueOf.call(path) === 'bars');
+            validateSeriesStyle({ style }, bar, accepted.series.length > 1);
+          } catch (error) {
+            seriesError ??= error;
           }
         }
       }
       const seriesInputs = [];
       const serialized = serializeChartConfig(accepted, seriesInputs);
       if (!isCurrent(generation)) return;
-      for (const space of clonedSpaces) validatePointSpace(space);
+      if (seriesError) throw seriesError;
       const { width: clonedWidth, height: clonedHeight } = accepted;
       const getContext = nextCanvas.getContext;
       if (!isCurrent(generation)) return;
@@ -622,43 +661,9 @@ function wrapRenderer(target, api, renderer) {
       const bars = barIndex !== -1;
       const parsed = api.parse_case(input);
       if (!isCurrent(generation)) return;
-      if (seriesInputs.length) {
-        for (const [index, entry] of seriesInputs.entries()) {
-          const { style } = entry;
-          if (index === barIndex) {
-            if (style != null && hasOwn(style, 'dash')) {
-              throw new TypeError('dash is only supported for line series.');
-            }
-            if (style?.points != null && hasOwn(style.points, 'size')) {
-              throw new TypeError('points.size is only supported for line series.');
-            }
-            if (style?.points != null && hasOwn(style.points, 'space')) {
-              throw new TypeError('points.space is only supported for line series.');
-            }
-            // Require a primitive bar width in the cloned input as well as in JSON.
-            if (style == null || !hasOwn(style, 'barWidthX') || !Number.isFinite(style.barWidthX)) {
-              throw new TypeError('barWidthX must be a finite positive number.');
-            }
-            if (serializedConfig.series.length > 1 &&
-                Object.keys(style).some(key => !['color', 'width', 'pathStyle', 'barWidthX', 'fill'].includes(key))) {
-              throw new TypeError('Mixed bars accept only color, width, pathStyle, barWidthX and fill.');
-            }
-            continue;
-          }
-          // Check the cloned line fields that JSON can drop or unbox.
-          validateLinePoints(entry);
-          if (style != null && hasOwn(style, 'dash')) {
-            const lengths = style.dash;
-            if (!Array.isArray(lengths) || lengths.length !== 2 ||
-                !Number.isFinite(lengths[0]) || !(lengths[0] > 0) ||
-                !Number.isFinite(lengths[1]) || !(lengths[1] > 0)) {
-              throw new TypeError('dash must contain two finite positive lengths.');
-            }
-          }
-          if (style != null && hasOwn(style, 'fillTo') && !Number.isFinite(style.fillTo)) {
-            throw new TypeError('fillTo must be a finite number.');
-          }
-        }
+      for (const [index, entry] of seriesInputs.entries()) {
+        validateSeriesFlags(entry);
+        validateSeriesStyle(entry, index === barIndex, serializedConfig.series.length > 1);
       }
       // The bridge applies the serialized operations. Keep the cloned resize
       // inputs only for their legacy CSS coercion at apply time.

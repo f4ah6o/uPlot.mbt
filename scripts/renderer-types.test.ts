@@ -295,7 +295,8 @@ renderer.prepare({ ...config, series: [
   { color: '#005adc', width: 2, pathStyle: 'stepAfter', points: { show: true } },
   { color: '#005adc', width: 2, pathStyle: 'stepBefore', points: { show: false } },
   { color: '#005adc', width: 3.5, points: { show: true, size: 14.5 } },
-  { color: '#005adc', width: 1, pathStyle: 'stepAfter', points: { show: 'auto', size: 15 } },
+  { color: '#005adc', width: 1, pathStyle: 'stepAfter', points: { show: 'auto', size: 15, space: 10.25 } },
+  { color: '#005adc', width: 1, points: { space: 0 } },
 ] }, canvas);
 // @ts-expect-error A present points option must be an object.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: undefined }] }, canvas);
@@ -307,10 +308,16 @@ renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { s
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { size: '12' } }] }, canvas);
 // @ts-expect-error Omit an unset custom size.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { size: undefined } }] }, canvas);
+// @ts-expect-error Point spacing must be a number.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { space: '10' } }] }, canvas);
+// @ts-expect-error Omit an unset point spacing threshold.
+renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { space: undefined } }] }, canvas);
 // @ts-expect-error Point radius is fixed.
 renderer.prepare({ ...config, series: [{ color: '#005adc', width: 2, points: { show: true, radius: 3 } }] }, canvas);
 // @ts-expect-error Bars do not expose line point settings.
 renderer.prepare({ ...config, series: [{ ...bar, points: { show: true } }] }, canvas);
+// @ts-expect-error Single bars do not expose point spacing.
+renderer.prepare({ ...config, series: [{ ...bar, points: { space: 0 } }] }, canvas);
 // @ts-expect-error Bars do not expose the line area baseline.
 renderer.prepare({ ...config, series: [{ ...bar, fillTo: 50 }] }, canvas);
 renderer.prepare(barConfig, canvas);
@@ -343,7 +350,7 @@ prepareTarget('stepBefore');
 prepareTarget('stepAfter');
 const linePresets = {
   target: { color: 'red', width: 2, pathStyle: 'stepAfter' },
-  forecast: { color: 'green', width: 1, pathStyle: 'linear', points: { show: true, size: 12 } },
+  forecast: { color: 'green', width: 1, pathStyle: 'linear', points: { show: 'auto', size: 12, space: 10.25 } },
 } as const;
 const preparePreset = <K extends keyof typeof linePresets>(key: K) => {
   renderer.prepare({ ...config, series: [bar, linePresets[key]] }, canvas);
@@ -441,6 +448,8 @@ renderer.prepare({ ...config, series: [bar, { ...targetLine, scale: 'y2' }] }, c
 renderer.prepare({ ...config, series: [bar, { ...targetLine, points: { show: true, radius: 22 } }] }, canvas);
 // @ts-expect-error Only the mixed line accepts a custom point size.
 renderer.prepare({ ...config, series: [{ ...bar, points: { size: 12 } }, targetLine] }, canvas);
+// @ts-expect-error Mixed bars do not expose point spacing.
+renderer.prepare({ ...config, series: [{ ...bar, points: { space: 10 } }, targetLine] }, canvas);
 // @ts-expect-error A bar at any index excludes other bar series.
 renderer.prepare({ ...config, series: [targetLine, bar, bar] }, canvas);
 // @ts-expect-error A mixed tuple must still contain one bar.

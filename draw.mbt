@@ -820,8 +820,15 @@ fn Chart::auto_points_visible(self : Chart, series_index : Int32) -> Bool {
   let width = pixel(plot.width * 2.0) / 2.0
   let distance = axis_position(X, range, x[last], origin, width) -
     axis_position(X, range, x[first], origin, width)
-  let line_width = self.series[series_index].width.max(1.0)
-  let space = 2.0 * round_decimal(3.0 + line_width * 2.0, 3)
+  let space = match self.point_spaces[series_index] {
+    Some(space) => space
+    None => {
+      let line_width = self.series[series_index].width.max(1.0)
+      2.0 * round_decimal(3.0 + line_width * 2.0, 3)
+    }
+  }
+  // Keep the division: at zero space, a positive span qualifies and a
+  // coincident span yields NaN, which fails the comparison.
   (last - first).to_double() <= distance.abs() / (space * self.dpr)
 }
 

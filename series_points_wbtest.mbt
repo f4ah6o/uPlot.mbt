@@ -95,6 +95,74 @@ test "auto point spacing uses the selected shared X endpoints and CSS width" {
 }
 
 ///|
+test "explicit auto point spacing handles zero and keeps settings on rejection" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  for dpr in [1.0, 1.25, 2.0] {
+    let chart = sample_points_chart(font, dpr, path_style=StepBefore)
+    let x = [0.0, 1, 2, 3, 4]
+    let y = [Value(0), Value(0), Null, Value(0), Value(0)]
+    chart.set_size(104, 192)
+    chart.set_data(x, [y])
+    chart.set_view(
+      Explicit({ min: 0, max: 8, }),
+      Explicit({ min: -1, max: 1, }),
+    )
+    assert_true(chart.set_series_points_mode(0, ByDensity, size=15))
+    assert_false(chart.auto_points_visible(0))
+    let off = chart.draw().pixels
+    assert_true(chart.set_series_points_with_size(0, true, 15))
+    let on = chart.draw().pixels
+    assert_false(on == off)
+    assert_true(
+      chart.set_series_points_mode_with_space(0, ByDensity, -0.0, size=15),
+    )
+    assert_false(chart.auto_points_visible(0))
+    assert_true(chart.draw().pixels == off)
+    assert_true(
+      chart.set_series_points_mode_with_space(0, ByDensity, 0.0, size=15),
+    )
+    assert_true(chart.auto_points_visible(0))
+    assert_true(chart.draw().pixels == on)
+    for space in [-1.0, 1.0 / 0.0, 0.0 / 0.0] {
+      assert_false(chart.set_series_points_mode_with_space(0, Off, space))
+    }
+    assert_false(chart.set_series_points_mode_with_space(0, Off, 100, size=0))
+    assert_false(chart.set_series_points_mode(0, Off, size=0))
+    assert_true(chart.draw().pixels == on)
+    assert_true(chart.set_series_points_mode_with_space(0, On, 100, size=15))
+    assert_true(chart.draw().pixels == on)
+    assert_true(chart.set_series_points_mode_with_space(0, Off, 0, size=15))
+    assert_true(chart.draw().pixels == off)
+    assert_true(
+      chart.set_series_points_mode_with_space(0, ByDensity, 0, size=15),
+    )
+    chart.set_data_preserving_view([2, 2, 2, 2, 2], [y])
+    assert_false(chart.auto_points_visible(0))
+    let coincident = chart.draw().pixels
+    assert_true(chart.set_series_points_mode_with_space(0, Off, 0))
+    assert_true(chart.draw().pixels == coincident)
+    chart.set_data_preserving_view(x, [y])
+    assert_true(
+      chart.set_series_points_mode_with_space(0, ByDensity, 0, size=15),
+    )
+    assert_true(chart.set_series_points_mode(0, ByDensity, size=15))
+    assert_false(chart.auto_points_visible(0))
+    assert_true(chart.draw().pixels == off)
+  }
+}
+
+///|
+test "custom marker spacing uses the oracle division at a finite rounding boundary" {
+  let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
+  let chart = sample_points_chart(font, 1.0)
+  chart.set_size(129, 192)
+  chart.set_data([0, 1, 2, 3, 4, 5, 6, 7], [Array::make(8, Value(0))])
+  chart.set_view(Explicit({ min: 0, max: 7, }), Explicit({ min: -1, max: 1, }))
+  assert_true(chart.set_series_points_mode_with_space(0, ByDensity, 65.0 / 7.0))
+  assert_false(chart.auto_points_visible(0))
+}
+
+///|
 test "auto preserves the singleton and dense isolated marker fallbacks" {
   let font = @test_fs.read_file_to_bytes("vendor/cousine/Cousine-Regular.ttf")
   let chart = sample_points_chart(font, 1, isolated=true)
